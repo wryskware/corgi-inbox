@@ -1,0 +1,24 @@
+#!/usr/bin/env bun
+// A stand-in for `corgi` in tests. Appends {args, stdin_b64} to $FAKE_CORGI_LOG,
+// then answers from $FAKE_CORGI_PLAN: a JSON object mapping a command key
+// ("message", "pane wake", "list", "focus", "tab new", ...) to a reply
+// {code, stdout, stderr, hold_ms} or to a list of replies used in turn (the last repeats).
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+const stdin = process.stdin.isTTY ? new Uint8Array() : new Uint8Array(await Bun.stdin.arrayBuffer());
+const log = process.env.FAKE_CORGI_LOG;
+if (log) appendFileSync(log, JSON.stringify({ args, stdin_b64: Buffer.from(stdin).toString("base64") }) + "\n");
+const plan = process.env.FAKE_CORGI_PLAN ? JSON.parse(readFileSync(process.env.FAKE_CORGI_PLAN, "utf8")) : {};
+const key = ["pane", "tab", "launcher", "workspace", "headless"].includes(args[0]) ? `${args[0]} ${args[1]}` : args[0];
+let reply = plan[key] ?? { code: 0, stdout: "ok\n", stderr: "" };
+if (Array.isArray(reply)) {
+  const counter = `${process.env.FAKE_CORGI_PLAN}.${key.replace(/\W/g, "_")}.n`;
+  const n = existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0;
+  writeFileSync(counter, String(n + 1));
+  reply = reply[Math.min(n, reply.length - 1)];
+}
+if (reply.stdout) await Bun.write(Bun.stdout, reply.stdout);
+if (reply.stderr) await Bun.write(Bun.stderr, reply.stderr);
+if (reply.hold_ms) await Bun.sleep(reply.hold_ms);
+process.exit(reply.code ?? 0);

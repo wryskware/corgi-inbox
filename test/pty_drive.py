@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Drive corgi-inbox in a pseudo-terminal (no window) and print the screen.
+
+usage: pty_drive.py OUTDIR STEPS...   each step is  wait:SECONDS | keys:TEXT | shot:NAME
+TEXT takes \\r, \\t, \\x1b and \\x03 escapes. The program runs read-only with the
+fake model unless the environment says otherwise. Screens go to OUTDIR/NAME.txt.
+A small emulator handles what corgi-inbox writes: cursor moves, text, SGR, clears.
+"""
+import os, pty, re, select, signal, struct, sys, time, fcntl, termios
+
+COLS, ROWS = 120, 40
+
+
+class Screen:
+    def __init__(self):
+        self.grid = [[" "] * COLS for _ in range(ROWS)]
+        self.x = self.y = 0
+        self.buf = ""
+
+    def feed(self, data):
+        s = self.buf + data
+        self.buf = ""
+        i = 0
+        while i < len(s):
+            c = s[i]
+            if c == "\x1b":
+                m = re.match(r"\x1b\[([?\d;]*)([A-Za-z~])", s[i:])
+                if not m:
+                    if len(s) - i < 32:
+                        self.buf = s[i:]
+                        return
+                    i += 1
+                    continue
+                params, op = m.group(1), m.group(2)
+                if op == "H":
+                    p = [int(v) if v else 1 for v in params.split(";")] if params else [1, 1]
+                    self.y, self.x = (p + [1, 1])[0] - 1, (p + [1, 1])[1] - 1
+                elif op == "J" and params == "2":
+                    self.grid = [[" "] * COLS for _ in range(ROWS)]
+                i += len(m.group(0))
+                continue
+            if c in "\r\n":
+                i += 1
+                continue
+            if 0 <= self.y < ROWS and 0 <= self.x < COLS:
+                self.grid[self.y][self.x] = c
+                # Wide characters take two cells.
+                if ord(c) >= 0x1F300 or 0x1100 <= ord(c) <= 0x115F or 0x2E80 <= ord(c) <= 0xA4CF or 0xAC00 <= ord(c) <= 0xD7A3 or 0xF900 <= ord(c) <= 0xFAFF or 0xFF00 <= ord(c) <= 0xFF60:
+                    self.x += 1
+            self.x += 1
+            i += 1
+
+    def text(self):
+        return "\n".join("".join(r).rstrip() for r in self.grid)
+
+
+def main():
+    out = sys.argv[1]
+    os.makedirs(out, exist_ok=True)
+    here = os.path.dirname(os.path.abspath(__file__))
+    exe = os.path.join(here, "..", "corgi-inbox")
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp(exe, [exe])
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    os.kill(pid, signal.SIGWINCH)
+    scr = Screen()
+    raw = open(os.path.join(out, "raw.log"), "w")
+
+    def pump(seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if r:
+                try:
+                    d = os.read(fd, 65536).decode("utf8", "replace")
+                except OSError:
+                    return
+                raw.write(d)
+                scr.feed(d)
+
+    for step in sys.argv[2:]:
+        kind, _, arg = step.partition(":")
+        if kind == "wait":
+            pump(float(arg))
+        elif kind == "keys":
+            os.write(fd, arg.encode().decode("unicode_escape").encode("utf8"))
+            pump(0.3)
+        elif kind == "shot":
+            with open(os.path.join(out, arg + ".txt"), "w") as f:
+                f.write(scr.text() + "\n")
+    os.write(fd, b"\x03\x03")
+    pump(0.5)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    os.waitpid(pid, 0)
+
+
+main()
