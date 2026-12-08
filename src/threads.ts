@@ -48,6 +48,13 @@ export function waitingThreads(threads: Thread[], since: Map<string, number>): T
     });
 }
 
+/** A thread that is doing something: running a turn, or held up (Corgi's
+ * `blocked`). Idle, done, asleep and exited threads are quiet, and the tab
+ * folds them into one line. */
+export function isActive(t: Pick<Thread, "status" | "dormant">): boolean {
+  return !t.dormant && (t.status === "working" || t.status === "blocked");
+}
+
 /** Everything that does not wait, in Corgi's order. */
 export function otherThreads(threads: Thread[]): Thread[] {
   return threads.filter(t => !isWaiting(t));

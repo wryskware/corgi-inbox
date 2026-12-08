@@ -98,7 +98,11 @@ export interface ShippedRow {
 export interface View {
   box: RouterBox;
   needs: NeedRow[];
+  /** Threads that do not wait but are doing something (working, blocked). */
   others: OtherRow[];
+  /** Idle, done and asleep threads: one fold line, listed under it only when open. */
+  quiet?: OtherRow[];
+  quietOpen?: boolean;
   selected: string | null;
   scroll: number;
   status: string;
@@ -112,6 +116,21 @@ export interface View {
   /** The daily count, for the status line. */
   count?: string;
 }
+/** The key of the quiet threads' fold line: Enter or a click opens or closes it. */
+export const QUIET_KEY = "fold:quiet";
+
+/** The selectable rows, top to bottom, as `render` lays them out. */
+export function listOrder(v: View): string[] {
+  const quiet = v.quiet ?? [];
+  return [
+    ...(v.shipped ?? []).map(r => r.key),
+    ...v.needs.map(n => n.thread.key),
+    ...v.others.map(o => o.thread.key),
+    ...(quiet.length ? [QUIET_KEY] : []),
+    ...(v.quietOpen ? quiet.map(o => o.thread.key) : []),
+  ];
+}
+
 export interface Frame {
   lines: string[];
   /** Screen row → thread key, for clicks. */
@@ -433,8 +452,10 @@ export function render(v: View, w: number, h: number): Frame {
     });
   }
   body.push({ text: line([], w), key: null });
-  header("ALL THREADS", v.others.length, palette.indigo);
-  for (const r of v.others) {
+  header("WORKING", v.others.length, palette.indigo);
+  const quiet = v.quiet ?? [];
+  if (!v.others.length && !quiet.length) body.push({ text: line([["   no other threads", { fg: palette.faint }]], w), key: null });
+  const threadRow = (r: OtherRow) => {
     const sel = r.thread.key === v.selected;
     const bg = sel ? palette.selBg : palette.bg;
     const state = r.thread.dormant ? "asleep" : r.thread.status;
@@ -453,6 +474,24 @@ export function render(v: View, w: number, h: number): Frame {
         bg,
       ),
     });
+  };
+  v.others.forEach(threadRow);
+  if (quiet.length) {
+    const sel = v.selected === QUIET_KEY;
+    const bg = sel ? palette.selBg : palette.bg;
+    body.push({
+      key: QUIET_KEY,
+      text: line(
+        [
+          [sel ? " ▌ " : "   ", { fg: palette.indigo, bg }],
+          [`${v.quietOpen ? "▾" : "▸"} ${quiet.length} idle or asleep`, { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
+          [`   Enter or click ${v.quietOpen ? "hides" : "lists"} them`, { fg: palette.faint, bg }],
+        ],
+        w,
+        bg,
+      ),
+    });
+    if (v.quietOpen) quiet.forEach(threadRow);
   }
 
   const top = lines.length;

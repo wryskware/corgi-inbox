@@ -88,7 +88,9 @@ corgi-inbox mine [--json]   # this thread's open items
   Threads with `needs_input` come first, then the ones that have waited longest. Each row shows a tag,
   the workspace and title, how long it has waited, and the card's one-line summary. A thread that has
   filed decisions shows how many instead: the card is the fallback for threads that filed nothing.
-- **All threads**: every other live thread, dimmer. Each row shows its state and the card's "about" line.
+- **Working**: the threads that wait on nothing but are running a turn (or that Corgi reports `blocked`),
+  dimmer. Each row shows its state and the card's "about" line. Idle, done and asleep threads fold into
+  one line ("▸ 18 idle or asleep"); Enter or a click on that line lists them under it, and again hides them.
 - Click a row, or select it with ↑ / ↓ and press Enter while the box is empty. Corgi then shows that
   thread in the viewer that is showing this tab (`corgi focus PANE --viewer ID`). If it can't tell which
   viewer that is, the status line says so; it never guesses.

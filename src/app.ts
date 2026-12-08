@@ -10,6 +10,7 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import {
   ago,
   cardKey,
+  isActive,
   isWaiting,
   mergeThreads,
   otherThreads,
@@ -31,7 +32,7 @@ import {
   type ItemStore,
 } from "./items";
 import { InputParser, type Event } from "./tui/input";
-import { diff, render, type Frame, type View } from "./tui/render";
+import { diff, listOrder, QUIET_KEY, render, type Frame, type View } from "./tui/render";
 
 export interface AppDeps {
   corgi: CorgiRunner;
@@ -82,6 +83,8 @@ export class App {
   focus: "decision" | "router" = "router";
   /** The owner left the Decisions section with Esc; it is not taken back by itself. */
   private left = false;
+  /** Whether the quiet threads (idle, done, asleep) are listed under their fold line. */
+  private quietOpen = false;
   decision = new DecisionBox();
   /** A gone thread's answer handed to the router box: closed when that send succeeds. */
   private routed: { id: string; answer: string } | null = null;
@@ -435,18 +438,30 @@ export class App {
         summary: n ? `${n} decision${n === 1 ? "" : "s"} filed` : c ? c.needs.line || c.inflight : "",
       };
     });
-    const others = otherThreads(this.threads).map(t => ({ thread: t, about: this.card(t)?.about ?? "" }));
+    const rest = otherThreads(this.threads).map(t => ({ thread: t, about: this.card(t)?.about ?? "" }));
+    const others = rest.filter(o => isActive(o.thread)),
+      quiet = rest.filter(o => !isActive(o.thread));
     const shipped = shippedItems(this.items).map(it => ({
       key: `item:${it.id}`,
       item: it,
       waited: ago(now - Date.parse(it.created)),
       from: askerPlace(it.from),
     }));
-    const order = [...shipped.map(r => r.key), ...needs.map(n => n.thread.key), ...others.map(o => o.thread.key)];
-    if (this.selected && !order.includes(this.selected)) this.selected = null;
     const busy = this.d.cards.busy;
     const status = [this.status, busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
-    const base: View = { box: this.box, needs, others, selected: this.selected, scroll: this.scroll, status, connected: this.connected };
+    const base: View = {
+      box: this.box,
+      needs,
+      others,
+      quiet,
+      quietOpen: this.quietOpen,
+      shipped,
+      selected: this.selected,
+      scroll: this.scroll,
+      status,
+      connected: this.connected,
+    };
+    if (this.selected && !listOrder(base).includes(this.selected)) this.selected = base.selected = null;
     if (!this.d.items) return base;
     const cur = this.current();
     const open = this.items.filter(i => !i.ships_unless).length;
@@ -454,7 +469,6 @@ export class App {
       ...base,
       focus: this.focus,
       decisionsOpen: open,
-      shipped,
       count: this.count ? countLine(this.count, now) : "",
       decision: cur
         ? {
@@ -472,8 +486,7 @@ export class App {
   }
 
   private order(): string[] {
-    const v = this.view();
-    return [...(v.shipped ?? []).map(r => r.key), ...v.needs.map(n => n.thread.key), ...v.others.map(o => o.thread.key)];
+    return listOrder(this.view());
   }
 
   draw() {
@@ -514,7 +527,10 @@ export class App {
             this.left = false;
           }
         } else if (key?.startsWith("item:")) this.selected = key;
-        else if (key) {
+        else if (key === QUIET_KEY) {
+          this.selected = key;
+          this.quietOpen = !this.quietOpen;
+        } else if (key) {
           this.selected = key;
           if (this.box.mode.kind === "edit") void this.goto(key);
         }
@@ -564,6 +580,7 @@ export class App {
     if (name === "down") this.selected = order[Math.min(order.length - 1, i + 1)];
     else if (name === "up") this.selected = order[Math.max(0, i < 0 ? 0 : i - 1)];
     else if (name === "enter" && this.selected?.startsWith("item:")) this.object(this.selected.slice(5));
+    else if (name === "enter" && this.selected === QUIET_KEY) this.quietOpen = !this.quietOpen;
     else if (name === "enter" && this.selected) void this.goto(this.selected);
     else if (name === "esc") this.selected = null;
   }

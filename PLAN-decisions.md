@@ -70,6 +70,9 @@ Written whole to a temporary name and renamed, so a reader never sees half a fil
 - **A daily count** on the status line: items in today, items closed today, open, the oldest's age. This
   is how Wrysk sees how many threads their attention can carry.
 - The cards stay as the fallback for threads that filed nothing.
+- Below "Needs you", only working threads are listed (Wrysk, 2026-12-08: the old "All threads" took 22 of
+  40 lines, mostly idle threads from other projects). Idle, done and asleep threads fold into one line,
+  "▸ N idle or asleep", which Enter or a click opens and closes.
 
 ## Order of work
 
