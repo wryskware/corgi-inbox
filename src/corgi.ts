@@ -98,7 +98,7 @@ export interface ListViewer {
 export interface ListSnapshot {
   panes: ListPane[];
   workspaces: { id: number; name: string; cwd: string }[];
-  headless: { id: number; agent: ListAgent | null }[];
+  headless: { id: number; workspace?: number | null; agent: ListAgent | null }[];
   viewers: ListViewer[];
 }
 
@@ -107,7 +107,11 @@ export function parseList(text: string): ListSnapshot {
   const v = JSON.parse(text);
   const r = v.result ?? {};
   const headless = Array.isArray(r.headless_sessions)
-    ? r.headless_sessions.map((h: any) => ({ id: Number(h.id), agent: h.agent ?? null }))
+    ? r.headless_sessions.map((h: any) => ({
+        id: Number(h.id),
+        workspace: typeof h.workspace === "number" ? h.workspace : null,
+        agent: h.agent ?? null,
+      }))
     : [];
   return {
     panes: Array.isArray(r.panes) ? r.panes : [],

@@ -11,6 +11,8 @@ import { choicesFor, route } from "./router";
 import { launchNew } from "./send";
 import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
+import { runItemCommand } from "./ask";
+import { ItemStore } from "./items";
 
 function model(): ModelFn {
   return process.env.CORGI_INBOX_MODEL === "fake" ? fakeModel : claudeCli();
@@ -22,6 +24,9 @@ function corgi(): CorgiRunner {
 }
 
 const usage = `corgi-inbox                 the inbox and router (run it in a Corgi tab)
+corgi-inbox ask --kind KIND --question "…" …   file a question for Wrysk; prints its id (ask --help)
+corgi-inbox withdraw ID                   the question no longer matters
+corgi-inbox mine [--json]                 this thread's open items
 corgi-inbox excerpt PROVIDER TRANSCRIPT   print a card's excerpt, no model call
 corgi-inbox card PROVIDER TRANSCRIPT      make one card (one model call) and print it
 corgi-inbox route MESSAGE                 rank live threads for MESSAGE (one model call); sends nothing
@@ -31,6 +36,17 @@ async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
     console.log(usage);
+    return;
+  }
+  if (cmd === "ask" || cmd === "withdraw" || cmd === "mine") {
+    process.exitCode = await runItemCommand(cmd, rest, {
+      env: process.env,
+      cwd: process.cwd(),
+      corgi: corgi(),
+      store: new ItemStore(stateDir()),
+      out: s => process.stdout.write(s),
+      err: s => process.stderr.write(s),
+    });
     return;
   }
   if (cmd === "launch-new") {
@@ -95,6 +111,7 @@ async function main(argv: string[]) {
     ownPane,
     exe: selfExe(),
     outbox: join(stateDir(), "outbox"),
+    items: new ItemStore(stateDir()),
     stdin: process.stdin,
     stdout: process.stdout,
   });

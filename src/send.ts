@@ -124,6 +124,22 @@ export async function goTo(corgi: CorgiRunner, t: Thread, ownPane: number | null
   return { ok: true, reply: `showing pane ${t.pane} in viewer ${found.viewer}` };
 }
 
+/** Opens a picture in Corgi's own image view, in the viewer showing this program. */
+export async function openImage(corgi: CorgiRunner, path: string, ownPane: number | null): Promise<Outcome> {
+  const l = await corgi.run(["list", "--json"]);
+  if (l.code !== 0) return failed(errorName(l) ?? "ListFailed");
+  let found: ViewerResult;
+  try {
+    found = findViewer(parseList(l.stdout), ownPane);
+  } catch {
+    return failed("ListFailed");
+  }
+  if (!found.ok) return { ok: false, error: "NoViewer", message: `can't tell which viewer: ${found.why}`, mayHaveArrived: false };
+  const r = await corgi.run(["action", "open-image", path, "--viewer", String(found.viewer)]);
+  if (r.code !== 0) return failed(errorName(r) ?? `exit ${r.code}`, r.stderr);
+  return { ok: true, reply: `opened ${path} in viewer ${found.viewer}` };
+}
+
 /** A path safe inside single quotes in sh, bash, zsh and fish. */
 function quotable(path: string) {
   return /^[A-Za-z0-9_./@:+-]+$/.test(path);

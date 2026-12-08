@@ -4,6 +4,8 @@
 import { GO_KEY, type RouterBox } from "../router_box";
 import type { Choice } from "../router";
 import type { Tag, Thread } from "../threads";
+import { SHIPPED_DAYS, type Item } from "../items";
+import { LATER_KEY, type DecisionMode, type Draft } from "../decision_box";
 
 export const palette = {
   bg: [14, 12, 28],
@@ -73,6 +75,26 @@ export interface OtherRow {
   thread: Thread;
   about: string;
 }
+/** The one decision on screen. */
+export interface DecisionView {
+  item: Item;
+  waited: string;
+  /** Where it came from: workspace, title, pane. */
+  from: string;
+  /** Whether the asking thread is live, gone, or not known yet. */
+  thread: "live" | "gone" | "unknown";
+  focused: boolean;
+  draft: Draft;
+  mode: DecisionMode;
+  note: string;
+}
+export interface ShippedRow {
+  /** `item:<id>`: the row key. */
+  key: string;
+  item: Item;
+  waited: string;
+  from: string;
+}
 export interface View {
   box: RouterBox;
   needs: NeedRow[];
@@ -81,6 +103,14 @@ export interface View {
   scroll: number;
   status: string;
   connected: boolean;
+  /** Which part takes typing. */
+  focus?: "decision" | "router";
+  decision?: DecisionView | null;
+  /** Open items that wait on the owner (ships-unless ones are not counted). */
+  decisionsOpen?: number;
+  shipped?: ShippedRow[];
+  /** The daily count, for the status line. */
+  count?: string;
 }
 export interface Frame {
   lines: string[];
@@ -107,17 +137,10 @@ function choiceLabel(c: Choice) {
   return c.kind === "thread" ? place(c.thread) : `New thread in ${c.workspace.name}`;
 }
 
-export function render(v: View, w: number, h: number): Frame {
-  const lines: string[] = [];
-  const rows = new Map<number, string>();
-  const box = v.box,
-    m = box.mode;
-  // Router line.
-  const prompt = " ❯ ";
-  const avail = Math.max(1, w - width(prompt) - 1);
-  const before = box.text.slice(0, box.cursor).replace(/\n/g, "⏎");
-  const after = box.text.slice(box.cursor).replace(/\n/g, "⏎");
-  // Keep the cursor in view on a long line.
+/** An editable line's text clipped to `avail` cells around the cursor. */
+function inputLine(text: string, cursor: number, avail: number): { shown: string; cursorX: number } {
+  const before = text.slice(0, cursor).replace(/\n/g, "⏎");
+  const after = text.slice(cursor).replace(/\n/g, "⏎");
   let shown = before + after,
     cursorX = width(before);
   if (cursorX > avail - 1) {
@@ -126,23 +149,188 @@ export function render(v: View, w: number, h: number): Frame {
     shown = "…" + cut + after;
     cursorX = width(cut) + 1;
   }
+  return { shown, cursorX };
+}
+
+/** Words wrapped to `w` cells, at most `max` lines (the last one cut with …). */
+export function wrap(text: string, w: number, max: number): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (width(next) <= w || !cur) cur = next;
+    else {
+      out.push(cur);
+      cur = word;
+    }
+  }
+  if (cur) out.push(cur);
+  if (out.length > max) {
+    const rest = out.slice(max - 1).join(" ");
+    out.length = max - 1;
+    out.push(truncate(rest + " …", w).replace(/ …$/, "…"));
+  }
+  return out.map(l => truncate(l, w));
+}
+
+const kindColor: Record<Item["kind"], Rgb> = {
+  approval: palette.warm,
+  chore: palette.warm,
+  direction: palette.violet,
+  look: palette.cyan,
+};
+
+/** The Decisions section: one item in full. Returns its lines and, when it
+ * takes typing, where the cursor goes (as a line index within the section). */
+function decisionBlock(v: View, w: number): { lines: string[]; keys: Map<number, string>; cursor: { x: number; y: number } | null } {
+  const out: string[] = [];
+  /** Line index → click key, for lines that are more than "the section". */
+  const keys = new Map<number, string>();
+  const d = v.decision;
+  const open = v.decisionsOpen ?? 0;
+  const head: Seg[] = [[" DECISIONS ", { fg: palette.warm, bold: true }], [String(open), { fg: palette.dim }]];
+  if (!d) {
+    out.push(line([...head, ["   nothing to decide", { fg: palette.faint }]], w));
+    out.push(line([], w));
+    return { lines: out, keys, cursor: null };
+  }
+  const it = d.item,
+    m = d.mode;
+  const inner = Math.max(10, w - 4);
+  out.push(
+    line(
+      [
+        ...head,
+        ["   " + it.kind, { fg: kindColor[it.kind], bold: true }],
+        [` · waited ${d.waited} · from ${d.from}`, { fg: palette.dim }],
+        ...(d.thread === "gone" ? ([[" · thread gone", { fg: palette.warm, bold: true }]] as Seg[]) : []),
+      ],
+      w,
+    ),
+  );
+  if (it.objected_at && it.pick)
+    out.push(line([[`   you objected to what it shipped (${it.pick.label}); your answer goes as an objection`, { fg: palette.warm }]], w));
+  for (const l of wrap(it.question, inner, 3)) out.push(line([["   " + l, { fg: palette.fg, bold: true }]], w));
+  if (it.blocks) out.push(line([["   blocks: ", { fg: palette.magenta }], [it.blocks, { fg: palette.fg }]], w));
+  const labelW = Math.min(14, Math.max(...it.options.map(o => width(o.label)), 1));
+  it.options.forEach((o, i) => {
+    const chosen = d.draft.pick === i;
+    const agents = it.pick?.label === o.label;
+    const bg = chosen ? palette.selBg : palette.bg;
+    out.push(
+      line(
+        [
+          [chosen ? " ▸ " : "   ", { fg: palette.magenta, bold: true, bg }],
+          [`${i + 1}  `, { fg: palette.dim, bg }],
+          [pad(o.label, labelW) + "  ", { fg: chosen ? palette.magenta : palette.violet, bold: true, bg }],
+          [o.line, { fg: palette.fg, bold: chosen, bg }],
+          ...(agents ? ([["   ◆ agent's pick", { fg: palette.warm, bg }]] as Seg[]) : []),
+        ],
+        w,
+        bg,
+      ),
+    );
+  });
+  if (it.pick) out.push(line([[`   ◆ ${it.pick.label}: ${it.pick.why}`, { fg: palette.dim }]], w));
+  // Each picture's whole path, wrapped rather than cut; a click opens it in Corgi's image view.
+  it.pictures.forEach((p, i) => {
+    const label = "   picture ";
+    const room = Math.max(8, w - width(label) - 1);
+    const parts: string[] = [];
+    let cur = "";
+    for (const ch of p) {
+      if (width(cur + ch) > room) {
+        parts.push(cur);
+        cur = "";
+      }
+      cur += ch;
+    }
+    parts.push(cur);
+    parts.forEach((part, j) => {
+      keys.set(out.length, `picture:${i}`);
+      out.push(line([[j === 0 ? label : " ".repeat(width(label)), { fg: palette.dim }], [part, { fg: palette.cyan }]], w));
+    });
+  });
+  if (it.pictures.length) out.push(line([["   click a picture to open it in Corgi's image view", { fg: palette.faint }]], w));
+  // The answer line.
+  const prompt = " ❯ ";
+  const chip = d.draft.pick !== null && it.options[d.draft.pick] ? `[${it.options[d.draft.pick].label}] ` : "";
+  let cursor: { x: number; y: number } | null = null;
+  if (!d.focused) {
+    out.push(line([[prompt, { fg: palette.faint }], [chip + (d.draft.text || "Tab to answer"), { fg: palette.faint }]], w));
+  } else {
+    const avail = Math.max(1, w - width(prompt) - width(chip) - 1);
+    const { shown, cursorX } = inputLine(d.draft.text, d.draft.cursor, avail);
+    const empty = !chip && !d.draft.text;
+    const placeholder = it.options.length ? `1–${it.options.length} picks · or type an answer` : "type an answer";
+    out.push(
+      line(
+        [
+          [prompt, { fg: palette.warm, bold: true }],
+          [chip, { fg: palette.magenta, bold: true }],
+          empty ? [placeholder, { fg: palette.faint }] : [shown, { fg: palette.fg }],
+        ],
+        w,
+      ),
+    );
+    if (m.kind === "edit") cursor = { x: width(prompt) + width(chip) + (empty ? 0 : cursorX), y: out.length - 1 };
+  }
+  const hint = (s: string, c: Rgb = palette.dim, bold = false) => out.push(line([["   " + s, { fg: c, bold }]], w));
+  const later = LATER_KEY === "tab" ? "Tab" : LATER_KEY;
+  if (m.kind === "sending") hint("sending…");
+  else if (m.kind === "failed") {
+    hint("✗ " + m.outcome.message, palette.warm, true);
+    hint("Esc back to the answer · nothing is resent");
+  } else if (d.focused) {
+    if (d.note) hint(d.note, palette.violet);
+    hint(
+      d.thread === "gone"
+        ? `the thread is gone: Enter hands the answer to the router box · ${later} later · Esc leave`
+        : `${it.options.length ? "digit pick · " : ""}type an answer · Enter send · ${later} later · Esc leave`,
+    );
+  } else if (d.note) hint(d.note, palette.violet);
+  out.push(line([], w));
+  return { lines: out, keys, cursor };
+}
+
+export function render(v: View, w: number, h: number): Frame {
+  const lines: string[] = [];
+  const rows = new Map<number, string>();
+  const box = v.box,
+    m = box.mode;
+  // Router line.
+  const prompt = " ❯ ";
+  const avail = Math.max(1, w - width(prompt) - 1);
+  // Keep the cursor in view on a long line.
+  const { shown, cursorX } = inputLine(box.text, box.cursor, avail);
+  const routerFocused = v.focus !== "decision" || m.kind !== "edit";
   const placeholder = box.text ? null : "type a message; Enter proposes where it goes";
   lines.push(
     line(
       [
-        [prompt, { fg: palette.magenta, bold: true }],
+        [prompt, { fg: routerFocused ? palette.magenta : palette.faint, bold: true }],
         placeholder ? [placeholder, { fg: palette.faint }] : [shown, { fg: palette.fg }],
       ],
       w,
     ),
   );
-  const cursor = m.kind === "edit" ? { x: width(prompt) + cursorX, y: 0 } : null;
+  let cursor = m.kind === "edit" && routerFocused ? { x: width(prompt) + cursorX, y: 0 } : null;
 
   // The router's own block.
   const hint = (s: string) => line([["   " + s, { fg: palette.dim }]], w);
   if (m.kind === "edit") {
+    const onItem = v.selected?.startsWith("item:");
+    const back = v.decision && v.focus !== "decision" ? "Tab decisions · " : "";
     lines.push(
-      hint(box.note ? box.note : "Enter route · ↑↓ pick a thread · Enter or click: go to it · Ctrl+C quit"),
+      hint(
+        box.note
+          ? box.note
+          : !routerFocused
+            ? "Esc leaves the decision to type a message here"
+            : onItem
+            ? `Enter object to the selected pick · ${back}↑↓ move · Esc unselect`
+            : `${back}Enter route · ↑↓ pick a thread · Enter or click: go to it · Ctrl+C quit`,
+      ),
     );
   } else if (m.kind === "routing") {
     lines.push(hint("finding the thread… (Esc cancels)"));
@@ -178,6 +366,17 @@ export function render(v: View, w: number, h: number): Frame {
   }
   lines.push(line([], w));
 
+  // Decisions: one item in full.
+  if (v.decision !== undefined) {
+    const blk = decisionBlock(v, w);
+    const at = lines.length;
+    blk.lines.forEach((l, i) => {
+      rows.set(at + i, blk.keys.get(i) ?? "decision");
+      lines.push(l);
+    });
+    if (blk.cursor) cursor = { x: blk.cursor.x, y: at + blk.cursor.y };
+  }
+
   // Lists, scrolled to keep the selection in view.
   const body: { text: string; key: string | null }[] = [];
   const header = (label: string, n: number, c: Rgb) =>
@@ -185,6 +384,34 @@ export function render(v: View, w: number, h: number): Frame {
   const tagW = 9,
     placeW = Math.max(16, Math.min(44, Math.floor(w * 0.34))),
     waitW = 5;
+  const shipped = v.shipped ?? [];
+  if (shipped.length) {
+    body.push({
+      text: line([[" SHIPPED WITHOUT YOU ", { fg: palette.cyan, bold: true }], [String(shipped.length), { fg: palette.dim }], [`   select one and press Enter to object · each leaves after ${SHIPPED_DAYS} days`, { fg: palette.faint }]], w),
+      key: null,
+    });
+    for (const r of shipped) {
+      const sel = r.key === v.selected;
+      const bg = sel ? palette.selBg : palette.bg;
+      const pick = r.item.pick ? r.item.options.find(o => o.label === r.item.pick!.label) : undefined;
+      body.push({
+        key: r.key,
+        text: line(
+          [
+            [sel ? " ▌ " : "   ", { fg: palette.cyan, bg }],
+            [pad(r.item.kind, tagW), { fg: kindColor[r.item.kind], bg }],
+            [pad(r.from, placeW), { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
+            [truncate(r.waited, waitW).padStart(waitW), { fg: palette.dim, bg }],
+            ["  " + r.item.question, { fg: palette.fg, bg }],
+            [`  → ${r.item.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`, { fg: palette.cyan, bg }],
+          ],
+          w,
+          bg,
+        ),
+      });
+    }
+    body.push({ text: line([], w), key: null });
+  }
   header("NEEDS YOU", v.needs.length, palette.magenta);
   if (!v.needs.length) body.push({ text: line([["   nothing waits on you", { fg: palette.faint }]], w), key: null });
   for (const r of v.needs) {
@@ -241,7 +468,8 @@ export function render(v: View, w: number, h: number): Frame {
     if (b?.key) rows.set(lines.length, b.key);
     lines.push(b ? b.text : line([], w));
   }
-  lines.push(line([[" " + (v.connected ? "" : "not connected to Corgi · ") + v.status, { fg: palette.dim }]], w, palette.bg));
+  const status = [v.count, v.status].filter(Boolean).join(" · ");
+  lines.push(line([[" " + (v.connected ? "" : "not connected to Corgi · ") + status, { fg: palette.dim }]], w, palette.bg));
   return { lines: lines.slice(0, h), rows, cursor, scroll };
 }
 
