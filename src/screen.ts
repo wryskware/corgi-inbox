@@ -83,6 +83,8 @@ export interface World {
   presets: PresetFile;
   /** A paste: the kept copies of the pictures it names, a refusal, or null when it is text. Without it every paste is text. */
   attach?(text: string): { pictures: string[] } | { error: string } | null;
+  /** Ctrl+V: the kept copies of the clipboard's pictures, or why nothing was attached. Without it Ctrl+V does nothing. */
+  clipboard?(): { pictures: string[] } | { error: string };
 }
 
 const withPics = (p: readonly string[]) => (p.length ? { pictures: [...p] } : {});
@@ -314,17 +316,28 @@ export class Screen {
     this.select(order[next]);
   }
 
-  /** A paste of pictures into an input: they join `to` (each once) and true is returned; anything else is text (false). */
-  private attached(e: Key, to: string[], w: World, say: (note: string) => void): boolean {
-    if (!("text" in e) || !e.paste || !w.attach) return false;
-    const r = w.attach(e.text);
-    if (!r) return false;
+  /** Pictures into an input: they join `to`, each once; a refusal is said and attaches nothing. */
+  private attach(r: { pictures: string[] } | { error: string }, to: string[], say: (note: string) => void) {
     if ("error" in r) say(r.error);
     else {
       for (const p of r.pictures) if (!to.includes(p)) to.push(p);
       say("");
     }
+  }
+
+  /** A paste of pictures into an input: they join `to` and true is returned; anything else is text (false). */
+  private attached(e: Key, to: string[], w: World, say: (note: string) => void): boolean {
+    if (!("text" in e) || !e.paste || !w.attach) return false;
+    const r = w.attach(e.text);
+    if (!r) return false;
+    this.attach(r, to, say);
     return true;
+  }
+
+  /** The unfiled card to a thread, made if it is not there yet; the caller opens it. */
+  private draftTo(tk: string): string {
+    if (!this.drafts.includes(tk)) this.drafts.push(tk);
+    return DRAFT + tk;
   }
 
   private listKey(e: Key, w: World): Effect[] {
@@ -332,12 +345,11 @@ export class Screen {
     const b = this.bottom;
     const at = atMatches(b.text, w.threads);
     const bottomEmpty = b.empty && !this.bottomPictures.length;
+    // Typing (or pasting) on a thread's line that has no card opens a card to that thread.
+    const toThread = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel.slice(THREAD.length) : null;
     if ("text" in e) {
-      // Typing on a thread's line that has no card opens a card to that thread.
-      if (bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w)) {
-        const tk = sel.slice(THREAD.length);
-        if (!this.drafts.includes(tk)) this.drafts.push(tk);
-        const key = DRAFT + tk;
+      if (toThread) {
+        const key = this.draftTo(toThread);
         const u = this.ui(key);
         if (!this.attached(e, u.pictures, w, n => (u.note = n))) u.editor.insert(e.text);
         this.open(key);
@@ -397,7 +409,20 @@ export class Screen {
         if (b.empty) this.bottomPictures.pop();
         else b.key(e);
         return [];
-      case "ctrl-v":
+      case "ctrl-v": {
+        // The clipboard's picture goes where a pasted one would. A clipboard without one opens nothing.
+        const r = w.clipboard?.();
+        if (!r) return [];
+        if ("error" in r) this.note = r.error;
+        else if (toThread) {
+          const key = this.draftTo(toThread);
+          const u = this.ui(key);
+          this.attach(r, u.pictures, n => (u.note = n));
+          this.open(key);
+        } else this.attach(r, this.bottomPictures, n => (this.note = n));
+        return [];
+      }
+      case "ctrl-f":
         this.cycleView(w);
         return [];
       case "ctrl-r":
@@ -474,7 +499,7 @@ export class Screen {
       return [];
     }
     if (name === "ctrl-p" && card) return this.retag(id, w);
-    if (name === "ctrl-v") return this.cycleView(w), [];
+    if (name === "ctrl-f") return this.cycleView(w), [];
     if (name === "ctrl-r") return this.cycleSort(), [];
     if (m.kind === "sending") {
       if (name === "esc") this.leave(key, u);
@@ -533,6 +558,11 @@ export class Screen {
           return [];
         }
         break;
+      case "ctrl-v": {
+        const r = w.clipboard?.();
+        if (r) this.attach(r, u.pictures, n => (u.note = n));
+        return [];
+      }
       case "ctrl-c":
         if (!u.editor.empty || u.pictures.length) {
           u.editor.clear();

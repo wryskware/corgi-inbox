@@ -22,13 +22,14 @@ test("Alt+Enter (Escape then Enter in one read) is its own key; Ctrl+J is a new 
   const p = new InputParser();
   expect(p.feed("\x1b\r")).toEqual([{ name: "alt-enter" }]);
   expect(p.feed("a\nb")).toEqual([{ text: "a" }, { name: "newline" }, { text: "b" }]);
-  expect(p.feed("\x13\x0f\x04\x10\x12\x16")).toEqual([
+  expect(p.feed("\x13\x0f\x04\x10\x12\x16\x06")).toEqual([
     { name: "ctrl-s" },
     { name: "ctrl-o" },
     { name: "ctrl-d" },
     { name: "ctrl-p" },
     { name: "ctrl-r" },
     { name: "ctrl-v" },
+    { name: "ctrl-f" },
   ]);
   // Escape alone, then Enter in a later read, stay two keys.
   expect(p.feed("\x1b")).toEqual([{ name: "esc" }]);

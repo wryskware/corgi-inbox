@@ -37,6 +37,8 @@ export interface AppDeps {
   /** The state folder, for what Whistle started each pane on; none when not given. */
   state?: string;
   now?: () => number;
+  /** Ctrl+V: the clipboard's pictures, kept in the given state folder. Ctrl+V does nothing when not given. */
+  clipboard?: (state: string) => { pictures: string[] } | { error: string };
 }
 
 const fail = (error: string, message: string, mayHaveArrived = false): Extract<Outcome, { ok: false }> => ({ ok: false, error, message, mayHaveArrived });
@@ -397,6 +399,7 @@ export class App {
       presets: this.presets,
       // Pasted pictures are kept in the state folder the cards are in.
       attach: text => attachPaste(this.d.cards.dir, text),
+      ...(this.d.clipboard ? { clipboard: () => this.d.clipboard!(this.d.cards.dir) } : {}),
     };
   }
 
@@ -482,10 +485,10 @@ export class App {
 
   private hint(): string {
     const s = this.screen;
-    const keys = "Ctrl+V view · Ctrl+R sort";
+    const keys = "Ctrl+F view · Ctrl+R sort · Ctrl+V picture";
     if (s.openKey) {
       const c = s.openKey.startsWith(CARD) ? this.cards.find(x => CARD + x.id === s.openKey) : null;
-      return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll the card · Esc back to the list`;
+      return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll · Esc back`;
     }
     if (!s.bottom.empty || s.bottomPictures.length) {
       const at = atMatches(s.bottom.text, this.threads);

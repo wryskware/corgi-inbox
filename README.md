@@ -47,9 +47,11 @@ to that thread, with no model call.
 
 ### Pictures go with your words
 
-Paste a screenshot into any input and it is attached to what you are writing. Whistle keeps its own copy,
-shows it above the input, lets the dispatcher look at it, and gives its path to whichever thread your
-words go to. Backspace in an empty input takes the newest one off again.
+Press Ctrl+V with a screenshot on the clipboard and it is attached to what you are writing, in any
+input. Whistle keeps its own copy, shows it above the input, lets the dispatcher look at it, and gives
+its path to whichever thread your words go to. Backspace in an empty input takes the newest one off
+again. (Ctrl+V reads the clipboard with `wl-paste`, so it needs Wayland for now; an image pasted with
+your terminal's own paste key is attached the same way.)
 
 ### New threads name their model
 
@@ -60,7 +62,7 @@ you can edit.
 
 ### Sort, filter and tag
 
-Ctrl+R changes the sort: by thread, priority, kind, age or workspace. Ctrl+V narrows the view to one
+Ctrl+R changes the sort: by thread, priority, kind, age or workspace. Ctrl+F narrows the view to one
 workspace or one thread. Ctrl+P changes a card's priority, and your tag sticks.
 
 ![The list, sorted by priority](docs/img/list.png)

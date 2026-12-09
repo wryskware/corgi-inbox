@@ -28,6 +28,7 @@ export type KeyName =
   | "ctrl-s"
   | "ctrl-p"
   | "ctrl-r"
+  | "ctrl-f"
   | "ctrl-v";
 
 /** `paste`: the text came as one bracketed paste (a pasted picture arrives as its path). */
@@ -78,6 +79,7 @@ const ctrl: Record<string, KeyName> = {
   "\x17": "ctrl-w",
   "\x01": "home",
   "\x05": "end",
+  "\x06": "ctrl-f",
 };
 
 export class InputParser {

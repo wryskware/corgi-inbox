@@ -55,23 +55,33 @@ export function pastedPictures(text: string): string[] | null {
   return out;
 }
 
-const tooBig = `that picture is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; nothing was attached`;
+export const TOO_BIG = `that picture is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; nothing was attached`;
 
-/** Copies a picture to `STATE/pictures/<first 32 hex of its sha256>.<ext>`; the same bytes are one file. */
-export function keepPicture(state: string, src: string): { ok: true; path: string } | { ok: false; error: string } {
+type Kept = { ok: true; path: string } | { ok: false; error: string };
+
+/** Keeps a picture's bytes as `STATE/pictures/<first 32 hex of their sha256>.<ext>`; the same bytes are one file. */
+export function keepBytes(state: string, bytes: Uint8Array, ext: string): Kept {
   try {
-    if (statSync(src).size > MAX_PICTURE_BYTES) return { ok: false, error: tooBig };
-    const bytes = readFileSync(src);
-    if (bytes.length > MAX_PICTURE_BYTES) return { ok: false, error: tooBig };
+    if (bytes.length > MAX_PICTURE_BYTES) return { ok: false, error: TOO_BIG };
     const dir = picturesDir(state);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const path = join(dir, `${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}.${extname(src).slice(1).toLowerCase()}`);
+    const path = join(dir, `${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}.${ext.toLowerCase()}`);
     if (!existsSync(path)) {
       const tmp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
       writeFileSync(tmp, bytes, { mode: 0o600 });
       renameSync(tmp, path);
     }
     return { ok: true, path };
+  } catch (e) {
+    return { ok: false, error: `could not keep the picture: ${(e as Error).message}; nothing was attached` };
+  }
+}
+
+/** Copies a picture file into `STATE/pictures`, as `keepBytes` names it. */
+export function keepPicture(state: string, src: string): Kept {
+  try {
+    if (statSync(src).size > MAX_PICTURE_BYTES) return { ok: false, error: TOO_BIG };
+    return keepBytes(state, readFileSync(src), extname(src).slice(1));
   } catch (e) {
     return { ok: false, error: `could not keep the picture: ${(e as Error).message}; nothing was attached` };
   }
@@ -85,7 +95,7 @@ export function attachPaste(state: string, text: string): { pictures: string[] }
   // Sizes first, so a refused paste leaves no copy behind that no message points at.
   for (const s of srcs) {
     try {
-      if (statSync(s).size > MAX_PICTURE_BYTES) return { error: tooBig };
+      if (statSync(s).size > MAX_PICTURE_BYTES) return { error: TOO_BIG };
     } catch {}
   }
   const pictures: string[] = [];

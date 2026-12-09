@@ -25,7 +25,7 @@ function viewFor(cards: ReturnType<typeof agentCard>[], s: Screen, now: number):
     sortLabel: "by thread",
     counts: { open: 1, high: 0, oldest: null },
     bottom: { editor: s.bottom, focused: !c, matches: [], match: 0, addressed: false },
-    hint: "Ctrl+V view · Ctrl+R sort",
+    hint: "Ctrl+F view · Ctrl+R sort · Ctrl+V picture",
     status: "",
     connected: true,
     scroll: 0,

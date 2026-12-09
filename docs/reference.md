@@ -133,7 +133,8 @@ In the list:
 | Enter | open the card; go to the thread; open or close a fold; object to a shipped pick |
 | typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
 | Tab | go to the selected row's thread |
-| Ctrl+V | change the view: everything, the selected row's workspace, its thread |
+| Ctrl+F | change the view: everything, the selected row's workspace, its thread |
+| Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
 | Ctrl+P | change the selected card's priority (your tag sticks; an agent never changes it) |
 | Ctrl+D | close the selected card, if it is yours or its thread is gone |
@@ -172,7 +173,7 @@ In a card with the dispatcher (one you opened, or one with proposals on it):
 | Esc | cancel a dispatcher call that is running; else back to the list |
 
 In any card: **Ctrl+D** closes it if it is yours or its thread is gone (a live thread's question is
-answered, not closed); **Ctrl+P**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
+answered, not closed); **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
 card; **Ctrl+C** clears the input, then the pick, then quits.
 
 With the mouse: click a row to open it or go to its thread; click an option to pick it; click a picture
@@ -186,9 +187,16 @@ can't tell which viewer that is, the status line says so; it never guesses.
 ## Pictures
 
 A pasted image becomes a picture on the message you are writing, in any input: the bottom line, an
-agent's card, or a card to a thread.
+agent's card, or a card to a thread. There are two ways to paste one: **Ctrl+V**, and your terminal's
+own paste key.
 
-- **What counts**: a paste whose whole text is the path of an image file, or several paths one per line.
+- **Ctrl+V** reads the clipboard itself, with `wl-paste` (so Wayland only for now, and the
+  `wl-clipboard` package must be installed). A png, jpeg, webp or gif image on the clipboard is
+  attached. So is a clipboard that names image files: a file copied in a file manager, or a copied
+  path. Anything else attaches nothing and a note says why; text is pasted with the terminal's paste
+  key. On a thread's line that has no card, Ctrl+V opens a card to that thread, as typing does.
+
+- **What counts from the terminal's paste key**: a paste whose whole text is the path of an image file, or several paths one per line.
   Each must be an absolute path to an existing png, jpg, jpeg, gif or webp file. Quotes around the path,
   backslash-escaped spaces and a `file://` address are accepted. That is how a terminal hands over an
   image: Corgi saves a pasted clipboard image to a file and pastes the file's path, and a file dragged

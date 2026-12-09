@@ -219,11 +219,11 @@ describe("the list and the bottom line", () => {
     const s = new Screen();
     s.select(`card:${c.id}`);
     const w = world([c], undefined, s);
-    press(s, w, K("ctrl-v"));
+    press(s, w, K("ctrl-f"));
     expect(s.view).toEqual({ workspace: 2 });
-    press(s, w, K("ctrl-v"));
+    press(s, w, K("ctrl-f"));
     expect(s.view).toEqual({ thread: "pane:8" });
-    press(s, w, K("ctrl-v"));
+    press(s, w, K("ctrl-f"));
     expect(s.view).toEqual({ all: true });
     press(s, w, K("ctrl-r"));
     expect(s.sort).toBe("priority");
