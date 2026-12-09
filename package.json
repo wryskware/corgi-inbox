@@ -3,6 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": { "whistle": "./whistle", "corgi-inbox": "./corgi-inbox" },
-  "scripts": { "test": "bun test" }
+  "bin": {
+    "whistle": "./whistle",
+    "corgi-inbox": "./corgi-inbox"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
 }
