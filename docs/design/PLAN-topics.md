@@ -181,6 +181,18 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   scrolled to its end, the input in sight.
 - **History is read when the topic opens** and again with the 15-second reload while it is open, never
   per frame. Cards filed before topics are in a topic's history when who asked is one of its sessions.
+- **The cards that wait stay in sight** (the planner's, found on the first real drawing). A last message
+  too long for the screen would push the history and the waiting cards off the top, the selected card
+  among them. While cards wait in the topic, such a message shows only its end, under a line that says
+  how many lines are above; PgUp, the wheel or a click on that line shows it whole. With no card
+  waiting the message is not cut: its end and the input are what you came for.
+- **One stop per session in the list.** A header above a row that stands for the same session (its last
+  message, what you sent) is not a stop of its own for the arrow keys; a click on it opens the topic.
+  The header of a topic with no live session is a stop: nothing else stands for it.
+- **Words left in a topic's input** are kept for the run, and the session's header in the list says
+  "words not sent" until they are sent or cleared.
+- **The topic takes the whole list area** while it is open, and so does a card opened from it; the bottom
+  line is not shown under an open topic, whose own input is the place to type.
 
 ### Naming and closing (package 3, TOPIC-CLOSE)
 
@@ -199,6 +211,10 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   ENTER-OPENS, going there marked it read; now Ctrl+D on it closes its topic until it has something new.
 - **Words.** The sort "by thread" is "by topic"; the view "this thread" is "this topic"; `@name` matches
   topic titles; the bottom line says "send to a topic (@name)".
+- **The new card to a thread goes away.** After package 2 it is still what typing on a session's row and
+  `@name` on the bottom line open. Both open the topic with the words in its input, the rows of unsent
+  new cards leave the list (the header's "words not sent" stands for them), and the code that drew that
+  card is removed.
 
 ## Order of work
 
