@@ -209,8 +209,17 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   later than `closed_at`). The dispatcher may reopen one too.
   This is also how a waiting session that filed nothing is dismissed without going to its pane: before
   ENTER-OPENS, going there marked it read; now Ctrl+D on it closes its topic until it has something new.
+- **Where it applies.** Ctrl+N and Ctrl+D act on a topic's header line, on every row that stands for a
+  session and not for a card, and inside the open topic while its input is empty. On a card's own row
+  and in an open card Ctrl+D keeps its meaning (close the card). Inside the topic, Ctrl+D with words
+  typed closes nothing and says to send or clear them first.
+- **A closed topic is not a deleted one.** Its file, its cards and its history stay. `/reopen` undoes
+  the last close, a topic's included.
+
+### The words, and the end of the new card to a thread (package 4, TOPIC-WORDS)
+
 - **Words.** The sort "by thread" is "by topic"; the view "this thread" is "this topic"; `@name` matches
-  topic titles; the bottom line says "send to a topic (@name)".
+  topic titles; the bottom line says "send to a topic (@name)"; `/filter` and the help say "topic".
 - **The new card to a thread goes away.** After package 2 it is still what typing on a session's row and
   `@name` on the bottom line open. Both open the topic with the words in its input, the rows of unsent
   new cards leave the list (the header's "words not sent" stands for them), and the code that drew that
@@ -226,10 +235,12 @@ independent pass, and merged to main when it stands on its own.
    `mine` and `show` name the topic. Nothing else on screen changes.
 2. **TOPIC-VIEW.** Enter on a topic's line opens the topic: its history, the cards that wait, the
    session's last message and the input, as "The open topic, in full" says.
-3. **TOPIC-CLOSE.** Naming a topic, closing it and its coming back, and the words that say "topic".
-4. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
+3. **TOPIC-CLOSE.** Naming a topic, closing it and its coming back.
+4. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
+   the new card to a thread is removed.
+5. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
    to the topic and hands it the topic's open cards; `whistle topic` and its native tool.
-5. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
+6. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title, move a card or a session, merge.
 
 Later tickets: two sessions side by side on one topic; a session Whistle runs itself, without Corgi.
