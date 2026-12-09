@@ -41,20 +41,11 @@ export interface CardOption {
 
 /** A dispatcher proposal as stored on its message, so a restart shows it
  * again. Things are named by plain keys and ids, never by live objects. */
-export interface StoredProposal {
-  kind: "forward" | "new_thread" | "reopen";
-  text: string;
-  verbatim: boolean;
-  reason: string;
-  /** forward: the thread's key and title when it was offered. */
-  thread?: string;
-  title?: string;
-  /** new_thread: where, and on which preset. */
-  workspace?: { id: number; name: string };
-  preset?: { name: string; agent: string; model: string; effort: string };
-  /** reopen: the card's id. */
-  card?: string;
-}
+export type StoredProposal = { text: string; verbatim: boolean; reason: string } & (
+  | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
+  | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: { name: string; agent: "claude" | "codex"; model: string; effort: string } }
+  | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
+);
 
 export interface Message {
   /** ISO time. */

@@ -151,9 +151,9 @@ describe("the back-and-forth", () => {
     const c = store.file({ ...agentCard(), from: null, kind: null, options: [], pick: null, question: "where does saving go?" });
     const s = store.say(c.id, "and autosave?", {});
     expect(s.ok && s.card.turn).toBe("dispatcher");
-    const d = store.dispatcherSaid(c.id, { text: "Start a thread.", model: "m", effort: "medium", proposals: [{ kind: "forward", text: "t", verbatim: true, reason: "r", thread: "pane:8" }] });
+    const d = store.dispatcherSaid(c.id, { text: "Start a thread.", model: "m", effort: "medium", proposals: [{ kind: "forward", text: "t", verbatim: true, reason: "r", thread: "pane:8", title: "water" }] });
     expect(d.ok && d.card.turn).toBe("owner");
-    expect(d.ok && d.card.messages[1].proposals?.[0].thread).toBe("pane:8");
+    expect(d.ok && d.card.messages[1].proposals?.[0]).toMatchObject({ kind: "forward", thread: "pane:8" });
     const t = askerOf(thread({ pane: 8, session: "s-8", key: "pane:8", title: "water" }));
     const h = store.handTo(c.id, t);
     expect(h.ok && h.card).toMatchObject({ party: "thread", origin: "owner" });

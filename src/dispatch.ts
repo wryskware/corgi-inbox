@@ -9,7 +9,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import type { Card } from "./cards";
+import type { Card, StoredProposal } from "./cards";
 import { READ_TOOLS, type ModelFn, type ModelMeta } from "./model";
 import type { Preset, PresetFile } from "./presets";
 import type { Summary } from "./summaries";
@@ -57,10 +57,7 @@ export interface DispatchOptions {
 }
 
 /** A proposal as stored on the dispatcher's message, so a restart shows it again. */
-export type StoredProposal =
-  | { kind: "forward"; thread: string; title: string; text: string; verbatim: boolean; reason: string }
-  | { kind: "new_thread"; workspace: number; workspace_name: string; cwd: string; preset: Preset; text: string; verbatim: boolean; reason: string }
-  | { kind: "reopen"; card: string; question: string; text: string; verbatim: boolean; reason: string };
+export type { StoredProposal } from "./cards";
 
 export function toStored(p: Proposal): StoredProposal {
   const base = { text: p.text, verbatim: p.verbatim, reason: p.reason };

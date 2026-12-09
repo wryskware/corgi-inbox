@@ -722,7 +722,7 @@ export class App {
         model: reply.model,
         effort: reply.effort,
         // dispatch.ts stores a proposal's workspace as its id; proposals.ts reads either shape.
-        proposals: reply.proposals.map(toStored) as unknown as StoredProposal[],
+        proposals: reply.proposals.map(toStored),
       });
       if (!r.ok) this.status = "the dispatcher answered on a card that has since closed";
       if (this.screen.hasUi(CARD + id)) this.screen.ui(CARD + id).proposal = 0;
