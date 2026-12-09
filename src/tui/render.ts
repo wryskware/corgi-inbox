@@ -394,6 +394,8 @@ interface CardRows {
   cursor: { row: number; x: number } | null;
   /** In an open topic: how many rows the session's last message takes when it is shown whole. */
   message?: number;
+  /** On a new topic's proposal: how many rows its brief takes as drawn. */
+  brief?: number;
 }
 
 const label = (m: Message) => (m.from === "owner" ? "you" : m.from === "agent" ? "agent" : m.from === "dispatcher" ? "dispatcher" : "note");
@@ -598,8 +600,9 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
 }
 
 /** `clip`: in an open topic, the most rows of the session's last message to show (its end). */
-function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardRows {
+function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefRows = BRIEF_ROWS): CardRows {
   let message: number | undefined;
+  let briefDrawn = 0;
   /** Where the cursor goes while the open topic's title is typed. */
   let naming: CardRows["cursor"] = null;
   const out = rowWriter(inner);
@@ -688,9 +691,11 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
         para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
         para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
         const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
-        const shown = brief.length > BRIEF_ROWS ? brief.slice(0, BRIEF_ROWS - 1) : brief;
+        const shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
         for (const r of shown) add([["      " + r, { fg: palette.dim }]], `proposal:${i}`);
-        if (shown.length < brief.length) para([[`      … ${brief.length - shown.length} more lines, all of it is sent`, { fg: palette.faint }]], 6, `proposal:${i}`);
+        const rest = brief.length - shown.length;
+        if (rest) add([[truncate(`      … ${rest} more line${rest === 1 ? "" : "s"}, all of it is sent`, inner), { fg: palette.faint }]], `proposal:${i}`);
+        briefDrawn += shown.length + (rest ? 1 : 0);
       }
       if (sel && (!p.verbatim || c?.party === "thread")) {
         para([["    " + (p.verbatim ? "sends your words: " : "sends the dispatcher's words: "), { fg: palette.faint }], [p.text, { fg: palette.dim }]], 4, `proposal:${i}`);
@@ -766,11 +771,12 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
   if (o.back) hint = hint.replace("back to the list", `back to the ${o.back}`);
   if (o.topic && (!ed.empty || u.pictures.length) && !commandHint(o)) hint = `to ${recipient} · ${hint}`;
   para([[hint + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
-  return { rows, cursor, message };
+  return { rows, cursor, message, brief: briefDrawn };
 }
 
-/** Rows of a new topic's brief shown on its proposal; the rest is sent, not drawn. */
+/** Rows of a new topic's brief shown on its proposal, at most and (on a short screen) at least; the rest is sent, not drawn. */
 const BRIEF_ROWS = 24;
+const BRIEF_ROWS_MIN = 6;
 
 /** What Enter does with `/new` or `//new` in an agent's card or an open topic's input; null for anything else. */
 function commandHint(o: OpenCard): string | null {
@@ -821,6 +827,12 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
     // A long last message would push the cards that wait off the screen: show its end, and say how much is above.
     const keep = Math.max(3, room - (drawn.rows.length - drawn.message) - 1);
     if (keep < drawn.message) drawn = cardRows(o, inner, now, keep);
+  }
+  if (drawn.brief && drawn.rows.length > room) {
+    // A long brief would push the proposal's own lines (what starts, where, on which preset) off the screen:
+    // its first rows are shown, as many as fit. They hold where it came from and your words.
+    const keep = Math.max(BRIEF_ROWS_MIN, drawn.brief - (drawn.rows.length - room));
+    if (keep < drawn.brief) drawn = cardRows(o, inner, now, undefined, keep);
   }
   const { rows, cursor } = drawn;
   let start = 0,
