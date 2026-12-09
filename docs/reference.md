@@ -125,6 +125,10 @@ place.
   the question; the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
   part showing.
+- **A new card to a thread** shows its state, model and effort when known, what it is about, and its
+  last assistant message with the age of the transcript. If the message is unavailable, the card shows
+  the one-line summary when it has one. Tab goes to the thread to answer a permission prompt or picker.
+  Esc leaves an empty new card without filing it.
 - **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
   with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
   yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of

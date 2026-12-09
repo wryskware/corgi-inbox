@@ -11,6 +11,7 @@ export interface Msg {
 
 export const EXCERPT_CAP = 8000;
 const RECENT_PROMPTS = 3;
+const TAIL_SPANS = [2 << 20, 8 << 20, 32 << 20];
 
 /** Text Claude Code writes as a user message that the user did not type. */
 const claudeNoise = [
@@ -186,16 +187,46 @@ export function parserFor(provider: string | null): ((lines: Iterable<string>) =
 
 /** Lines of a byte range; a partial first line of a tail chunk is dropped. */
 async function readLines(path: string, start: number, end: number): Promise<string[]> {
-  const text = await Bun.file(path).slice(start, end).text();
+  const text = await Bun.file(path).slice(Math.max(0, start - 1), end).text();
   const lines = text.split("\n");
   if (start > 0) lines.shift();
   return lines;
 }
 
-export interface TranscriptExcerpt {
-  text: string;
+export interface TranscriptStamp {
   size: number;
   mtimeMs: number;
+}
+
+export interface TranscriptExcerpt extends TranscriptStamp {
+  text: string;
+}
+
+export function transcriptStamp(path: string): TranscriptStamp | null {
+  try {
+    const { size, mtimeMs } = statSync(path);
+    return { size, mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** Only the tail, growing until a complete assistant message is found. */
+export async function lastAssistantMessage(provider: string | null, path: string, stamp = transcriptStamp(path)): Promise<TranscriptExcerpt | null> {
+  const parse = parserFor(provider);
+  if (!parse || !stamp) return null;
+  try {
+    for (const span of TAIL_SPANS) {
+      const start = Math.max(0, stamp.size - span);
+      const messages = parse(await readLines(path, start, stamp.size));
+      const message = messages.findLast(m => m.role === "assistant");
+      if (message) return { text: message.text, ...stamp };
+      if (start === 0) break;
+    }
+  } catch {
+    // The transcript may disappear or become unreadable after the stat.
+  }
+  return null;
 }
 
 /** Reads the head (1 MB) and a tail that grows 2 → 8 → 32 MB until it holds
@@ -203,16 +234,12 @@ export interface TranscriptExcerpt {
 export async function transcriptExcerpt(provider: string | null, path: string): Promise<TranscriptExcerpt | null> {
   const parse = parserFor(provider);
   if (!parse) return null;
-  let st;
-  try {
-    st = statSync(path);
-  } catch {
-    return null;
-  }
-  const size = st.size;
+  const stamp = transcriptStamp(path);
+  if (!stamp) return null;
+  const { size } = stamp;
   const head = parse(await readLines(path, 0, Math.min(size, 1 << 20)));
   let tail: Msg[] = [];
-  for (const span of [2 << 20, 8 << 20, 32 << 20]) {
+  for (const span of TAIL_SPANS) {
     const start = Math.max(0, size - span);
     tail = parse(await readLines(path, start, size));
     const users = tail.filter(m => m.role === "user").length;
@@ -220,7 +247,7 @@ export async function transcriptExcerpt(provider: string | null, path: string): 
   }
   const parts = pickParts(head, tail);
   if (parts.first === null && parts.lastAssistant === null) return null;
-  return { text: formatExcerpt(parts), size, mtimeMs: st.mtimeMs };
+  return { text: formatExcerpt(parts), ...stamp };
 }
 
 /** The latest model named by a Claude or Antigravity transcript, read from the last 256 KB. */

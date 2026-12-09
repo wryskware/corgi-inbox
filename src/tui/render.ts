@@ -10,9 +10,11 @@ import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
 import type { CardUi } from "../screen";
 import { liveState, type LiveState } from "../sent";
+import type { Summary } from "../summaries";
+import type { TranscriptExcerpt } from "../transcript";
 import { ago, isWaiting, type Thread } from "../threads";
 import { spinFrame } from "./spinner";
-import { layout, pad, printable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
+import { layout, pad, printable, sendable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
 export { width, truncate, pad, wrap };
 export type { Style };
@@ -69,6 +71,9 @@ export interface OpenCard {
   threadState: "live" | "gone" | "unknown" | "dispatcher";
   /** Where the words go, for an unfiled card. */
   toTitle: string;
+  model?: string | null;
+  summary?: Summary | null;
+  lastMessage?: TranscriptExcerpt | null;
   ui: CardUi;
   proposals: Shown[];
   presets: PresetFile;
@@ -398,6 +403,22 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   // The head.
   if (!c) {
     para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
+    const state = o.thread ? threadState(o.thread) : "thread gone";
+    para([[o.model ? `${state} · ${o.model}` : state, { fg: palette.dim }]]);
+    const summary = o.summary;
+    if (summary?.about) para([[summary.about, { fg: palette.fg }]]);
+    blank();
+    if (o.lastMessage) {
+      para([[`its last message · ${ago(now - o.lastMessage.mtimeMs)} ago`, { fg: palette.cyan }]]);
+      para([[sendable(o.lastMessage.text), { fg: palette.fg }]]);
+    } else if (o.lastMessage === undefined && o.thread?.transcript) {
+      para([["reading its last message…", { fg: palette.dim }]]);
+    } else {
+      const line = summary?.needs.line || summary?.inflight;
+      if (line && line !== summary?.about) para([[line, { fg: palette.violet }]]);
+      para([["its last message cannot be shown here", { fg: palette.dim }]]);
+    }
+    if (o.thread?.needsInput) para([["stopped at a prompt · Tab goes to the thread to answer it", { fg: palette.warm }]]);
   } else if (c.party === "dispatcher" || !c.from) {
     para([["you asked", { fg: palette.warm, bold: true }], [` · ${ageOf(now, c.created)}`, { fg: palette.dim }]]);
   } else {
@@ -569,7 +590,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
           ? `1–${choices.options.length} picks · or type an answer`
           : c && seenCloses(c)
             ? "type to reply, or Enter to close it as seen"
-            : "type an answer";
+            : c ? "type an answer" : "write a message to the thread";
   if (ed.empty) {
     if (m.kind === "edit") cursor = { row: rows.length, x: pw };
     para([[prompt, { fg: palette.warm, bold: true }], [placeholder, { fg: palette.faint }]], pw);

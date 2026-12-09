@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeMessages, codexMessages, formatExcerpt, parserFor, pickParts, transcriptExcerpt, transcriptModel, EXCERPT_CAP } from "./transcript";
+import { claudeMessages, codexMessages, lastAssistantMessage, formatExcerpt, parserFor, pickParts, transcriptExcerpt, transcriptModel, EXCERPT_CAP } from "./transcript";
 import { cleanup, tmpDir } from "../test/helpers";
 
 const cu = (content: unknown, extra = {}) => JSON.stringify({ type: "user", message: { role: "user", content }, ...extra });
@@ -108,6 +108,42 @@ describe("the excerpt", () => {
       expect(await transcriptExcerpt("claude", join(d, "missing"))).toBeNull();
     } finally {
       cleanup(d);
+    }
+  });
+});
+
+describe("the last assistant message", () => {
+  test("returns the whole latest message and file version for each provider", async () => {
+    const dir = tmpDir();
+    try {
+      const text = "first line\n" + "z".repeat(EXCERPT_CAP) + "\nlast line";
+      const file = join(dir, "transcript");
+      for (const [provider, lines] of [
+        ["claude", [ca("earlier"), ca(text), cu("a later prompt")]],
+        ["codex", [xa("earlier"), xa(text), xu("a later prompt")]],
+        ["antigravity", ["earlier", text].map(content => JSON.stringify({ type: "PLANNER_RESPONSE", source: "MODEL", content }))],
+      ] as const) {
+        writeFileSync(file, lines.join("\n"));
+        const { size, mtimeMs } = statSync(file);
+        expect(await lastAssistantMessage(provider, file)).toEqual({ text, size, mtimeMs });
+      }
+      writeFileSync(file, cu("still waiting"));
+      expect(await lastAssistantMessage("claude", file)).toBeNull();
+      expect(await lastAssistantMessage("other", file)).toBeNull();
+      expect(await lastAssistantMessage("claude", join(dir, "missing"))).toBeNull();
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test("grows the tail when later records fill the first window", async () => {
+    const dir = tmpDir();
+    try {
+      const file = join(dir, "transcript");
+      writeFileSync(file, ca("behind tool output") + "\n" + "x".repeat(2 << 20));
+      expect((await lastAssistantMessage("claude", file))?.text).toBe("behind tool output");
+    } finally {
+      cleanup(dir);
     }
   });
 });

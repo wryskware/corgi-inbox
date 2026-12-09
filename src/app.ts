@@ -8,7 +8,7 @@ import type { Activity, ModelFn } from "./model";
 import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, type WorkspaceInfo } from "./dispatch";
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
-import { parserFor, transcriptExcerpt, transcriptModel } from "./transcript";
+import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
 import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
@@ -41,6 +41,7 @@ export interface AppDeps {
   /** The state folder, for what Whistle started each pane on; none when not given. */
   state?: string;
   now?: () => number;
+  readLastMessage?: typeof lastAssistantMessage;
   /** Ctrl+V: the clipboard's pictures, kept in the given state folder. Ctrl+V does nothing when not given. */
   clipboard?: (state: string) => { pictures: string[] } | { error: string };
   /** A mouse selection's text to the clipboard. With none given a selection still draws and nothing is copied. */
@@ -57,6 +58,12 @@ export function threadLabel(t: Thread): string {
 }
 
 const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
+
+interface ThreadMessage extends TranscriptStamp {
+  provider: string | null;
+  // Undefined while reading, null when the transcript has no readable answer.
+  message?: TranscriptExcerpt | null;
+}
 
 export class App {
   private watchSummary: WatchSummary | null = null;
@@ -93,6 +100,8 @@ export class App {
   private presetsError: string | null = null;
   private launched = new Map<number, Launched>();
   private models = new Map<string, { size: number; model: string | null }>();
+  private messageCache = new Map<string, ThreadMessage>();
+  private messageRead: { focus: Screen["focus"]; entry: ThreadMessage } | null = null;
   /** The mouse selection, in screen cells; drawn until the next key, click or wheel turn. */
   private mouseSel: Selection | null = null;
   /** Where the left button went down, while it is held. */
@@ -143,6 +152,7 @@ export class App {
     // Once a second while the dispatcher looks (its clock is on screen); every 15 s otherwise.
     let n = 0;
     this.tick = setInterval(() => {
+      void this.refreshThreadMessage();
       if (++n % 15 === 0) this.loadCards();
       if (this.looking.size || n % 15 === 0) this.draw();
     }, 1000);
@@ -211,6 +221,7 @@ export class App {
     this.since = updateSince(this.since, this.threads, now);
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
     this.followSends();
+    void this.refreshThreadMessage();
   }
 
   /** A sent trace notes when its thread is seen working; pins are stamped once sessions are known. */
@@ -283,6 +294,44 @@ export class App {
     }
   }
 
+  /** Check on opening a draft, on thread updates, and on the one-second tick. */
+  private async refreshThreadMessage() {
+    const key = this.screen.openKey;
+    const focus = this.screen.focus;
+    const thread = key?.startsWith(DRAFT) ? this.threads.find(t => DRAFT + t.key === key) : null;
+    const path = thread?.transcript;
+    const stamp = path && parserFor(thread.provider) ? transcriptStamp(path) : null;
+    if (!path || !stamp) {
+      if (path) this.messageCache.delete(path);
+      if (this.messageRead) {
+        this.messageRead = null;
+        this.draw();
+      }
+      return;
+    }
+
+    const cached = this.messageCache.get(path);
+    if (cached && cached.provider === thread.provider && cached.size === stamp.size && cached.mtimeMs === stamp.mtimeMs) {
+      if (this.messageRead?.focus === focus && this.messageRead.entry === cached) return;
+      if (cached.message !== undefined) {
+        this.messageRead = { focus, entry: cached };
+        this.draw();
+        return;
+      }
+    }
+    const entry: ThreadMessage = { ...stamp, provider: thread.provider };
+    const read = { focus, entry };
+    this.messageCache.set(path, entry);
+    this.messageRead = read;
+    this.draw();
+    const message = await (this.d.readLastMessage ?? lastAssistantMessage)(thread.provider, path, stamp);
+    // Reopening even the same draft creates a new focus. A newer read in that
+    // focus (changed file or path) also supersedes this one.
+    if (this.closed || this.screen.focus !== focus || this.messageRead !== read) return;
+    entry.message = message;
+    this.draw();
+  }
+
   /** The model each Claude or Antigravity transcript names, read again when it grows. */
   private async readModels() {
     for (const t of this.threads) {
@@ -337,14 +386,7 @@ export class App {
     if (path && parserFor(t.provider))
       return {
         key,
-        stat: () => {
-          try {
-            const s = statSync(path);
-            return { size: s.size, mtimeMs: s.mtimeMs };
-          } catch {
-            return null;
-          }
-        },
+        stat: () => transcriptStamp(path),
         source: () => transcriptExcerpt(t.provider, path),
       };
     if (t.pane === null) return null;
@@ -545,6 +587,11 @@ export class App {
       thread,
       threadState: state,
       toTitle,
+      ...(!card && thread ? {
+        model: this.modelOf(thread),
+        summary: this.summary(thread),
+        lastMessage: this.messageRead?.focus === this.screen.focus ? this.messageRead.entry.message : null,
+      } : {}),
       ui,
       proposals: card ? activeProposals(card) : [],
       presets: this.presets,
@@ -640,7 +687,9 @@ export class App {
   // ---- input ----
 
   onInput(chunk: string) {
+    const focus = this.screen.focus;
     for (const e of this.input.feed(chunk)) this.onEvent(e);
+    if (this.screen.focus !== focus) void this.refreshThreadMessage();
     this.draw();
   }
 
