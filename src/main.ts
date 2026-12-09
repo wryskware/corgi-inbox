@@ -14,7 +14,7 @@ import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
 import { CARD_COMMANDS, runCardCommand } from "./ask";
 import { CardStore } from "./cards";
-import { migrate, migrateText, migrateUsage, oldStateDir } from "./migrate";
+import { migrate, migrateText, migrateUsage } from "./migrate";
 
 function model(): ModelFn {
   return setting("MODEL") === "fake" ? fakeModel : claudeCli();
@@ -31,7 +31,7 @@ whistle reply ID TEXT|--stdin         answer on a card this thread has (reply --
 whistle show ID [--json]              one card, open or closed, with its messages
 whistle withdraw ID                   the question no longer matters
 whistle mine [--json]                 this thread's open cards, and whose turn each is
-whistle migrate [--from DIR]          move the corgi-inbox state folder into Whistle's
+whistle migrate --from DIR            move the corgi-inbox state folder DIR into Whistle's
 whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call
 whistle summary PROVIDER TRANSCRIPT   make one summary (one model call) and print it
 whistle dispatch [--card ID] [--model M --effort E] TEXT   one dispatcher call, timed; sends nothing
@@ -59,14 +59,14 @@ async function main(argv: string[]) {
     return;
   }
   if (cmd === "migrate") {
-    const at = rest.indexOf("--from");
-    const bad = rest.some((a, i) => a !== "--from" && i !== at + 1) || (at >= 0 && !rest[at + 1]);
-    if (bad || rest.filter(a => a === "--from").length > 1) {
+    // Moving a state folder is never a default: the folder to move is always named,
+    // and anything else on the line (--help included) prints the usage and moves nothing.
+    if (rest.length !== 2 || rest[0] !== "--from" || !rest[1] || rest[1].startsWith("-")) {
       process.stderr.write(migrateUsage + "\n");
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(migrateText(migrate(at >= 0 ? rest[at + 1] : oldStateDir(), stateDir())));
+    process.stdout.write(migrateText(migrate(rest[1], stateDir())));
     return;
   }
   if (cmd === "launch-new") {

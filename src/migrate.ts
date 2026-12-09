@@ -1,4 +1,4 @@
-//! `whistle migrate [--from DIR]`: brings the corgi-inbox state folder across
+//! `whistle migrate --from DIR`: brings the corgi-inbox state folder across
 //! to Whistle's. Each file moves to its new folder (`items/` → `open/`,
 //! `answered/` → `resolved/`, `cards/` → `summaries/`, the rest under their own
 //! names); a name already there is skipped and left behind. The old folder is
@@ -180,6 +180,7 @@ export function migrateText(r: MigrateReport): string {
   return out.join("\n") + "\n";
 }
 
-export const migrateUsage = `whistle migrate [--from DIR]
-    Moves the corgi-inbox state (DIR, by default ${"$XDG_STATE_HOME/corgi-inbox"}) into
-    Whistle's state folder and leaves a symlink at DIR. Safe to run twice.`;
+export const migrateUsage = `whistle migrate --from DIR
+    Moves the corgi-inbox state folder DIR (usually ~/.local/state/corgi-inbox) into
+    Whistle's state folder and leaves a symlink at DIR. Safe to run twice.
+    DIR is always named: nothing is moved by default.`;

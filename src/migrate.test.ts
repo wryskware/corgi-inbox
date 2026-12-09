@@ -93,3 +93,36 @@ describe("whistle migrate", () => {
     expect(existsSync(join(old, "items", "a1.json"))).toBe(true);
   });
 });
+
+// 2026-12-08: `whistle migrate --help` once ran a real migration from the default
+// folder. The folder to move is now always named, and nothing else moves anything.
+describe("whistle migrate never moves a folder it was not given", () => {
+  const { spawnSync } = require("node:child_process");
+  const { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } = require("node:fs");
+  const { join, resolve } = require("node:path");
+  const exe = resolve(import.meta.dir, "..", "whistle");
+
+  for (const args of [["--help"], [], ["-h"], ["--from"], ["--from", "--help"], ["somewhere"], ["--from", "a", "b"]]) {
+    test(`migrate ${args.join(" ") || "(no arguments)"} prints the usage and leaves the default folder alone`, () => {
+      const root = tmpDir();
+      try {
+        // What the default would have been: $XDG_STATE_HOME/corgi-inbox, with one open item in it.
+        const old = join(root, "xdg", "corgi-inbox");
+        mkdirSync(join(old, "items"), { recursive: true });
+        writeFileSync(join(old, "items", "20261208-abcde.json"), "{}");
+        const r = spawnSync(exe, ["migrate", ...args], {
+          cwd: root,
+          env: { PATH: process.env.PATH, HOME: join(root, "home"), XDG_STATE_HOME: join(root, "xdg"), WHISTLE_STATE: join(root, "state") },
+          encoding: "utf8",
+        });
+        expect(r.status).toBe(2);
+        expect(r.stderr).toContain("whistle migrate --from DIR");
+        expect(lstatSync(old).isSymbolicLink()).toBe(false);
+        expect(readdirSync(join(old, "items"))).toEqual(["20261208-abcde.json"]);
+        expect(existsSync(join(root, "state"))).toBe(false);
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});

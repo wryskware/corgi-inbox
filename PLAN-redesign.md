@@ -262,10 +262,17 @@ The program is `whistle`. `corgi-inbox` stays as a second script that runs the s
 - Every other setting reads `WHISTLE_X` first and `CORGI_INBOX_X` second: `CORGI_BIN` (the old
   `CORGI_INBOX_BIN`), `READONLY`, `MODEL`, `CLAUDE`, `SUMMARY_MODEL` (the old `CARD_MODEL`),
   `DISPATCH_MODEL` (the old `ROUTE_MODEL`). One helper in `src/paths.ts` does the lookup.
-- **The live folder is never moved by itself.** `whistle migrate [--from DIR]` is the one command that
+- **The live folder is never moved by itself.** `whistle migrate --from DIR` is the one command that
   brings `~/.local/state/corgi-inbox` across: it moves each file to its new folder, skips a name that is
   already there, leaves a symlink at the old path, and can be run twice without harm. Old item files
   load as cards (see "Old files").
+- **The folder to move is always named.** On 2026-12-08 the first version took the live folder by
+  default, and its argument check let `whistle migrate --help` through: a worker's test run moved the
+  live state into its temporary folder and then deleted that folder. The state was restored from a copy
+  30 minutes old plus one answered card rebuilt from its thread's transcript. `migrate` now has no
+  default, and anything but `--from DIR` prints the usage and moves nothing.
+- **A rule for every command:** one that moves or deletes state has no default target, and `--help`
+  never does anything but print.
 
 ## The card
 
@@ -364,7 +371,7 @@ whistle mine [--json]            this thread's cards: open ones, and whose turn 
 whistle withdraw ID
 whistle presets [--init]         the presets in use and where the file is; --init writes the default file
 whistle dispatch [--card ID] [--model M --effort E] TEXT    one dispatcher call, timed; sends nothing
-whistle migrate [--from DIR]
+whistle migrate --from DIR
 whistle summary PROVIDER TRANSCRIPT | excerpt PROVIDER TRANSCRIPT    as `card` and `excerpt` today
 whistle launch-new FILE          (used by new tabs)
 ```
