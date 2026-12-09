@@ -305,7 +305,9 @@ describe("the brief", () => {
     expect(p).not.toMatch(PERSON_WORDS);
   });
 
-  test("your own words carrying a control sequence (a paste of coloured terminal text) reach the brief without it, the words around it kept", async () => {
+  // The program's rule for every send (see `sendable` in src/tui/text.ts): an agent's or a model's text is cleaned of
+  // control characters, and words you typed or pasted go byte for byte. The brief follows it; the screen never draws them raw.
+  test("your own words reach the brief exactly as you typed or pasted them, as in every send, and the proposal draws no control sequence of theirs", async () => {
     const h = harness({ now: () => T0, threads: THREADS });
     const c = h.file(8, { created: iso(30), kind: "report", question: "The survey notes are done.", options: [], pick: null });
     // Words you pasted on the card earlier, as the card stores them.
@@ -320,8 +322,8 @@ describe("the brief", () => {
     for (const bad of ["\x1b[31m", "\x1b]0;", "\x07"]) expect([JSON.stringify(bad), raw.join("").includes(bad)]).toEqual([JSON.stringify(bad), false]);
     const { launch } = await start(h);
     const p = launch.prompt;
-    for (const words of ["keep the ", "north gauge", "chart the ", "winter", " levels"]) expect([words, p.includes(words)]).toEqual([words, true]);
-    expect(p).not.toMatch(CONTROL);
+    expect(p).toContain("chart the \x1b[31mwinter\x1b[0m levels");
+    expect(p).toContain("keep the \x1b]0;a title\x07north gauge");
   });
 });
 
