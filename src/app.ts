@@ -642,6 +642,11 @@ export class App {
     const selected = s.focus.kind === "list" ? s.focus.key : null;
     const drafted = new Set<string>();
     for (const e of q.entries) if ((e.t === "card" || e.t === "draft") && s.hasUi(e.key) && (!s.ui(e.key).editor.empty || s.ui(e.key).pictures.length)) drafted.add(e.key);
+    // Words left in a topic's input are marked on its session's header.
+    for (const k of s.keptTopics()) {
+      const lead = q.topicAt(k)?.lead;
+      if (lead) drafted.add(`thread:${lead.key}`);
+    }
     const at = !key ? atMatches(s.bottom.text, this.threads) : null;
     if (at && s.match >= at.threads.length) s.match = Math.max(0, at.threads.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
@@ -728,7 +733,7 @@ export class App {
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
         : sel.startsWith(TOPIC) ? "Enter open the topic"
-        : sel.startsWith("thread:") || sel.startsWith("header:")
+        : sel.startsWith("thread:")
           ? `Enter open the topic · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))}`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"

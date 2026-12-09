@@ -292,6 +292,7 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
     [
       [sel ? "▌" : " ", { fg: palette.magenta, bg }],
       [title, { fg: e.gone ? palette.dim : palette.fg, bold: true, bg }],
+      ...(e.thread && v.drafted.has(`thread:${e.thread.key}`) ? ([["  ✎ words not sent", { fg: palette.warm, bg }]] as Seg[]) : []),
     ],
     live
       ? [
@@ -379,6 +380,8 @@ interface CardRows {
   rows: { segs: Seg[]; hit?: string }[];
   /** Index in `rows` of the input's first row, and the cursor. */
   cursor: { row: number; x: number } | null;
+  /** In an open topic: how many rows the session's last message takes when it is shown whole. */
+  message?: number;
 }
 
 const label = (m: Message) => (m.from === "owner" ? "you" : m.from === "agent" ? "agent" : m.from === "dispatcher" ? "dispatcher" : "note");
@@ -524,7 +527,9 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
   const status = [topic.liveCount > 1 && `${topic.liveCount} sessions`, o.model, topic.state].filter(Boolean).join(" · ");
   add(topicRow([[topic.title, { bold: true }]], status, inner));
   if (o.summary?.about) para([[o.summary.about, dim]]);
-  blank();
+  if (topic.history.length || topic.cards.length) blank();
+  // Words you sent have no kind of their own.
+  const kindOf = (card: Card) => card.kind ?? (card.origin === "owner" ? "you sent" : "message");
   const item = (key: string, left: Seg[], right = "") =>
     add(topicRow(left, right, inner, topic.reading.selected === key), "topic-line:" + key);
   if (topic.history.length > 5) {
@@ -537,13 +542,15 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
       continue;
     }
     const card = entry.card;
-    const answer = card.messages.findLast(m => m.from === "owner")?.text;
-    const kind = pad(card.kind ?? "message", 10);
+    // What closed it: your answer to its question, or its reply to words you sent.
+    const own = card.origin === "owner";
+    const said = own ? card.messages.findLast(m => m.from === "agent")?.text : card.messages.findLast(m => m.from === "owner")?.text ?? card.answer;
+    const kind = pad(kindOf(card), 10);
     const prefix = `${card.withdrawn_at ? "withdrawn" : "✓"} ${kind} `;
     const room = inner - width(prefix) - width(age) - 1;
-    const snippet = answer ? truncate("   you: " + printable(answer).trim(), Math.max(0, Math.floor(room / 2))) : "";
+    const snippet = said ? truncate(`   ${own ? "agent" : "you"}: ` + printable(said).trim(), Math.max(0, Math.floor(room / 2))) : "";
     const question = truncate(printable(headline(card)), Math.max(1, room - width(snippet)));
-    item(entry.key, [[prefix + question, dim], [snippet, { fg: palette.warm }]], age);
+    item(entry.key, [[prefix + question, dim], [snippet, { fg: own ? palette.cyan : palette.warm }]], age);
     if (topic.reading.expanded.has(entry.key)) {
       if (card.blocks) para([["blocks: " + card.blocks, dim]]);
       drawCardText(out, card, o, inner, now, true);
@@ -551,7 +558,7 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
     }
   }
   for (const card of topic.cards) {
-    const kind = card.kind ?? "message";
+    const kind = kindOf(card);
     const color = card.ships_unless ? palette.dim : kindColor[kind] ?? palette.fg;
     const pick = card.options.find(opt => opt.label === card.pick?.label);
     const turn = card.ships_unless ? `shipped ${card.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`
@@ -565,7 +572,9 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
   }
 }
 
-function cardRows(o: OpenCard, inner: number, now: number): CardRows {
+/** `clip`: in an open topic, the most rows of the session's last message to show (its end). */
+function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardRows {
+  let message: number | undefined;
   const out = rowWriter(inner);
   const { rows, add, blank, para, drawMarkdown, pictureRows } = out;
   const c = o.card;
@@ -577,9 +586,10 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     if (o.topic) {
       drawTopic(out, o, o.topic, inner, now);
       if (!o.thread) {
+        blank();
         para([["no agent is on this topic", { fg: palette.dim }]]);
         para([["↑ ↓ choose · Enter open · Esc back to the list", { fg: palette.dim }]]);
-        return { rows, cursor: null };
+        return { rows, cursor: null, message };
       }
     } else {
       para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
@@ -591,7 +601,13 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
       const age = o.thread && o.thread.status !== "working" ? ` · ${ago(now - o.lastMessage.mtimeMs)} ago` : "";
       para([[`its last message${age}`, { fg: palette.cyan }]]);
-      drawMarkdown(o.lastMessage.text);
+      const text = markdownRows(markdown(o.lastMessage.text), inner);
+      message = text.length;
+      if (clip !== undefined && text.length > clip) {
+        const above = text.length - clip;
+        add([[`↑ ${above} more line${above === 1 ? "" : "s"} of it · PgUp or a click shows them`, { fg: palette.faint }]], "topic-message");
+        for (const r of text.slice(-clip)) add(r);
+      } else for (const r of text) add(r);
     } else if (o.lastMessage === undefined && o.thread?.transcript) {
       para([["reading its last message…", { fg: palette.dim }]]);
     } else {
@@ -664,7 +680,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     if (p) for (const r of wrap(withPictures(p.text, c ? carriedPictures(c, p) : []), inner - 2)) add([["  " + r, { fg: palette.fg }]]);
     blank();
     para([["Enter send it · Esc back", { fg: palette.dim }]]);
-    return { rows, cursor };
+    return { rows, cursor, message };
   }
   if (u.pick !== null && choices.options[u.pick]) {
     const opt = choices.options[u.pick];
@@ -705,20 +721,21 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   else if (m.kind === "failed") {
     para([["✗ " + m.outcome.message, { fg: palette.warm, bold: true }]], 2);
     para([[`Esc back to your text · nothing is resent${o.thread ? " · Tab go to the thread" : ""}`, { fg: palette.dim }]]);
-    return { rows, cursor };
+    return { rows, cursor, message };
   }
   if (u.note) para([[u.note, { fg: palette.violet }]]);
   let hint = hintFor(o, choices.options.length);
   if (o.fromTopic) hint = hint.replace("back to the list", "back to the topic");
   if (o.topic && (!ed.empty || u.pictures.length)) hint = `to ${recipient} · ${hint}`;
   para([[hint + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
-  return { rows, cursor };
+  return { rows, cursor, message };
 }
 
 function hintFor(o: OpenCard, options: number): string {
   const u = o.ui;
   const p = o.proposals[u.proposal];
-  if (o.topic && u.editor.empty && !u.pictures.length) return "↑ ↓ choose · Enter open · type to write · Tab go to the thread · Esc back to the list";
+  if (o.topic && u.editor.empty && !u.pictures.length)
+    return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
@@ -742,8 +759,15 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
   const margin = Math.min(3, Math.max(0, w - 3));
   const edge = Math.min(2, Math.max(0, w - margin - 1));
   const inner = w - margin - edge;
-  const { rows, cursor } = cardRows(o, inner, now);
   const room = Math.max(1, maxH - 2);
+  let drawn = cardRows(o, inner, now);
+  const topic = o.topic;
+  if (topic?.cards.length && !topic.reading.fullMessage && drawn.message && drawn.rows.length > room) {
+    // A long last message would push the cards that wait off the screen: show its end, and say how much is above.
+    const keep = Math.max(3, room - (drawn.rows.length - drawn.message) - 1);
+    if (keep < drawn.message) drawn = cardRows(o, inner, now, keep);
+  }
+  const { rows, cursor } = drawn;
   let start = 0,
     end = rows.length;
   let above = false,
@@ -896,7 +920,8 @@ export function render(v: View, w: number, h: number): Frame {
         body.push({ text: line([["   " + e.text, { fg: palette.faint }]], w), key: null });
         break;
       case "group":
-        body.push({ text: groupLine(e, v, w), key: e.key });
+        // A header that is not a stop of its own still opens its topic on a click.
+        body.push({ text: groupLine(e, v, w), key: e.key, ...(!e.key && e.thread ? { hits: [{ x0: 0, x1: w, key: `thread:${e.thread.key}` }] } : {}) });
         break;
       case "card":
         if (v.open?.key === e.key) body.push(...cardBox(v.open, w, room, v.now));

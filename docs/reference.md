@@ -150,9 +150,14 @@ place.
 - The lead session's last message follows, with its markdown and the transcript's age while the
   session is at rest. The words stay in sight while a changed transcript is read. If it cannot be
   read, the one-line summary appears when available. A session stopped at its own prompt says so.
-  Tab goes to its pane to answer it.
+  Tab goes to its pane to answer it. While cards wait in the topic, a message too long for the screen
+  shows only its end, under a line that says how many lines are above it, so the cards stay in sight.
+  PgUp, the wheel or a click on that line shows the message whole.
 - The input names the session your words will reach. With no live session the topic says so and has
-  no input. Opening a topic or leaving it files nothing.
+  no input. Opening a topic or leaving it files nothing. Words you leave in the input are kept, and
+  the session's header in the list says "words not sent" until you send or clear them.
+- A header above a row that stands for the same session (its last message, what you sent) is not a
+  stop of its own for ↑ and ↓; a click on it opens the topic all the same.
 - **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
   with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
   yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of
@@ -236,7 +241,7 @@ In a topic, the view opens at the bottom with the input in sight.
 | Enter, with words or pictures | send a new card to the lead session and close it |
 | Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
 | Tab | go to the lead session's pane |
-| PgUp PgDn or wheel | scroll the topic |
+| PgUp PgDn or wheel | scroll the topic; going up also shows a cut last message whole |
 | Esc | return to the list and keep your input for this topic |
 
 In an agent's card:

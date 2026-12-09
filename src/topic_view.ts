@@ -40,6 +40,8 @@ export interface TopicReading {
   expanded: Set<string>;
   /** Bring the selection into view on the next draw after a navigation key. */
   reveal: boolean;
+  /** The last message is shown whole. Until you ask for it, a long one is cut to what leaves the cards that wait in sight. */
+  fullMessage: boolean;
 }
 
 export function topicLines(history: HistoryLine[], cards: Card[], earlier: boolean): string[] {

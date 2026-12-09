@@ -225,13 +225,14 @@ describe("the sent trace", () => {
     expect(again.app.inFlight()).toBe(false);
   });
 
-  test("the trace line stands for its thread: Enter opens its card and sends nothing; Tab goes to the thread", async () => {
+  test("the trace line stands for its thread: Enter opens its topic and sends nothing; Tab goes to the thread", async () => {
     const { h } = clocked();
     await answerOnLake(h, "Use the north gauge");
     await walkTo(h, "thread:pane:7");
     expect(traceLine(h, "Use the north gauge")).toContain("▌"); // the selection is drawn on the trace line
     await h.keys(ENTER);
-    expect(h.app.screen.openKey).toBe("draft:pane:7");
+    expect(h.app.screen.openKey).toMatch(/^topic:/); // was a new card to the thread, before topics
+    expect(h.app.view().open?.topic?.lead?.key).toBe("pane:7");
     expect(h.corgi.writes()).toHaveLength(1);
     await h.keys("\t");
     await until("the focus", () => h.corgi.writes().length === 2);

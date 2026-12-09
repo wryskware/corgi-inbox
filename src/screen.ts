@@ -100,7 +100,7 @@ export const THREAD = "thread:";
 export const TOPIC = "topic:";
 
 function topicRow(key: string) {
-  return key.startsWith(THREAD) || key.startsWith("header:") || key.startsWith(TOPIC);
+  return key.startsWith(THREAD) || key.startsWith(TOPIC);
 }
 
 const VIEW_NAMES = ["all", "workspace", "thread"] as const;
@@ -187,6 +187,11 @@ export class Screen {
     }
     this.focus = { kind: "list", key };
     this.follow = true;
+  }
+
+  /** The topics whose input holds words or pictures you have not sent. */
+  keptTopics(): string[] {
+    return [...this.uis].filter(([k, u]) => k.startsWith(TOPIC) && (!u.editor.empty || u.pictures.length > 0)).map(([k]) => k);
   }
 
   /** A session can gain its full identity, then a topic file, while its input is open or kept. */
@@ -276,6 +281,11 @@ export class Screen {
       }
       return [];
     }
+    if (hit === "topic-message" && this.reading) {
+      this.reading.fullMessage = true;
+      this.reading.showInput = false;
+      return [];
+    }
     if (hit.startsWith("topic-line:") && this.reading && this.openKey) {
       if (this.ui(this.openKey).mode.kind !== "edit") return [];
       return this.actOnLine(hit.slice(11), this.openKey, w);
@@ -301,7 +311,10 @@ export class Screen {
   wheel(dir: -1 | 1, overCard: boolean) {
     const k = this.openKey;
     if (k && overCard) {
-      if (this.reading) this.reading.showInput = false;
+      if (this.reading) {
+        this.reading.showInput = false;
+        if (dir < 0) this.reading.fullMessage = true;
+      }
       const u = this.ui(k);
       u.scroll = Math.max(0, u.scroll - dir * 3);
       return;
@@ -320,7 +333,6 @@ export class Screen {
   private threadOfKey(key: string | null, w: World): Thread | null {
     if (!key) return null;
     if (key.startsWith(TOPIC)) return w.queue.topicAt(key)?.lead ?? null;
-    if (key.startsWith("header:")) return w.threads.find(t => t.key === key.slice(7)) ?? null;
     if (key.startsWith(THREAD)) return w.threads.find(t => t.key === key.slice(THREAD.length)) ?? null;
     if (key.startsWith(DRAFT)) return w.threads.find(t => t.key === key.slice(DRAFT.length)) ?? null;
     const c = key.startsWith(CARD) ? w.card(key.slice(CARD.length)) : key.startsWith("shipped:") ? w.card(key.slice(8)) : null;
@@ -401,7 +413,7 @@ export class Screen {
     const first = topic.cards.find(c => !c.ships_unless);
     this.focus = {
       kind: "topic", key,
-      reading: { title: topic.title, selected: first ? CARD + first.id : null, earlier: false, expanded: new Set(), reveal: false, showInput: true },
+      reading: { title: topic.title, selected: first ? CARD + first.id : null, earlier: false, expanded: new Set(), reveal: false, showInput: true, fullMessage: false },
     };
     this.follow = true;
     this.note = "";
@@ -433,8 +445,7 @@ export class Screen {
     const at = atMatches(b.text, w.threads);
     const bottomEmpty = b.empty && !this.bottomPictures.length;
     // Typing (or pasting) on a thread's line that has no card opens a card to that thread.
-    const thread = sel && (sel.startsWith(THREAD) || sel.startsWith("header:")) ? sel.slice(7) : null;
-    const toThread = bottomEmpty && thread && !this.threadHasCard(thread, w) ? thread : null;
+    const toThread = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel.slice(THREAD.length) : null;
     if ("text" in e) {
       if (toThread) {
         const key = this.draftTo(toThread);
@@ -518,7 +529,7 @@ export class Screen {
         return [];
       case "ctrl-p":
         // On a card it is the priority; on a row that stands for a thread, the pin.
-        if (sel?.startsWith(THREAD) || sel?.startsWith("header:")) return [{ type: "pin", thread: sel.slice(7) }];
+        if (sel?.startsWith(THREAD)) return [{ type: "pin", thread: sel.slice(THREAD.length) }];
         return sel?.startsWith(CARD) ? this.retag(sel.slice(CARD.length), w) : [];
       case "ctrl-d":
         if (sel?.startsWith(CARD)) return this.close(sel.slice(CARD.length), w, null);
@@ -586,7 +597,10 @@ export class Screen {
     const name = "name" in e ? e.name : null;
     // Keys that work in every mode.
     if (name === "pgup" || name === "pgdn") {
-      if (this.reading) this.reading.showInput = false;
+      if (this.reading) {
+        this.reading.showInput = false;
+        if (name === "pgup") this.reading.fullMessage = true;
+      }
       u.scroll = Math.max(0, u.scroll + (name === "pgup" ? 10 : -10));
       return [];
     }

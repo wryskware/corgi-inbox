@@ -85,7 +85,8 @@ describe("the queue", () => {
   test("a card whose thread is gone stays in a group that says so", () => {
     const gone = agentCard(thread({ key: "pane:99", pane: 99, session: "s-99", title: "Old thread" }));
     const q = buildQueue(input({ cards: [gone] }));
-    expect(q.entries.find(e => e.t === "group")).toMatchObject({ title: "Old thread", gone: true, key: null });
+    // With no live session the header is the topic's own row: Enter on it opens the topic.
+    expect(q.entries.find(e => e.t === "group")).toMatchObject({ title: "Old thread", gone: true, key: expect.stringMatching(/^topic:/) });
   });
 
   test("an unfiled card to a thread shows under that thread", () => {
@@ -114,5 +115,5 @@ test("one topic header follows the last live recipient, even with a gone filer",
   const gone = buildQueue(input({ ...options, threads: [t8] }));
   expect(headers(gone)).toMatchObject([{ title: "Stored", thread: t8, gone: false, cards: 2 }]);
   expect(gone.entries.find(e => e.t === "card" && e.card === first)).toMatchObject({ thread: null });
-  expect(headers(buildQueue(input({ ...options, threads: [] })))).toMatchObject([{ title: "Stored", key: null, gone: true }]);
+  expect(headers(buildQueue(input({ ...options, threads: [] })))).toMatchObject([{ title: "Stored", key: "topic:lake", gone: true }]);
 });

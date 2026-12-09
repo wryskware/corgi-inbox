@@ -13,7 +13,8 @@ import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 export type Entry =
   | {
       t: "group";
-      /** `thread:KEY` for a live thread, a distinct header key above its trace, or the sessionless topic key. */
+      /** `thread:KEY` for a live thread, the topic's key when no session is live, else null: a header above
+       * a row that stands for the same session is not a stop of its own (a click on it still opens the topic). */
       key: string | null;
       group: string;
       title: string;
@@ -135,7 +136,7 @@ export function buildQueue(q: QueueInput): Queue {
   };
   function topicAt(row: string): TopicContent | null {
     // Before the first list arrives, only the pane or headless id is known.
-    const thread = row.startsWith("thread:") || row.startsWith("header:") || row.startsWith("topic:~")
+    const thread = row.startsWith("thread:") || row.startsWith("topic:~")
       ? byKey.get(row.slice(7)) : undefined;
     let key = thread ? threadTopicKey(thread) : row;
     if (!key.startsWith("topic:")) return null;
@@ -190,7 +191,7 @@ export function buildQueue(q: QueueInput): Queue {
   const traced = new Set<string>();
   const sentLine = (x: QueueTrace, t: Thread) => {
     traced.add(t.key);
-    // The trace and its header have distinct selection targets.
+    // The trace line is the thread's row: its header above it is not a stop while it shows.
     push({ t: "sent", key: `thread:${t.key}`, thread: t, words: x.words, at: x.at, seen: x.seen });
   };
 
@@ -205,7 +206,7 @@ export function buildQueue(q: QueueInput): Queue {
       if (entries.length) push({ t: "gap" });
       push({
         t: "group",
-        key: t ? (tr ? `header:${t.key}` : `thread:${t.key}`) : tk === YOU_ASKED ? null : topicKeyOf(cards[0]),
+        key: t ? (tr ? null : `thread:${t.key}`) : tk === YOU_ASKED ? null : topicKeyOf(cards[0]),
         group: g.key,
         title: topic ? topicTitle(topic, t ?? undefined) : tk === YOU_ASKED ? "You asked" : t?.title || g.label,
         thread: t,
@@ -256,7 +257,7 @@ export function buildQueue(q: QueueInput): Queue {
   for (const t of noCard) {
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
-    push({ t: "group", key: `header:${t.key}`, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
     const s = q.summary(t);
     push({ t: "lastmsg", key: `thread:${t.key}`, thread: t, text: s ? s.needs.line || s.inflight || s.about : "", since: q.since.get(t.key) ?? null });
     if (draftsLeft.has(t.key)) {
@@ -289,7 +290,7 @@ export function buildQueue(q: QueueInput): Queue {
   for (const x of lone) {
     const t = byKey.get(x.thread)!;
     push({ t: "gap" });
-    push({ t: "group", key: `header:${t.key}`, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
     sentLine(x, t);
     if (loneDrafts.has(t.key)) push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
