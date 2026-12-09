@@ -81,7 +81,8 @@ whistle withdraw ID          # the question no longer matters
 - **Who asked** is taken from the environment, never typed: `CORGI_PANE`, then Corgi's own list
   (`corgi list --json`) for the workspace, provider, session and title. A thread outside a pane is
   matched to a headless session by its provider's session variable (`CLAUDE_CODE_SESSION_ID`,
-  `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `GEMINI_SESSION_ID`). The working folder is recorded too.
+  `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GEMINI_SESSION_ID`).
+  `ANTIGRAVITY_AGENT` also identifies an Antigravity thread. The working folder is recorded too.
 - **`show --json`** prints `{ "status": "open" | "resolved" | "withdrawn", "card": Card }`. **`mine
   --json`** prints the open cards, oldest first. Each card has a `turn` (`owner`, `agent` or
   `dispatcher`) and `messages`, everything after the question, oldest first. The fields are those of
@@ -118,7 +119,8 @@ place.
 - **The header** shows the view (everything, a workspace, or a thread), the sort, and the counts: open
   cards, how many are high, and the oldest one's age.
 - **A thread's line** shows its title, its state, and its model and effort when they are known: the
-  preset for a thread Whistle started, else the model named in a Claude transcript. It never guesses.
+  preset for a thread Whistle started, else the model named in a Claude or Antigravity transcript.
+  It never guesses.
 - **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
   the question; the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
@@ -327,9 +329,10 @@ A new thread always names its agent, model and effort; there is no "default" lau
 - `whistle presets` shows the list in use, the file and whether it is used, the dispatcher's models, and
   a warning for any model or effort that `corgi launcher models AGENT --json` does not list.
   `whistle presets --init` writes the built-in list to the file, and refuses if the file exists.
-- **The file's shape**: `presets` (each `name`, `agent` `claude` or `codex`, `model`, `effort`),
+- **The file's shape**: `presets` (each `name`, `agent` `claude`, `codex` or `antigravity`, `model`, `effort`),
   `default` (a preset's name), and optionally `dispatcher` and `escalate` (each `model`, `effort`).
-  Models and efforts must be plain words.
+  Models and efforts must be plain words. For Antigravity, use the full model id from Corgi's list
+  ending in the named effort, such as `gemini-4-neon-high` with `high`.
 - **The built-in list**:
 
   | Preset | Agent | Model | Effort |
@@ -340,6 +343,8 @@ A new thread always names its agent, model and effort; there is no "default" lau
   | Fable xhigh | claude | `claude-fable-5-2` | xhigh |
   | Sol high | codex | `gpt-6.2-sol` | high |
   | Astra high | codex | `gpt-6.2-astra` | high |
+  | Neon high | antigravity | `gemini-4-neon-high` | high |
+  | Hydrogen high | antigravity | `gemini-4-hydrogen-high` | high |
 
 - **Starting**: Enter on a new-thread proposal runs
   `corgi tab new --workspace W --cwd DIR --command "'<this exe>' launch-new 'FILE'"`.
@@ -347,6 +352,7 @@ A new thread always names its agent, model and effort; there is no "default" lau
     prompt, so no shell touches your text. The new tab reads it, deletes it, and becomes
     `corgi agent AGENT FLAGS… PROMPT`.
   - Claude's flags are `--model ID --effort LEVEL`. Codex's are `-m ID -c model_reasoning_effort="LEVEL"`.
+    Antigravity uses `--model ID` with the effort in the id, and takes the first prompt as `--prompt-interactive=PROMPT`.
   - The new tab also records its pane's agent, model and effort under `launched/`, in the state folder
     the launch file is in, so the thread's line can show its preset.
 
@@ -408,7 +414,7 @@ whistle migrate --from ~/.local/state/corgi-inbox
   and `needs {kind, line}`.
 - A summary comes from one `claude-haiku-5-5` call on a bounded excerpt of the thread, capped at 8,000
   characters: the first user prompt, the last three user prompts, and the last assistant message.
-- Claude and Codex transcripts are parsed. Other providers use the last 120 lines of `corgi pane read`.
+- Claude, Codex and Antigravity transcripts are parsed. Other providers use the last 120 lines of `corgi pane read`.
 - Summaries are refreshed when a thread enters `ready` or `needs_input`, and at start for waiting threads
   and threads that have none yet.
 - A summary file corgi-inbox wrote is read as it is, and rewritten in today's shape at its next refresh.

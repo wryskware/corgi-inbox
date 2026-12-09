@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Thread } from "./threads";
 import { waitsOnOwner } from "./order";
+import type { Preset } from "./presets";
 
 /** The kinds of question, in the order the tab brings them. */
 export const QUESTION_KINDS = ["approval", "chore", "direction", "look"] as const;
@@ -53,7 +54,7 @@ export type StoredProposal = {
   pictures?: string[];
 } & (
   | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
-  | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: { name: string; agent: "claude" | "codex"; model: string; effort: string } }
+  | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset }
   | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
 );
 

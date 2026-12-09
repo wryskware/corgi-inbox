@@ -7,7 +7,13 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setting } from "./paths";
 
-export type Agent = "claude" | "codex";
+const AGENTS = ["claude", "codex", "antigravity"] as const;
+export type Agent = (typeof AGENTS)[number];
+
+export function isAgent(v: unknown): v is Agent {
+  return AGENTS.some(agent => agent === v);
+}
+
 export interface Preset {
   name: string;
   agent: Agent;
@@ -37,6 +43,8 @@ export const BUILTIN: PresetFile = {
     { name: "Fable xhigh", agent: "claude", model: "claude-fable-5-2", effort: "xhigh" },
     { name: "Sol high", agent: "codex", model: "gpt-6.2-sol", effort: "high" },
     { name: "Astra high", agent: "codex", model: "gpt-6.2-astra", effort: "high" },
+    { name: "Neon high", agent: "antigravity", model: "gemini-4-neon-high", effort: "high" },
+    { name: "Hydrogen high", agent: "antigravity", model: "gemini-4-hydrogen-high", effort: "high" },
   ],
   default: "Opus high",
   dispatcher: { model: "claude-sonnet-5-5", effort: "medium" },
@@ -46,6 +54,11 @@ export const BUILTIN: PresetFile = {
 /** Model ids and efforts go onto a command line (and, for Codex, into a TOML
  * value), so only plain words are taken. */
 const word = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** The effort in an Antigravity model id listed by Corgi. */
+export function antigravityEffort(model: string): string | undefined {
+  return /-(none|low|medium|high|xhigh|max)$/.exec(model)?.[1];
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -73,9 +86,11 @@ export function validatePresets(v: any): PresetFile {
     const name = typeof p.name === "string" ? p.name.trim() : "";
     if (!name || name.length > 40) throw Error(`${at} needs a name of 1 to 40 characters`);
     if (presets.some(q => q.name === name)) throw Error(`two presets are called "${name}"`);
-    if (p.agent !== "claude" && p.agent !== "codex") throw Error(`${at} ("${name}"): agent must be "claude" or "codex"`);
-    if (!word.test(String(p.model ?? ""))) throw Error(`${at} ("${name}"): model must be a plain id`);
-    if (!word.test(String(p.effort ?? ""))) throw Error(`${at} ("${name}"): effort must be a plain word`);
+    if (!isAgent(p.agent)) throw Error(`${at} ("${name}"): agent must be one of ${AGENTS.join(", ")}`);
+    if (typeof p.model !== "string" || !word.test(p.model)) throw Error(`${at} ("${name}"): model must be a plain id`);
+    if (typeof p.effort !== "string" || !word.test(p.effort)) throw Error(`${at} ("${name}"): effort must be a plain word`);
+    if (p.agent === "antigravity" && antigravityEffort(p.model) !== p.effort)
+      throw Error(`${at} ("${name}"): Antigravity's model id must end in the named effort (${p.effort})`);
     presets.push({ name, agent: p.agent, model: p.model, effort: p.effort });
   }
   const def = typeof v.default === "string" ? v.default : presets[0].name;
@@ -123,6 +138,11 @@ export function presetArgs(p: Preset): string[] {
   if (!word.test(p.model) || !word.test(p.effort)) throw Error("UnsafePreset");
   if (p.agent === "claude") return ["--model", p.model, "--effort", p.effort];
   if (p.agent === "codex") return ["-m", p.model, "-c", `model_reasoning_effort="${p.effort}"`];
+  if (p.agent === "antigravity") {
+    // Checked on 2026-12-09: agy --model gemini-4-neon-high recorded that exact model in its transcript.
+    if (antigravityEffort(p.model) !== p.effort) throw Error("UnsafePreset: Antigravity's model id must end in the named effort");
+    return ["--model", p.model];
+  }
   throw Error("UnknownAgent");
 }
 

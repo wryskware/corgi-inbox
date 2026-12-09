@@ -2,6 +2,7 @@
 //! prompt, the last few user prompts and the last assistant message.
 //! Transcripts can be 100 MB, so only the head and a growing tail are read.
 import { statSync } from "node:fs";
+import { isAgent, type Agent } from "./presets";
 
 export interface Msg {
   role: "user" | "assistant";
@@ -107,6 +108,32 @@ export function codexMessages(lines: Iterable<string>): Msg[] {
   return items.length ? items : events;
 }
 
+function antigravityStep(line: string) {
+  if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) return null;
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+/** Antigravity's step JSONL. A user request can have metadata after its closing tag. */
+export function antigravityMessages(lines: Iterable<string>): Msg[] {
+  const out: Msg[] = [];
+  for (const line of lines) {
+    const step = antigravityStep(line);
+    if (typeof step?.content !== "string" || !step.content.trim()) continue;
+    if (step.type === "USER_INPUT" && step.source === "USER_EXPLICIT") {
+      const request = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(step.content);
+      const text = request ? request[1].trim() : step.content;
+      if (text) out.push({ role: "user", text });
+    } else if (step.type === "PLANNER_RESPONSE" && step.source === "MODEL") {
+      out.push({ role: "assistant", text: step.content });
+    }
+  }
+  return out;
+}
+
 function clip(text: string, max: number, keep: "head" | "tail" = "head"): string {
   const t = text.trim();
   if (t.length <= max) return t;
@@ -146,11 +173,15 @@ export function formatExcerpt(p: ExcerptParts, cap = EXCERPT_CAP): string {
   return text.length <= cap ? text : text.slice(0, cap);
 }
 
-export type Provider = "claude" | "codex";
+export type Provider = Agent;
+const parsers: Record<Provider, (lines: Iterable<string>) => Msg[]> = {
+  claude: claudeMessages,
+  codex: codexMessages,
+  antigravity: antigravityMessages,
+};
+
 export function parserFor(provider: string | null): ((lines: Iterable<string>) => Msg[]) | null {
-  if (provider === "claude") return claudeMessages;
-  if (provider === "codex") return codexMessages;
-  return null;
+  return isAgent(provider) ? parsers[provider] : null;
 }
 
 /** Lines of a byte range; a partial first line of a tail chunk is dropped. */
@@ -192,10 +223,9 @@ export async function transcriptExcerpt(provider: string | null, path: string): 
   return { text: formatExcerpt(parts), size, mtimeMs: st.mtimeMs };
 }
 
-/** The model a Claude transcript names on its newest assistant message, read
- * from the last 256 KB. Null when it names none (or is not Claude's). */
+/** The latest model named by a Claude or Antigravity transcript, read from the last 256 KB. */
 export async function transcriptModel(provider: string | null, path: string): Promise<string | null> {
-  if (provider !== "claude") return null;
+  if (provider !== "claude" && provider !== "antigravity") return null;
   let size: number;
   try {
     size = statSync(path).size;
@@ -203,13 +233,19 @@ export async function transcriptModel(provider: string | null, path: string): Pr
     return null;
   }
   const lines = await readLines(path, Math.max(0, size - (256 << 10)), size);
-  return modelInLines(lines);
+  return modelInLines(lines, provider);
 }
 
-/** The newest `message.model` on an assistant line; `<synthetic>` is not a model. */
-export function modelInLines(lines: string[]): string | null {
+/** The newest model id on an assistant or planner response line. */
+export function modelInLines(lines: string[], provider: "claude" | "antigravity" = "claude"): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i];
+    if (provider === "antigravity") {
+      const step = antigravityStep(l);
+      if (step?.type === "PLANNER_RESPONSE" && step.source === "MODEL" && typeof step.model === "string" && /^[A-Za-z0-9._-]+$/.test(step.model))
+        return step.model;
+      continue;
+    }
     if (!l.includes('"type":"assistant"')) continue;
     const m = /"model":"([A-Za-z0-9._-]+)"/.exec(l);
     if (m) return m[1];

@@ -4,6 +4,7 @@
 //! effort as started rather than guess them.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { antigravityEffort } from "./presets";
 import type { Launch } from "./send";
 
 export interface Launched {
@@ -14,7 +15,7 @@ export interface Launched {
   at: string;
 }
 
-/** The model and effort in a launch's flags (`--model M --effort E`, or Codex's `-m M -c model_reasoning_effort="E"`). */
+/** The model and effort in a launch's flags. Antigravity includes the effort in the model id. */
 export function launchedFrom(l: Launch, pane: number, now = new Date()): Launched | null {
   let model = "",
     effort = "";
@@ -28,6 +29,7 @@ export function launchedFrom(l: Launch, pane: number, now = new Date()): Launche
     }
   }
   if (!model) return null;
+  if (l.agent === "antigravity") effort = antigravityEffort(model) ?? "";
   return { pane, agent: l.agent, model, effort, at: now.toISOString() };
 }
 

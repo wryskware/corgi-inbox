@@ -283,10 +283,10 @@ export class App {
     }
   }
 
-  /** The model each Claude thread's transcript names, read again when the transcript grows. */
+  /** The model each Claude or Antigravity transcript names, read again when it grows. */
   private async readModels() {
     for (const t of this.threads) {
-      if (!t.transcript || t.provider !== "claude") continue;
+      if (!t.transcript || (t.provider !== "claude" && t.provider !== "antigravity")) continue;
       let size: number;
       try {
         size = statSync(t.transcript).size;
@@ -309,9 +309,10 @@ export class App {
     const fromTranscript = t.transcript ? (this.models.get(t.transcript)?.model ?? null) : null;
     const l = t.pane !== null ? this.launched.get(t.pane) : undefined;
     if (l && (!fromTranscript || fromTranscript === l.model) && (!t.provider || t.provider === l.agent)) {
-      const p = this.presets.presets.find(x => x.model === l.model && x.effort === l.effort);
-      return p ? p.name : shortModel(l.model, l.effort);
+      const p = this.presets.presets.find(x => x.agent === l.agent && x.model === l.model && x.effort === l.effort);
+      return p ? p.name : l.agent === "antigravity" ? l.model : shortModel(l.model, l.effort);
     }
+    if (t.provider === "antigravity") return fromTranscript;
     return fromTranscript ? shortModel(fromTranscript) : null;
   }
 

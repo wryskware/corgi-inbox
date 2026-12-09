@@ -204,8 +204,8 @@ Reply with:
     folder the work belongs in and the workspace that holds that folder's threads. Choose the preset by the
     work: Opus high for ordinary implementation, fixes and reviews; Opus xhigh for subtle or cross-cutting
     changes; Fable for architecture, a new system's design, or planning a large piece of work (high, or
-    xhigh for the hardest); a Codex preset (Sol, Astra) only for well-specified implementation. Say why in
-    the reason.
+    xhigh for the hardest); a Codex preset (Sol, Astra) only for well-specified implementation;
+    an Antigravity preset when the user asks for Gemini or Antigravity. Say why in the reason.
   - text: exactly what would be sent. Copy the owner's message word for word. Write your own text only when the owner
     asked you to write, summarise or rephrase the message.
   - reason: a few words, why this target.

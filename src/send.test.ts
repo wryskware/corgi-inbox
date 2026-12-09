@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { claudePromptArgs, deliver, findViewer, goTo, launchArgv, readLaunch, startNewThread } from "./send";
 import { ReadOnlyCorgi } from "./corgi";
+import { launchedFrom } from "./launched";
 import { FAKE_CORGI, fakeCorgi, listJson, thread } from "../test/helpers";
 
 const nasty = "line one\n  'quoted' \"double\" $(rm -rf ~) `x` \\ back\ttab — ünïcødé 🐕\r\n--flag\n\n";
@@ -116,6 +117,17 @@ describe("a new thread", () => {
     const file = /'([^']+\.json)'$/.exec(f.calls()[0].args[7])![1];
     const launch = readLaunch(readFileSync(file, "utf8"));
     expect(launchArgv("corgi", launch)).toEqual(["corgi", "agent", "codex", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"', "--", "-starts with a dash"]);
+  });
+
+  test("reads an Antigravity launch with its model, effort and interactive prompt", async () => {
+    const f = fakeCorgi({ "tab new": { code: 0, stdout: "ok\n" } });
+    const hydrogen = { name: "Hydrogen high", agent: "antigravity" as const, model: "gemini-4-hydrogen-high", effort: "high" };
+    const prompt = "-starts with a dash\nand keeps its new line";
+    await startNewThread(f.runner, { id: 1, name: "w", cwd: "/w" }, prompt, hydrogen, { exe: "/e/whistle", outbox: join(f.dir, "outbox") });
+    const file = /'([^']+\.json)'$/.exec(f.calls()[0].args[7])![1];
+    const launch = readLaunch(readFileSync(file, "utf8"));
+    expect(launchArgv("corgi", launch)).toEqual(["corgi", "agent", "antigravity", "--model", hydrogen.model, `--prompt-interactive=${prompt}`]);
+    expect(launchedFrom(launch, 7)).toMatchObject({ agent: "antigravity", model: hydrogen.model, effort: "high" });
   });
 
   test("no preset, no thread: nothing is opened", async () => {

@@ -68,12 +68,20 @@ describe("the presets file", () => {
     expect(initPresets(f).ok).toBe(false);
     expect(readFileSync(f, "utf8")).toBe("{ edited }");
   });
+
+  test("rejects an Antigravity model id whose effort differs from the preset", () => {
+    const p = { name: "Neon low", agent: "antigravity", model: "gemini-4-neon-high", effort: "low" };
+    expect(() => validatePresets({ presets: [p] })).toThrow("model id must end in the named effort (low)");
+  });
 });
 
 describe("a preset's flags", () => {
   test("Claude takes --model and --effort; Codex takes -m and the model_reasoning_effort config key", () => {
     expect(presetArgs({ name: "a", agent: "claude", model: "claude-fable-5-2", effort: "xhigh" })).toEqual(["--model", "claude-fable-5-2", "--effort", "xhigh"]);
     expect(presetArgs({ name: "b", agent: "codex", model: "gpt-6.2-sol", effort: "high" })).toEqual(["-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"']);
+  });
+  test("Antigravity passes the effort as part of the model id", () => {
+    expect(presetArgs({ name: "Neon high", agent: "antigravity", model: "gemini-4-neon-high", effort: "high" })).toEqual(["--model", "gemini-4-neon-high"]);
   });
   test("refuses a model or effort that is not a plain word", () => {
     expect(() => presetArgs({ name: "a", agent: "codex", model: "x", effort: 'high"\nsandbox="danger' })).toThrow("UnsafePreset");

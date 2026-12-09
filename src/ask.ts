@@ -21,11 +21,13 @@ import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, c
 import { ago } from "./threads";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
-function envSession(env: Record<string, string | undefined>): string | null {
+function envSession(env: Record<string, string | undefined>, provider: string | null): string | null {
+  if (provider === "antigravity") return env.ANTIGRAVITY_CONVERSATION_ID || null;
   return env.CLAUDE_CODE_SESSION_ID || env.CODEX_SESSION_ID || env.CODEX_THREAD_ID || env.GEMINI_SESSION_ID || null;
 }
 
 function envProvider(env: Record<string, string | undefined>): string | null {
+  if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CONVERSATION_ID) return "antigravity";
   if (env.CLAUDECODE === "1" || env.CLAUDE_CODE_SESSION_ID) return "claude";
   if (env.CODEX_SESSION_ID || env.CODEX_THREAD_ID || env.CODEX_SANDBOX) return "codex";
   if (env.GEMINI_CLI || env.GEMINI_SESSION_ID) return "gemini";
@@ -36,7 +38,8 @@ function envProvider(env: Record<string, string | undefined>): string | null {
  * when Corgi cannot be asked, what the environment says is kept. */
 export async function whoAsked(env: Record<string, string | undefined>, cwd: string, corgi: CorgiRunner | null): Promise<Asker> {
   const pane = env.CORGI_PANE && /^\d+$/.test(env.CORGI_PANE) ? Number(env.CORGI_PANE) : null;
-  const session = envSession(env);
+  const provider = envProvider(env);
+  const session = envSession(env, provider);
   let snap: ListSnapshot | null = null;
   if (corgi) {
     try {
@@ -54,7 +57,7 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
     return {
       pane,
       headless: null,
-      provider: p?.agent?.provider ?? envProvider(env),
+      provider: p?.agent?.provider ?? provider,
       session: p?.agent?.session || session,
       workspace: p ? wsName(p.workspace) : null,
       cwd,
@@ -65,7 +68,7 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
   return {
     pane: null,
     headless: h ? h.id : null,
-    provider: h?.agent?.provider ?? envProvider(env),
+    provider: h?.agent?.provider ?? provider,
     session: h?.agent?.session || session,
     workspace: h ? wsName(h.workspace) : null,
     cwd,

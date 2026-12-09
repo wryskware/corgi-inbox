@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeMessages, codexMessages, formatExcerpt, pickParts, transcriptExcerpt, EXCERPT_CAP } from "./transcript";
+import { claudeMessages, codexMessages, formatExcerpt, parserFor, pickParts, transcriptExcerpt, transcriptModel, EXCERPT_CAP } from "./transcript";
 import { cleanup, tmpDir } from "../test/helpers";
 
 const cu = (content: unknown, extra = {}) => JSON.stringify({ type: "user", message: { role: "user", content }, ...extra });
@@ -57,6 +57,16 @@ describe("Codex transcripts", () => {
   });
 });
 
+test("Antigravity keeps the user request and visible planner response", async () => {
+  const file = join(import.meta.dir, "..", "test", "fixtures", "antigravity.jsonl");
+  const lines = (await Bun.file(file).text()).split("\n");
+  expect(parserFor("antigravity")!(lines)).toEqual([
+    { role: "user", text: "Draw the sky.\nUse blue." },
+    { role: "assistant", text: "The sky is ready." },
+  ]);
+  expect(await transcriptModel("antigravity", file)).toBe("gemini-4-neon-high");
+});
+
 describe("the excerpt", () => {
   test("first prompt, the last three prompts and the last assistant message, in that order", () => {
     const msgs = ["p1", "p2", "p3", "p4", "p5"].flatMap((p, i) => [
@@ -94,7 +104,7 @@ describe("the excerpt", () => {
       const ex = (await transcriptExcerpt("codex", x))!;
       expect(ex.text).toContain("fix layout");
       expect(ex.text).toContain("Fixed. Merge?");
-      expect(await transcriptExcerpt("antigravity", x)).toBeNull();
+      expect(await transcriptExcerpt("gemini", x)).toBeNull();
       expect(await transcriptExcerpt("claude", join(d, "missing"))).toBeNull();
     } finally {
       cleanup(d);

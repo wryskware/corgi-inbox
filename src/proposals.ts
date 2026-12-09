@@ -4,7 +4,7 @@
 //! fresh. Reads the shape `toStored` (dispatch.ts) writes and the one
 //! `StoredProposal` in cards.ts describes.
 import { ownerPictures, type Card, type Message } from "./cards";
-import type { Preset } from "./presets";
+import { isAgent, type Preset } from "./presets";
 
 /** `pictures`: the answered message's own, when it had any (see `StoredProposal`). */
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
@@ -24,7 +24,7 @@ export function readStored(v: any): Shown | null {
   if (v.kind === "new_thread") {
     const p = v.preset;
     if (!p || typeof p.name !== "string" || typeof p.model !== "string" || typeof p.effort !== "string") return null;
-    if (p.agent !== "claude" && p.agent !== "codex") return null;
+    if (!isAgent(p.agent)) return null;
     const preset: Preset = { name: p.name, agent: p.agent, model: p.model, effort: p.effort };
     const w = v.workspace;
     if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...base };

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CorgiRunner, RunResult } from "./corgi";
 import { cleanup, listJson, tmpDir } from "../test/helpers";
-import { runCardCommand, type CliIO } from "./ask";
+import { runCardCommand, whoAsked, type CliIO } from "./ask";
 import { CardStore } from "./cards";
 
 const made: string[] = [];
@@ -30,6 +30,12 @@ function setup() {
 }
 
 const ASK = ["--kind", "look", "--question", "Which sky?", "--option", "A: dark", "--option", "B: violet", "--pick", "B", "--why", "logo"];
+
+test("identifies an Antigravity thread and its session outside a Corgi pane", async () => {
+  const env = { ANTIGRAVITY_CONVERSATION_ID: "agy-session", CODEX_THREAD_ID: "inherited" };
+  expect(await whoAsked(env, "/w", null)).toMatchObject({ pane: null, provider: "antigravity", session: "agy-session" });
+  expect(await whoAsked({ ANTIGRAVITY_AGENT: "1" }, "/w", null)).toMatchObject({ pane: null, provider: "antigravity", session: null });
+});
 
 describe("ask, reply, show, mine", () => {
   test("a reply from the asker turns the card to the owner; another thread's reply is refused and changes nothing", async () => {

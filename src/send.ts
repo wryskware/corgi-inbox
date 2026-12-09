@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { errorName, parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
 import type { Thread } from "./threads";
 import type { WorkspaceInfo } from "./dispatch";
-import { presetArgs, type Agent, type Preset } from "./presets";
+import { isAgent, presetArgs, type Agent, type Preset } from "./presets";
 
 export type Outcome =
   | { ok: true; reply: string }
@@ -211,15 +211,16 @@ export function readLaunch(raw: string): Launch {
   } catch {
     throw Error("NoPreset: the prompt file names no agent, model or effort; nothing was started");
   }
-  if (!v || (v.agent !== "claude" && v.agent !== "codex")) throw Error("BadLaunch: unknown agent");
+  if (!v || !isAgent(v.agent)) throw Error("BadLaunch: unknown agent");
   if (!Array.isArray(v.args) || !v.args.every((a: unknown) => typeof a === "string")) throw Error("BadLaunch: bad arguments");
   if (typeof v.prompt !== "string") throw Error("BadLaunch: no prompt");
   return { agent: v.agent, args: v.args, prompt: v.prompt };
 }
 
-/** `corgi agent AGENT FLAGS… PROMPT`. */
+/** `corgi agent AGENT FLAGS… PROMPT`, with agy's interactive prompt flag. */
 export function launchArgv(corgiBin: string, l: Launch): string[] {
-  return [corgiBin, "agent", l.agent, ...l.args, ...claudePromptArgs(l.prompt)];
+  const prompt = l.agent === "antigravity" ? [`--prompt-interactive=${l.prompt}`] : claudePromptArgs(l.prompt);
+  return [corgiBin, "agent", l.agent, ...l.args, ...prompt];
 }
 
 /** In the new tab: read the launch, remove the file, and become
