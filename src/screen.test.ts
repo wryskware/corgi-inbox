@@ -17,7 +17,7 @@ function world(cards: Card[], threads: Thread[] = [t7, t8, t9], s?: Screen, look
       summary: () => null,
       view: s?.view ?? { all: true },
       sort: s?.sort ?? "thread",
-      drafts: s?.drafts ?? [],
+      kept: s?.keptTopics() ?? [],
       open: s?.folds ?? { shipped: false, working: false, quiet: false },
     }),
     card: id => cards.find(c => c.id === id) ?? null,
@@ -186,22 +186,22 @@ describe("the list and the bottom line", () => {
     expect(press(s, w, K("enter"))).toEqual([]);
   });
 
-  test("@name at the start opens a card straight to that thread, its words in the input, nothing sent; Enter in it sends", () => {
+  test("@name at the start opens that topic, its words in the input, nothing sent; Enter in it sends", () => {
     const s = new Screen();
     let w = world([], undefined, s);
     expect(press(s, w, "@weekly please look", K("enter"))).toEqual([]);
-    expect(s.openKey).toBe("draft:pane:8");
-    expect(s.ui("draft:pane:8").editor.text).toBe("please look");
+    expect(s.openKey).toBe("topic:~claude:s-8");
+    expect(s.ui("topic:~claude:s-8").editor.text).toBe("please look");
     w = world([], undefined, s);
-    expect(press(s, w, K("enter"))).toEqual([{ type: "send-new", thread: "pane:8", words: "please look", wantsReply: false, resolve: true }]);
+    expect(press(s, w, K("enter"))).toEqual([{ type: "send-new", thread: "pane:8", source: "topic:~claude:s-8", words: "please look", wantsReply: false, resolve: true }]);
   });
 
-  test("typing on a thread's line that has no card opens a card to it", () => {
+  test("typing on a thread's line that has no card opens its topic with the words in its input", () => {
     const s = new Screen();
     s.select("thread:pane:9");
     press(s, world([], undefined, s), "h");
-    expect(s.openKey).toBe("draft:pane:9");
-    expect(s.ui("draft:pane:9").editor.text).toBe("h");
+    expect(s.openKey).toBe("topic:~claude:s-9");
+    expect(s.ui("topic:~claude:s-9").editor.text).toBe("h");
   });
 
   test("Enter on a thread without a card opens its topic; on a shipped pick it objects", () => {
@@ -215,7 +215,7 @@ describe("the list and the bottom line", () => {
     expect(s.openKey).toBe("topic:~claude:s-9");
     expect(press(s, w, K("tab"))).toEqual([{ type: "goto", thread: "pane:9" }]);
     expect(press(s, w, K("esc"))).toEqual([]);
-    expect(s.drafts).toEqual([]);
+    expect(s.keptTopics()).toEqual([]);
     s.select(`shipped:${shipped.id}`);
     expect(press(s, world([shipped], undefined, s), K("enter"))).toEqual([{ type: "object", id: shipped.id }]);
   });

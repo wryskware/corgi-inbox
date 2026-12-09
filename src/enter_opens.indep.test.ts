@@ -85,7 +85,8 @@ const boxWords = (h: Harness) =>
     .join(" ")
     .replace(/\s+/g, " ");
 
-const drafts = (h: Harness) => h.app.view().entries.filter(e => e.t === "draft");
+/** Rows the old unfiled card to a thread drew (`draft:THREAD`); since TOPIC-WORDS there are none. */
+const drafts = (h: Harness) => h.app.view().entries.filter(e => "key" in e && !!e.key?.startsWith("draft:"));
 /** Nothing went to Corgi but `list` (no focus, no message), and nothing was filed. */
 function nothingDone(h: Harness, filedBefore = 0) {
   expect(h.corgi.writes()).toEqual([]);

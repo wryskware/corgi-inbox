@@ -4,7 +4,7 @@
 // (everything, the workspace, the thread, everything) in the list and on a
 // card, even while that card is sending; Ctrl+V never changes the view; it
 // attaches the clipboard's picture to the input typed text would go to (the
-// bottom line, an unfiled card to a selected thread that has no card, an open
+// bottom line, the topic's input of a selected thread that has no card, an open
 // card's input), once, leaving the words alone, so that it is sent exactly as
 // a pasted picture; a refusal attaches nothing and is the note until a later
 // success; a card that is sending, failed or confirming takes nothing; with no
@@ -33,7 +33,7 @@ type Clip = { pictures: string[] } | { error: string };
 function world(cards: Card[], s: Screen, o: { clipboard?: () => Clip; attach?: (t: string) => Clip | null } = {}): World {
   const threads: Thread[] = [t7, t8, t9];
   return {
-    queue: buildQueue({ cards, threads, known: true, since: new Map(), summary: () => null, view: s.view, sort: s.sort, drafts: s.drafts, open: s.folds }),
+    queue: buildQueue({ cards, threads, known: true, since: new Map(), summary: () => null, view: s.view, sort: s.sort, kept: s.keptTopics(), open: s.folds }),
     card: id => cards.find(c => c.id === id) ?? null,
     threadOf: c => threadFor(c, threads),
     known: true,
@@ -114,25 +114,25 @@ describe("Ctrl+V in the list", () => {
     expect(press(s, w, K("enter"))).toEqual([{ type: "ask", text: "look here", pictures: [P] }]);
   });
 
-  test("a thread's row with no card, bottom line empty: an unfiled card to it opens with the picture, and its send carries it", () => {
+  test("a thread's row with no card, bottom line empty: its topic opens with the picture in its input, and its send carries it", () => {
     const s = new Screen();
     const w = world([], s, { clipboard: clip({ pictures: [P] }).fn });
     s.select("thread:pane:9");
     press(s, w, K("ctrl-v"));
-    expect(s.openKey).toBe("draft:pane:9");
-    expect(s.ui("draft:pane:9").pictures).toEqual([P]);
+    expect(s.openKey).toBe("topic:~claude:s-9");
+    expect(s.ui("topic:~claude:s-9").pictures).toEqual([P]);
     expect(s.bottomPictures).toEqual([]);
     const out = press(s, w, "see this", K("enter"));
     expect(out).toEqual([expect.objectContaining({ type: "send-new", thread: "pane:9", words: "see this", pictures: [P] })]);
   });
 
-  test("a thread's row with no card, and the clipboard refuses: no card, no draft, the refusal is the list's note", () => {
+  test("a thread's row with no card, and the clipboard refuses: no topic opens, nothing is kept, the refusal is the list's note", () => {
     const s = new Screen();
     const w = world([], s, { clipboard: clip({ error: "the clipboard holds no picture" }).fn });
     s.select("thread:pane:9");
     expect(press(s, w, K("ctrl-v"))).toEqual([]);
     expect(s.openKey).toBeNull();
-    expect(s.drafts).not.toContain("pane:9");
+    expect(s.keptTopics()).toEqual([]);
     expect(s.note).toBe("the clipboard holds no picture");
     expect(s.bottomPictures).toEqual([]);
   });
@@ -152,7 +152,7 @@ describe("Ctrl+V in the list", () => {
     s2.select("thread:pane:9");
     press(s2, w2, K("ctrl-v"));
     expect(s2.openKey).toBeNull();
-    expect(s2.drafts).not.toContain("pane:9");
+    expect(s2.keptTopics()).toEqual([]);
     expect(s2.bottomPictures).toEqual([P]);
     expect(s2.bottom.text).toBe("half typed");
   });
@@ -191,8 +191,8 @@ describe("Ctrl+V on an open card", () => {
       pics => ({ type: "dispatch", text: "words and more", pictures: pics }),
     ],
     [
-      "an unfiled card to a thread",
-      () => ({ key: "draft:pane:9", cards: [], open: s => (s.select("thread:pane:9"), void s.key({ text: "w" }, world([], s)), s.ui("draft:pane:9").editor.clear()) }),
+      "an open topic's input",
+      () => ({ key: "topic:~claude:s-9", cards: [], open: s => (s.select("thread:pane:9"), void s.key({ text: "w" }, world([], s)), s.ui("topic:~claude:s-9").editor.clear()) }),
       pics => ({ type: "send-new", thread: "pane:9", words: "words and more", pictures: pics }),
     ],
   ];
@@ -276,7 +276,7 @@ describe("with no clipboard reader", () => {
     s.select("thread:pane:9");
     expect(press(s, w, K("ctrl-v"))).toEqual([]);
     expect(s.openKey).toBeNull();
-    expect(s.drafts).toEqual([]);
+    expect(s.keptTopics()).toEqual([]);
     expect(s.bottomPictures).toEqual([]);
     expect(s.note).toBe("");
     s.openCard(c.id);

@@ -25,7 +25,7 @@ function world(cards: Card[], s: Screen, o: { threads?: Thread[]; looking?: stri
       summary: () => null,
       view: s.view,
       sort: s.sort,
-      drafts: s.drafts,
+      kept: s.keptTopics(),
       open: s.folds,
     }),
     card: id => cards.find(c => c.id === id) ?? null,

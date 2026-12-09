@@ -8,21 +8,21 @@ import { agentCard, t7 } from "../../test/cards_fixture";
 const strip = (s: string) => s.replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
 
 function viewFor(cards: ReturnType<typeof agentCard>[], s: Screen, now: number): View {
-  const q = buildQueue({ cards, threads: [t7], known: true, since: new Map(), summary: () => null, view: s.view, sort: s.sort, drafts: [], open: s.folds });
+  const q = buildQueue({ cards, threads: [t7], known: true, since: new Map(), summary: () => null, view: s.view, sort: s.sort, open: s.folds });
   const key = s.openKey!;
   const c = cards.find(x => `card:${x.id}` === key) ?? null;
   return {
     entries: q.entries,
     selected: null,
     open: c
-      ? { key, card: c, thread: t7, threadState: "live", toTitle: "", ui: s.ui(key), proposals: [], presets: BUILTIN, presetFor: () => null, looking: null, escalate: "Opus", showPlace: false }
+      ? { key, card: c, thread: t7, threadState: "live", ui: s.ui(key), proposals: [], presets: BUILTIN, presetFor: () => null, looking: null, escalate: "Opus", showPlace: false }
       : null,
     now,
     looking: new Map(),
     drafted: new Set(),
     modelOf: () => "Opus high",
     viewLabel: "everything",
-    sortLabel: "by thread",
+    sortLabel: "by topic",
     counts: { open: 1, high: 0, oldest: null },
     bottom: { editor: s.bottom, focused: !c, matches: [], match: 0, addressed: false },
     hint: "Ctrl+F view · Ctrl+R sort · Ctrl+V picture",

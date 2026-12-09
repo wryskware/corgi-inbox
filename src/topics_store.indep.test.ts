@@ -468,7 +468,6 @@ const queueInput = (over: Partial<QueueInput>): QueueInput => ({
   summary: () => null,
   view: { all: true },
   sort: "thread",
-  drafts: [],
   open: { shipped: false, working: false, quiet: false },
   ...over,
 });
@@ -516,7 +515,7 @@ describe("placement (R8)", () => {
     expect(under[t7.title].sort()).toEqual([named.id, stripped.id, dangling.id, handed.id].sort());
     expect(under[t8.title]).toEqual([strippedLive.id]);
     // A card with no topic lands where it did before topics.
-    const before = buildQueueBefore(queueInput({ cards: [loose] }));
+    const before = buildQueueBefore({ ...queueInput({ cards: [loose] }), drafts: [] });
     expect(q.groupOf.get(loose.id)).toBe(before.groupOf.get(loose.id));
   });
 });
@@ -595,18 +594,19 @@ describe("old state keeps working (R11)", () => {
             cards, known, sort, view,
             since: new Map([["pane:9", T0.getTime()]]),
             summary: (t: Thread) => (t.key === "pane:9" ? { about: "rigs", inflight: "", needs: { kind: "question" as const, line: "start walk cycles?" } } : null),
-            drafts: ["pane:8"],
             open: { shipped: true, working: false, quiet: true },
             traces: [{ thread: "pane:10", words: "go on", at: T0.getTime(), seen: false }],
             pinned: (t: Thread) => t.key === "pane:9",
           };
-          const before = buildQueueBefore(queueInput(base));
+          // The unfiled card to a thread, and its row, are gone since TOPIC-WORDS: the queue before topics is taken with none.
+          const before = buildQueueBefore({ ...queueInput(base), drafts: [] });
           const label = `${sort} ${JSON.stringify(view)} known=${known}`;
           for (const q of [buildQueue(queueInput(base)), buildQueue(queueInput({ ...base, topics: noFolder }))]) {
             // The one difference since the topic view: the header of a group with no live session is a
             // stop of its own, keyed by its topic, where it had no key before.
             const stops = new Set(q.entries.flatMap(e => (e.t === "group" && !e.thread && e.key?.startsWith("topic:~") ? [e.key] : [])));
-            expect(q.entries.map(e => (e.t === "group" && e.key && stops.has(e.key) ? { ...e, key: null } : e)), label).toEqual(before.entries);
+            // `unknown[]`: the queue before topics still names the unfiled card's row among its kinds of entry.
+            expect<unknown[]>(q.entries.map(e => (e.t === "group" && e.key && stops.has(e.key) ? { ...e, key: null } : e)), label).toEqual(before.entries);
             expect(q.order.filter(k => !stops.has(k)), label).toEqual(before.order);
             expect(q.waiting, label).toEqual(before.waiting);
             expect([...q.groupOf].filter(([k]) => !stops.has(k)), label).toEqual([...before.groupOf]);
