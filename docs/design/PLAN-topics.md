@@ -232,14 +232,17 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   sends a literal `/new`.
 - **What it starts from.** In a card: that card. In an open topic: the lead session's last message, which
   is what you were reading. Your words are optional.
-- **You confirm it** as `/new` is confirmed today: the proposal shows on the card (in the topic: on a new
-  card of yours in that topic), ← → change the preset, Enter starts it, Esc drops it. It starts in the
-  source's workspace and folder. Nothing is sent to the source's agent, and the source card is not closed.
+- **You confirm it** as `/new` is confirmed today: the proposal shows on a new card of yours (never on
+  the agent's card, which is not changed), ← → change the preset, Enter starts it; Esc goes back to the
+  card or topic you came from and leaves the proposal under "You asked" until you take or close it. It
+  starts in the source's workspace and folder. Nothing is sent to the source's agent, the source card is
+  not closed, and after the start you are back on it.
 - **The brief** is written by Whistle, not by a model: that this is a new topic started by the user, the
   topic and session it came from (title, provider and session id, folder), the user's words when there
   are any, and the source's text in full (a card: its question or report and its back-and-forth, with the
   paths of its pictures), so a doc the agent named is in the brief.
-- **The new topic exists from the start.** Its file is made when the pane is started, with the pane as its
+- **The new topic exists from the start.** Its file is made in the new pane as it starts (`launch-new`
+  knows its pane; the launch file carries the title and where it came from), with the pane as its
   session (the session id completes it at the first sight, as for any session), titled from your words'
   first line, else the source card's first line; the title is automatic, so the session's own title takes
   over when it has one, and Ctrl+N makes it yours.
