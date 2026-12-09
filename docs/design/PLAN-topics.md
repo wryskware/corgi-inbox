@@ -292,6 +292,37 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   new cards leave the list (the header's "words not sent" stands for them), and the code that drew that
   card is removed.
 
+### A topic with no agent on it (package 7: CONTINUE and TOPIC-CMD)
+
+- **The input stays.** A topic whose sessions are all gone keeps its input, and says no agent is on it.
+  Words kept there while the session was alive are still in it. Enter proposes a new thread on the topic,
+  with no model call: a card of yours with one proposal, as `/new` in a topic makes (← → change the
+  preset, Enter starts it, Esc goes back to the topic and leaves the proposal). It starts in the folder
+  and workspace of the session before it, on that session's preset when Whistle knows it, else the
+  default.
+- **Answering a card whose session is gone** does the same on that card: Enter with your answer puts one
+  proposal on it, "start a thread on TOPIC", with no model call. Ctrl+O there still asks the dispatcher,
+  which can send the answer to another live session as today. The answered card is closed by the start,
+  with a note, as a card whose answer started a thread is today.
+- **The brief** is Whistle's, not a model's: that the user is continuing a topic whose session is gone;
+  the topic's title and id and what it was about; the folder; the sessions before it; your words (and,
+  for an answer, the card in full); the topic's other open cards, one line each; and that `whistle topic`
+  prints the rest.
+- **The new session joins the topic** instead of making one: the launch file names the topic to join, and
+  the new pane adds itself to that topic's file before it becomes the agent (as SPAWN makes a new file).
+  Sessions of the topic that are gone are marked as having left. A pane number that an older session of
+  another topic once had must not stop this, or pull that session in. The agent starts all the same if
+  the file cannot be written.
+- **The topic's open cards become the new session's.** When the tab sees a live session on a topic that
+  still has open cards from a session that is gone, those cards are handed to it (as a card sent on to
+  another thread is today), so your answers reach it and it may reply on them. Nothing is handed while
+  the sessions are not known yet.
+- **`whistle topic [ID]`** (TOPIC-CMD), read-only, with a native tool and an entry in `whistle mcp`: it
+  prints a topic, the caller's own by default: title, id, whether it is closed, its sessions, its open
+  cards (id, kind, first line, whose turn), the topic it was started from, and its recent history: the
+  last closed cards with the user's answers. `--json` gives the same as data. It writes nothing and takes
+  no lock. A session on no topic yet is told so.
+
 ## Order of work
 
 Each package is built in its own worktree off the `topics` branch, checked by the parent, tested by an
@@ -309,8 +340,9 @@ independent pass, and merged to main when it stands on its own.
    SPAWN's confirm step. (The user's answer B of 2026-12-09.)
 6. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
    the new card to a thread is removed.
-7. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
-   to the topic and hands it the topic's open cards; `whistle topic` and its native tool.
+7. **CONTINUE** and **TOPIC-CMD**. A topic with no live session keeps its input and offers a new thread
+   on it; the launch joins the new session to the topic, and the topic's open cards become its own.
+   `whistle topic` and its native tool are a package of their own, built beside it.
 8. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title, move a card or a session, merge.
 
