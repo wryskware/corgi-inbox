@@ -34,6 +34,8 @@ whistle reply ID TEXT|--stdin         answer on a card this thread has (reply --
 whistle show ID [--json]              one card, open or closed, with its messages
 whistle withdraw ID                   the question no longer matters
 whistle mine [--json]                 this thread's open cards, and whose turn each is
+whistle mcp                           serve the five card tools over stdio
+whistle hook prompt|stop --agent codex|antigravity   remember requested replies or check them at turn end
 whistle migrate --from DIR            move the corgi-inbox state folder DIR into Whistle's
 whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call
 whistle summary PROVIDER TRANSCRIPT   make one summary (one model call) and print it
@@ -61,6 +63,8 @@ async function main(argv: string[]) {
     });
     return;
   }
+  if (cmd === "mcp") return (await import("./mcp")).serveMcp(corgi());
+  if (cmd === "hook") return (await import("./hook")).runHook(rest, corgi());
   if (cmd === "migrate") {
     // Moving a state folder is never a default: the folder to move is always named,
     // and anything else on the line (--help included) prints the usage and moves nothing.

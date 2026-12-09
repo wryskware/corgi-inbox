@@ -1,22 +1,9 @@
-// What the whistle mod knows about Whistle: the tools' descriptions and input
-// schemas, how each tool's input becomes a `whistle` command line, how a card's
-// message is recognised in a prompt, and whether a card still waits on this
-// thread. Everything here runs the program through `host`, so the same code runs
-// in the engine and, for a check by hand, outside it.
-
-import type { EngineInterface } from 'claude-code'
-
-/** What the helpers need of `$`: running a program and reading the environment. */
-export type Host = {
-  process: Pick<EngineInterface['process'], 'run' | 'hookEnv'>
-  env: Pick<EngineInterface['env'], 'get'>
-}
+// Shared by the Claude mod and the Whistle CLI. Only the caller chooses how to run a card command.
 
 /** A `whistle` run: its standard output, or an error the agent can act on. */
 export type Ran = { ok: true; out: string } | { ok: false; error: string; isMissing?: boolean }
 
-/** `ask` looks Corgi up (5 s at most); anything past this is cut. */
-const RUN_TIMEOUT_MS = 20_000
+export type RunWhistle = (args: string[], stdin?: string) => Promise<Ran>
 
 const KINDS = ['look', 'direction', 'approval', 'chore'] as const
 const PRIORITIES = ['low', 'normal', 'high'] as const
@@ -180,34 +167,38 @@ export function reportArgs(input: ReportInput): string[] {
   return args
 }
 
-/** Runs `whistle ARGS` with the session's environment (CORGI_PANE, the session id), so the program knows who asks. */
-export async function runWhistle(host: Host, args: string[], stdin?: string): Promise<Ran> {
-  let exe = 'whistle'
-  try {
-    exe = (await host.env.get('WHISTLE_EXE')) || 'whistle'
-  } catch {
-    // Unreadable: the one on PATH.
-  }
-  let env: Record<string, string> = {}
-  try {
-    env = await host.process.hookEnv()
-  } catch {
-    // Without the session's variables the program still runs; who asks comes from CORGI_PANE alone.
-  }
-  try {
-    const ran = await host.process.run([exe, ...args], {
-      env,
-      timeoutMs: RUN_TIMEOUT_MS,
-      ...(stdin !== undefined ? { stdin } : {}),
-    })
-    if (ran.exitCode === 0) return { ok: true, out: ran.stdout.trim() }
-    return { ok: false, error: (ran.stderr.trim() || ran.stdout.trim() || `${exe} exited ${ran.exitCode}`) }
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    return {
-      ok: false,
-      isMissing: true,
-      error: `Could not run Whistle (\`${exe}\`: ${why}). Put the \`whistle\` program on PATH, or set WHISTLE_EXE to its full path in the environment Claude Code starts in, then try again. Until then, ask in your reply.`,
+export const tools = [
+  { name: 'whistle_ask', description: ASK_DESCRIPTION, inputSchema: ASK_SCHEMA },
+  { name: 'whistle_report', description: REPORT_DESCRIPTION, inputSchema: REPORT_SCHEMA },
+  { name: 'whistle_reply', description: REPLY_DESCRIPTION, inputSchema: REPLY_SCHEMA },
+  { name: 'whistle_mine', description: MINE_DESCRIPTION, inputSchema: MINE_SCHEMA },
+  { name: 'whistle_withdraw', description: WITHDRAW_DESCRIPTION, inputSchema: WITHDRAW_SCHEMA },
+] as const
+
+export type ToolName = typeof tools[number]['name']
+
+/** Check ids before they reach the command line. The program validates the card fields. */
+export async function callTool(run: RunWhistle, name: ToolName, input: Record<string, unknown>): Promise<Ran> {
+  const text = typeof input.text === 'string' ? input.text : ''
+  switch (name) {
+    case 'whistle_ask': {
+      const filed = await run(askArgs(input))
+      return filed.ok ? { ok: true, out: `Filed card ${filed.out}. The user's answer comes as a message beginning [whistle card ${filed.out}]; don't wait for it.` } : filed
+    }
+    case 'whistle_report': {
+      const filed = await run(reportArgs(input), text)
+      return filed.ok ? { ok: true, out: `Filed report ${filed.out}. Nothing waits on it; if the user replies, it comes as a message beginning [whistle card ${filed.out}].` } : filed
+    }
+    case 'whistle_mine':
+      return run(['mine'])
+    case 'whistle_withdraw':
+    case 'whistle_reply': {
+      if (!isCardId(input.id)) return { ok: false, error: `"${String(input.id)}" is not a card id: \`whistle_mine\` lists this thread's open cards.` }
+      if (name === 'whistle_withdraw') return run(['withdraw', input.id])
+      const replied = await run(replyArgs(input), text)
+      if (!replied.ok) return replied
+      const reopened = replied.out.includes('(reopened)') ? ', which opened it again' : ''
+      return { ok: true, out: `Replied on card ${input.id}${reopened}. It is the user's turn; the answer comes as a message beginning [whistle card ${input.id}].` }
     }
   }
 }
@@ -258,10 +249,10 @@ export function waitsOnAgent(json: string): boolean {
 }
 
 /** The cards of `ids` that still wait on this thread's reply; a card `whistle` cannot show is left out. */
-export async function unanswered(host: Host, ids: string[]): Promise<string[]> {
+export async function unanswered(run: RunWhistle, ids: string[]): Promise<string[]> {
   const waiting: string[] = []
   for (const id of ids) {
-    const shown = await runWhistle(host, ['show', id, '--json'])
+    const shown = await run(['show', id, '--json'])
     if (!shown.ok) {
       if (shown.isMissing) return [] // no program: say nothing at all
       continue
