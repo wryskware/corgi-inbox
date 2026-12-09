@@ -146,7 +146,8 @@ export class InputParser {
           s = s.slice(seq.length);
           continue;
         }
-        const other = /^\x1b\[[\d;?]*[A-Za-z~]/.exec(s) ?? /^\x1bO./.exec(s);
+        // `<` too: a mouse report that is not a whole one (a number missing) is dropped, never typed.
+        const other = /^\x1b\[[<\d;?]*[A-Za-z~]/.exec(s) ?? /^\x1bO./.exec(s);
         if (other) {
           // Unbound sequences (function keys among them) are ignored.
           flush();
