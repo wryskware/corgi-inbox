@@ -62,7 +62,9 @@ export const NAMING_HINT = "Enter keep this name · Esc leave the name as it was
 
 /** The open card, with everything the screen shows on it. */
 export interface OpenCard {
-  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string };
+  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string;
+    /** No agent is on it yet, and a thread was started on it a moment ago. */
+    starting?: boolean };
   /** The open topic's title as you type it (Ctrl+N), drawn in its head. */
   naming?: Editor | null;
   fromTopic?: boolean;
@@ -112,6 +114,8 @@ export interface View {
   activity?: Map<string, Activity>;
   /** Row keys with an unsent draft. */
   drafted: Set<string>;
+  /** Headers of topics a thread was started on a moment ago, which the tab has not seen yet. */
+  starting?: ReadonlySet<string>;
   /** A thread's model and effort, when known. */
   modelOf: (t: Thread) => string | null;
   viewLabel: string;
@@ -298,7 +302,7 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
     if (!live) right.push(threadState(e.thread));
     const m = v.modelOf(e.thread);
     if (m) right.push(m);
-  } else if (e.gone) right.push("thread gone");
+  } else if (e.gone) right.push(e.key !== null && v.starting?.has(e.key) ? "a thread is starting" : "no agent on it");
   if (e.noCard) right.push("filed no card");
   else if (!live || e.cards) right.push(`${e.cards} card${e.cards === 1 ? "" : "s"}`);
   const title = e.workspace ? `${e.workspace} · ${e.title}` : e.title;
@@ -653,7 +657,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
     blank();
     if (!o.thread) {
       // No session is on it: the input stays, and Enter there proposes a new thread on the topic.
-      para([["no agent is on this topic: its sessions are gone", { fg: palette.dim }]]);
+      para([[o.topic.starting ? "a thread was started on this topic a moment ago: it shows here once it is running" : "no agent is on this topic: its sessions are gone", { fg: palette.dim }]]);
     } else if (o.lastMessage) {
       // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
       const age = o.thread && o.thread.status !== "working" ? ` · ${ago(now - o.lastMessage.mtimeMs)} ago` : "";
@@ -765,7 +769,8 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
   ed.width = Math.max(4, inner - pw - 1);
   const recipient = o.topic && o.topic.liveCount > 1 && o.model
     ? `${o.thread?.title || o.thread?.key} · ${o.model}` : o.model || o.thread?.title || o.thread?.key;
-  const placeholder = o.topic ? (o.thread ? `write to this topic (goes to ${recipient})` : "write here; Enter proposes a new thread on this topic, no model call") :
+  const placeholder = o.topic ? (o.thread ? `write to this topic (goes to ${recipient})`
+    : o.topic.starting ? "write here; your words can go to the new thread once it shows" : "write here; Enter proposes a new thread on this topic, no model call") :
     o.threadState === "dispatcher" || o.proposals.length
       ? o.proposals.length
         ? "type to talk to the dispatcher, or Enter takes the highlighted proposal"
@@ -831,6 +836,11 @@ function hintFor(o: OpenCard, options: number): string {
   if (o.topic && o.naming) return NAMING_HINT;
   const command = commandHint(o);
   if (command) return command;
+  if (o.topic && !o.thread && o.topic.starting) {
+    // A thread was started on it and is not seen yet: nothing more is proposed meanwhile.
+    const lines = o.topic.history.length || o.topic.cards.length;
+    return (lines && u.editor.empty && !u.pictures.length ? "↑ ↓ choose · Enter open · " : "") + "the new thread shows here in a moment · Ctrl+N name · Esc back to the list";
+  }
   if (o.topic && !o.thread) {
     // No agent is on it: what you write goes in the brief of a new thread on it, and nothing starts before Enter on the proposal.
     if (!u.editor.empty || u.pictures.length) return "Enter proposes a new thread on this topic, your words in its brief · nothing starts until Enter on the proposal · Ctrl+J new line · Esc back to the list";

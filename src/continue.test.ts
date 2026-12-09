@@ -117,6 +117,58 @@ describe("a topic no agent is on", () => {
     expect(h.modelCalls).toEqual([]);
   });
 
+  test("two proposals for one topic start one thread: until the new session is seen the topic says a thread is starting, and nothing more is proposed or started", async () => {
+    let clock = Math.floor(Date.now() / 60_000) * 60_000;
+    const h = harness({ now: () => clock });
+    const t = goneTopic(h);
+    const key = "topic:" + t.id;
+    await openTopic(h, key);
+    await h.keys("check the north gauge");
+    await h.keys(ENTER);
+    const first = h.app.view().open!.card!.id;
+    await h.keys(ESC);
+    expect(h.app.view().open?.topic?.key).toBe(key);
+    await h.keys(ENTER);
+    const second = h.app.view().open!.card!.id;
+    expect(second).not.toBe(first);
+    // The second starts the thread.
+    await startIt(h);
+    await until("back in the topic", () => h.app.view().open?.topic?.key === key);
+    await settle();
+    expect(h.sink.text()).toContain("a thread is starting");
+    expect(h.sink.text()).toContain("a thread was started on this topic a moment ago");
+    expect(h.sink.text()).not.toContain("no agent is on this topic");
+    // Words typed there meanwhile propose nothing, and stay.
+    const cards = h.store.open().length;
+    await h.keys("and the south one");
+    await h.keys(ENTER);
+    expect(h.store.open().length).toBe(cards);
+    expect(h.app.view().open?.topic?.key).toBe(key);
+    expect(h.app.view().open!.ui.editor.text).toBe("and the south one");
+    expect(h.app.view().open!.ui.note).toContain("nothing was started");
+    // The first proposal, still open, starts nothing.
+    await h.keys(ESC);
+    h.app.screen.select("card:" + first);
+    await h.keys(ENTER);
+    expect(h.app.view().open?.card?.id).toBe(first);
+    await h.keys(ENTER);
+    await settle();
+    expect(h.outboxFiles().length).toBe(1);
+    expect(h.corgi.writes().length).toBe(1);
+    expect(h.store.get(first)).not.toBeNull();
+    expect(h.sink.text()).toContain("a thread was started on that topic a moment ago");
+    // A start that never shows does not lock the topic: after two minutes it can be proposed again.
+    clock += 121_000;
+    await h.keys(ESC);
+    h.app.screen.select(key);
+    await h.keys(ENTER);
+    expect(h.sink.text()).toContain("no agent is on this topic");
+    await h.keys(ENTER);
+    expect(h.app.view().open?.card?.party).toBe("dispatcher");
+    expect(h.store.open().length).toBe(cards + 1);
+    expect(h.modelCalls).toEqual([]);
+  });
+
   test("with no folder or workspace known for any session, it says so and starts nothing", async () => {
     const h = harness();
     const t = new TopicStore(h.state).ensureFor(gone(94, { workspace: null, cwd: "" }), "No place");

@@ -244,6 +244,11 @@ selected line as in any topic, and with no line selected it proposes a thread wi
   a card sent on to another thread is: your answers on them reach it, and it may reply on them. Each card is handed once
   in a run; a card whose session runs is never handed, nor one in a topic no agent is on. A proposal for a new thread left
   on such a card stands down once it is handed.
+- **Until the new session is seen.** The tab sees a new session some seconds after it starts. Until then the topic
+  says "a thread is starting", in the list and when open; Enter there proposes nothing and your words stay in its input,
+  and another proposal for the same topic starts nothing and says so. So one topic gets one thread, however many
+  proposals were made for it. When no session shows within two minutes, the topic says "no agent on it" again and a
+  thread can be proposed again.
 - `/new` in a topic no agent is on starts nothing, and says why: there is no last message to start a new topic from.
 
 **What an agent reads of its topic.** `whistle topic [ID] [--json]` (and the native tool `whistle_topic`,

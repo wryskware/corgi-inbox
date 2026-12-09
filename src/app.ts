@@ -71,6 +71,8 @@ const SORT_LABEL: Record<string, string> = { thread: "by topic", priority: "prio
 type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
 /** How long after a topic was started from a card the tab still takes the session in its pane for its own. */
 const IDENTIFY_WITHIN_MS = 15 * 60_000;
+/** How long after a thread was started on a topic a second start on it is refused, unless the tab has seen the session. */
+const CONTINUE_GUARD_MS = 120_000;
 /** How many closes /reopen can go back through. */
 const UNDO_DEPTH = 50;
 
@@ -129,6 +131,9 @@ export class App {
   private closes: Closed[] = [];
   /** Cards handed to their topic's new session in this run (CONTINUE), so none is handed twice. */
   private handed = new Set<string>();
+  /** Topics a thread was started on a moment ago (CONTINUE), topic id → when: the tab does not see the new session
+   * for some seconds, and a second proposal for the same topic must not start a second thread meanwhile. */
+  private continuing = new Map<string, number>();
   /** Cards whose offer a proposal is starting now, so a second proposal for it cannot start it twice. */
   private offersStarting = new Set<string>();
   /** Whether each thread waited when it was last seen, by thread key: a closed topic comes back when one of its sessions comes to wait. */
@@ -781,12 +786,13 @@ export class App {
         open.model = session?.preset?.name ?? open.model;
         const trace = t && this.traces.get(t.key);
         const waitSince = t && this.since.get(t.key);
-        let state = t ? threadState(t) : "no agent on it";
+        const starting = !t && !!topic.topic && this.startingOn(topic.topic.id);
+        let state = t ? threadState(t) : starting ? "a thread is starting" : "no agent on it";
         if (trace) state = liveState(t, trace.at, trace.seen, now).label;
         else if (state === "waiting" && waitSince != null) state += " " + ago(now - waitSince);
         if (topic.topic?.closed_at) state = "closed · " + state;
         if (s.naming?.key === topic.key) open.naming = s.naming.editor;
-        open.topic = { ...topic, state, history: w.history ?? [], reading: s.reading, stateOf: c => {
+        open.topic = { ...topic, state, ...(starting && { starting }), history: w.history ?? [], reading: s.reading, stateOf: c => {
           const session = w.threadOf(c);
           return this.waitOf(c, session)?.label ?? (session ? threadState(session) : "thread gone");
         } };
@@ -815,6 +821,9 @@ export class App {
       // A topic no agent is on: its own header.
       else if (topic) drafted.add(topic.key);
     }
+    // Topics a thread was started on a moment ago, by header key: the tab has not seen the new session yet.
+    const starting = new Set<string>();
+    for (const id of [...this.continuing.keys()]) if (this.startingOn(id)) starting.add(TOPIC + id);
     const at = !key ? atMatches(s.bottom.text, () => q.topicNames()) : null;
     if (at && s.match >= at.topics.length) s.match = Math.max(0, at.topics.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
@@ -838,6 +847,7 @@ export class App {
       looking: new Map([...this.looking].map(([id, l]) => [id, l.started])),
       activity: new Map([...this.looking].flatMap(([id, l]) => (l.activity ? [[id, l.activity] as const] : []))),
       drafted,
+      starting,
       modelOf: t => this.modelOf(t),
       viewLabel: this.viewLabel(),
       sortLabel: SORT_LABEL[s.sort] ?? s.sort,
@@ -1371,6 +1381,13 @@ export class App {
           return this.finish(key, fail("OfferStarted", `that offer was started already${started ? `, as "${cleanTitle(started.title)}"` : ""}; nothing was started. Ctrl+D closes this proposal`), null);
         this.offersStarting.add(offerCard);
       }
+      if (join) {
+        if (this.startingOn(join)) {
+          if (offerCard) this.offersStarting.delete(offerCard);
+          return this.finish(key, fail("JustStarted", "a thread was started on that topic a moment ago; nothing was started. Ctrl+D closes this proposal"), null);
+        }
+        this.continuing.set(join, this.now());
+      }
       let outcome: Outcome;
       try {
         outcome = await startNewThread(this.d.corgi, where, withPictures(p.text, pictures), preset, { exe: this.d.exe, outbox: this.d.outbox }, topic);
@@ -1381,6 +1398,7 @@ export class App {
       }
       // Wherever the source card is by now; nothing else on it changes. A card an older tab rewrote without its offer has none to mark.
       if (outcome.ok && offerCard && topic) this.d.cards.startOffer(offerCard, topic.title, new Date(this.now()));
+      if (!outcome.ok && join) this.continuing.delete(join);
       if (!outcome.ok) return this.finish(key, outcome, null);
       const what = join ? `a new thread on "${topic!.title}"` : topic ? `the new topic "${topic.title}"` : "a new thread";
       if (join && card.party === "thread") {
@@ -1635,6 +1653,7 @@ export class App {
       topic = (id && this.topicStore.get(id)) || undefined;
       if (!topic) return say("this topic's file could not be made");
     }
+    if (this.startingOn(topic.id)) return say("a thread was started on this topic a moment ago, and it shows here once it is running");
     // The session before it: the latest to join that has a workspace and a folder Whistle knows.
     const last = topic.sessions.findLast(x => x.workspace && x.cwd);
     if (!last?.workspace) return say("no session of this topic has a workspace or folder that Whistle knows");
@@ -1672,6 +1691,18 @@ export class App {
     this.loadCards();
     s.openProposal(filed.id, back);
     this.draw();
+  }
+
+  /** Whether a thread was started on this topic a moment ago and the tab has not seen its session yet. Over once a
+   * session is seen on the topic, or after two minutes: a start that never showed must not lock the topic. */
+  private startingOn(topicId: string): boolean {
+    const at = this.continuing.get(topicId);
+    if (at === undefined) return false;
+    if (this.leads.get(topicId) || this.now() - at >= CONTINUE_GUARD_MS) {
+      this.continuing.delete(topicId);
+      return false;
+    }
+    return true;
   }
 
   /** The preset a session was started on, as the presets list has it now; the default when none is known. */
