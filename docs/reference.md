@@ -27,8 +27,8 @@ An agent files a card when it needs you, from its own shell:
 whistle ask --kind look --question "Which sky colour should the title screen use?" \
   --option "A: dark blue, reads as night" --option "B: violet dusk, matches the logo" \
   --pick B --why "ties the title to the logo" [--priority low|normal|high] [--blocks "title render"] \
-  [--picture /abs/path.png]… [--ships-unless]
-whistle report "TEXT" [--priority low|normal|high] [--picture /abs/path]…
+  [--picture /abs/path.png]… [--ships-unless] [--offer-topic TITLE [--offer-doc /abs/path] [--offer-brief "…"]]
+whistle report "TEXT" [--priority low|normal|high] [--picture /abs/path]… [--offer-topic TITLE …]
 whistle report --stdin …     # the report's text from standard input
 whistle reply ID "TEXT" [--option "LABEL: line"]… [--pick LABEL --why "…"] [--picture /abs/path]…
 whistle reply ID --stdin …   # the text from standard input
@@ -54,6 +54,16 @@ whistle withdraw ID          # the question no longer matters
   is refused on anything but a look and without a pick. It is for a look call that one revert undoes,
   that nothing else will be built on before the user looks, and that is not a first impression (title
   screen, logo, store page) or a style other work will copy. Every other question waits.
+- **`--offer-topic TITLE`**, with **`--offer-doc /abs/path`** and **`--offer-brief "…"`**, on `ask` and `report`:
+  the agent offers the user a new topic (see [Topics](#topics)), for something its work turned up that
+  deserves its own topic and is not its to do now; it says why in the card and never starts it itself.
+  - The title is kept as one clean line, at most 80 characters; an empty one is refused.
+  - `--offer-doc` is the doc the agent wrote for whoever picks the topic up: an absolute path that exists,
+    checked as a picture's path is. Whistle never opens the file.
+  - `--offer-brief` is a few words for the new session, kept as written, at most 2,000 characters; a longer
+    one is refused with a line saying to put it in a doc.
+  - `--offer-doc` or `--offer-brief` without `--offer-topic` is refused, and says the title is missing.
+  - Filing an offer starts nothing. `reply` takes none of the three.
 - **`report`** files a card of the kind `report`: something the user should know, with no question in
   it. It prints the card's id, like `ask`. `whistle report --help` says when to file one: work the user
   waits on is finished or has failed, the thread stops to wait on something long (a build, a training
@@ -83,6 +93,9 @@ whistle withdraw ID          # the question no longer matters
   matched to a headless session by its provider's session variable (`CLAUDE_CODE_SESSION_ID`,
   `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GEMINI_SESSION_ID`).
   `ANTIGRAVITY_AGENT` also identifies an Antigravity thread. The working folder is recorded too.
+- **`show`** prints a card's offer (its title, doc and brief) and whether it was started, and as what;
+  **`mine`** ends the line of a card with an offer with `(offers a new topic)`, or `(its offered topic was
+  started)`.
 - **`show --json`** prints `{ "status": "open" | "resolved" | "withdrawn", "card": Card }`. **`mine
   --json`** prints the open cards, oldest first. Each card has a `turn` (`owner`, `agent` or
   `dispatcher`) and `messages`, everything after the question, oldest first. The fields are those of
@@ -169,6 +182,27 @@ nothing, and says so.
   session has none. The new topic's history opens with "started from TITLE"; the source topic's history has
   "started a topic: TITLE" at the time it started. Enter or a click on either line opens the other topic, and
   Esc from there goes back to the list. A link whose other side cannot be found is a plain line.
+**A new topic an agent offers.** An agent may offer a new topic on a question or a report it files (`--offer-topic`
+and the two fields beside it, or the same fields of its tools): a title, and the doc it wrote, a few words, or both.
+Nothing starts by itself.
+
+- The card's row in the list ends with `+topic` while its offer is not taken. In the open card, one line under its
+  text, before its options and its back-and-forth, says that it offers a new topic, the title, and the doc's path or
+  the first words of the brief, cut to fit. The hint names **Ctrl+T**.
+- **Ctrl+T** in that card, or `/new [PRESET] [WORDS]` typed there, takes the offer through the same confirm step as
+  `/new`: a proposal on a new card of yours, ← → change the preset, Enter starts it, Esc goes back and leaves the
+  proposal. With Ctrl+T, what you typed in the card's input goes as your words (a `/new …` typed there reads as it
+  would with Enter). Nothing is sent to the agent, and the card is not closed.
+- The new topic's title is the offer's title, still automatic. The brief is the one above, with the offer after your
+  words and before the card's text: that the session which filed the card offered it, its title, the doc named as the
+  one to read first (a path, given as data), and its words as written.
+- **One offer, one topic.** When Enter on the proposal has started the new session, the card's offer is marked started
+  (`offer.started`), wherever the card is by then, and nothing else on the card changes. The card then says "started
+  as a new topic: TITLE" in place of the offer, with no key and no mark; Ctrl+T says it was started already; `/new`
+  there is a plain new topic from the card; a second proposal made for the same offer before the start starts nothing
+  and says why. Closing or leaving a proposal leaves the offer untaken.
+- The card is answered, marked seen or closed as any card, taken or not. Only `/seen` leaves a report whose offer you
+  have not taken, and says how many it left.
 - Inside a card or a topic, only Whistle's own command names are taken: any other `/word` goes to the agent
   as typed, and `//new …` sends a literal `/new …`. While the input begins with `/new`, the hint says what
   Enter will do.
@@ -188,7 +222,7 @@ place.
 - **A topic's line** shows its title and its lead thread's state. The model and effort come from the preset
   for a thread Whistle started, or from a Claude or Antigravity transcript when available.
 - **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
-  the question; the options with the agent's pick and its why; each picture's path; and the messages so
+  the question; the line of a new topic it offers, cut to fit (see [Topics](#topics)); the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
   part showing.
 - Agent and dispatcher messages, including a thread's last message, and report bodies show markdown.
@@ -318,7 +352,8 @@ In an agent's card:
 | Enter | send and resolve |
 | Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
 | Ctrl+J | a new line |
-| `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new` |
+| `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new`. On a card that offers a new topic not taken yet, it takes the offer |
+| Ctrl+T | take the new topic the card offers, with what you typed as your words, through the same proposal; on a card with no offer, or one started already, it says so and does nothing |
 | Tab | go to the thread |
 | Esc | back to the topic if you opened the card there, otherwise back to the list (the draft is kept) |
 
@@ -382,7 +417,7 @@ line, `//text` sends `/text` to the dispatcher. Local commands never call a mode
 | --- | --- |
 | `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
 | `/new [PRESET] WORDS` | In an agent's card or an open topic, `/new [PRESET] [WORDS]` proposes a new topic from it instead, words optional (see [Topics](#topics)). On the bottom line: open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
-| `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open. |
+| `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open, and so do reports that offer a new topic you have not taken; the status line says how many it left. |
 | `/reopen` | Undo the last close in this tab session: a card, an entire `/seen` batch, or a topic. Again, it undoes the close before that. An answer that reached a thread stays sent. A topic that came back by itself or was closed again since is left as it is. |
 | `/filter [WORKSPACE\|THREAD]` | Filter by a workspace name or thread title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything. |
 | `/sort [KEY]` | Set the sort to `thread`, `priority`, `kind`, `age` or `workspace`. Tab completes keys. With no argument, cycle as Ctrl+R does. |
@@ -532,6 +567,10 @@ A topic file holds `id`, `created`, `title`, `title_by` (`auto` or `owner`), `cl
 `reopened_at` when it was closed, `sessions` (each with the fields of a card's asker, `joined`, `left`
 when it left, and `preset` when Whistle started it), and `from` (`topic` and `card`, plain ids) on a topic
 started from a card or a topic. A `from` that is not two plain ids is ignored, and the topic reads without it.
+
+A card that offers a new topic holds `offer`: `title`, `doc` and `brief` when given, and `started` (`at`, `title`)
+once a proposal for it has started; a card with no offer has no such field. An offer that is not of that shape is
+ignored, and the card reads without it. A tab running older code may rewrite a card without it.
 
 Each card file is written whole to a temporary name and renamed. Every change first claims the file, so
 two changes at once cannot both win.

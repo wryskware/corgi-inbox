@@ -78,8 +78,9 @@ export type Effect =
   | { type: "close-topic"; topic: string }
   | { type: "picture"; path: string }
   | { type: "command"; command: Command; args: string }
-  /** `/new [PRESET] [WORDS]` in a card or an open topic (`source`, its key): propose a new topic from it. Nothing starts yet. */
-  | { type: "spawn"; source: string; args: string; pictures?: string[] }
+  /** `/new [PRESET] [WORDS]` in a card or an open topic (`source`, its key): propose a new topic from it. Nothing starts yet.
+   * `offer`: Ctrl+T, which takes the card's offer or nothing; `plain`: `args` are your words alone, with no preset in them. */
+  | { type: "spawn"; source: string; args: string; pictures?: string[]; offer?: true; plain?: true }
   | { type: "quit" };
 
 /** What the screen needs to know of the world to take a key. */
@@ -821,6 +822,7 @@ export class Screen {
       return this.draftKey(e, key, u, w, topic.lead.key);
     }
     if (isDraft) return this.draftKey(e, key, u, w, key.slice(DRAFT.length));
+    if (name === "ctrl-t") return this.takeOffer(card!, u);
     const proposals = activeProposals(card!);
     const withDispatcher = card!.party === "dispatcher" || proposals.length > 0;
     if (withDispatcher) return this.ownerKey(e, card!, u, proposals, w);
@@ -1140,6 +1142,25 @@ export class Screen {
   private spawn(source: string, args: string, u: CardUi): Effect[] {
     u.note = "";
     return [{ type: "spawn", source, args, ...withPics(u.pictures) }];
+  }
+
+  /** Ctrl+T in a card: the agent's offer of a new topic, through the same confirm step as `/new`, with what is typed as
+   * your words. Nothing is sent to the agent. A card with no offer, or one started already, says so and does nothing. */
+  private takeOffer(card: Card, u: CardUi): Effect[] {
+    if (card.origin !== "agent" || !card.offer) {
+      u.note = "this card offers no new topic" + (card.origin === "agent" && card.party === "thread" ? " · /new starts one from it" : "");
+      return [];
+    }
+    if (card.offer.started) {
+      u.note = `its offered topic was started already, as "${cleanTitle(card.offer.started.title)}" · /new starts another from this card`;
+      return [];
+    }
+    const source = CARD + card.id;
+    const command = cardCommand(u.editor.text);
+    u.note = "";
+    // `/new [PRESET] [WORDS]` typed before Ctrl+T reads as it would with Enter; anything else is your words, as typed.
+    if (command && "name" in command) return [{ type: "spawn", source, args: command.args, offer: true, ...withPics(u.pictures) }];
+    return [{ type: "spawn", source, args: command ? command.literal : u.editor.text, offer: true, plain: true, ...withPics(u.pictures) }];
   }
 
   /** A new topic's proposal, opened at once; Esc, and a start, come back to `back`. */

@@ -129,6 +129,7 @@ export const keyHelp = [
   "1–9 pick an option · Enter send and resolve, or mark an empty report seen",
   "Alt+Enter or Ctrl+S send and ask for a reply on the card",
   "/new [PRESET] [WORDS] start a new topic from this card (you confirm it on a card of yours; nothing goes to the agent)",
+  "Ctrl+T start the new topic an agent's card offers, what you typed going with it (confirmed the same way; /new there takes it too)",
   "Other /words go to the agent as typed · //new sends a literal /new",
   "Ctrl+D close a card that can be closed silently · Tab go to the thread",
   "Ctrl+P priority · Ctrl+F view · Ctrl+R sort · PgUp PgDn scroll the card",

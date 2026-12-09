@@ -10,6 +10,9 @@ const PRIORITIES = ['low', 'normal', 'high'] as const
 
 // ---- the tools ----
 
+/** When and how to offer a new topic, the same on whistle_ask and whistle_report. */
+const OFFER_TEXT = `offer_topic, offer_doc, offer_brief: when your work turns up something that deserves its own topic and is not yours to do now, offer it as a new topic and say why in the card; never start it yourself. offer_topic is its title in a few words (at most 80 characters). offer_doc is an absolute path to a doc you wrote for whoever picks it up; offer_brief is a few words for them (at most 2000 characters; anything longer goes in the doc). The user starts it with one key, or leaves it.`
+
 export const ASK_DESCRIPTION = `File a question for the user as a card in Whistle, the user's inbox, and get the card's id. A question for the user is filed here, not asked in your reply: the user reads questions in the inbox, not in each thread. The answer comes back as a message beginning [whistle card ID].
 
 kind:
@@ -23,6 +26,7 @@ options: at most 9, each "LABEL: what the user would see or get", e.g. "A: dark 
 pick and why: your own recommendation (one option's label) and one line of why; needed whenever there are options.
 priority: low, or normal (the default). high only with blocks, saying what cannot go on until the user answers. An approval is always high: leave priority out.
 ships_unless: A look call is shipped and filed with ships_unless only when one revert undoes it, nothing else will be built on it before the user looks, and it is not a first impression or a style other work will copy; every other question waits. With it you have already gone ahead with your pick, and the user only needs to object.
+${OFFER_TEXT}
 
 One topic, one card: a follow-up on a topic that already has a card is a whistle_reply on that card; a new subject is a new ask. Something the user should know that asks nothing is a whistle_report. Who is asking is taken from this session; never type it.`
 
@@ -37,6 +41,7 @@ One report when it matters, not one per step; routine progress stays in the thre
 text: at most 4000 characters, line breaks kept. The first line names the report in the user's list, so make it stand on its own; put long detail in a file and give its path.
 priority: normal (the default) or low. high when the user asked to be told at once ("get back to me asap"), or when something the user relies on is broken.
 pictures: absolute paths of images.
+${OFFER_TEXT}
 
 A question goes through whistle_ask, not here; a follow-up on a topic that already has a card is a whistle_reply on that card. If the user replies on the report, it comes as a message beginning [whistle card ID]. Who is reporting is taken from this session; never type it.`
 
@@ -55,6 +60,12 @@ export const WITHDRAW_DESCRIPTION =
 
 const OPTION_ITEMS = { type: 'string', description: '"LABEL: what the user would see or get"' }
 
+const OFFER_PROPERTIES = {
+  offer_topic: { type: 'string', description: "A new topic you offer the user: its title, in a few words (at most 80 characters)." },
+  offer_doc: { type: 'string', description: 'With offer_topic: an absolute path to a doc you wrote for whoever picks it up.' },
+  offer_brief: { type: 'string', description: 'With offer_topic: a few words for that session, at most 2000 characters.' },
+} as const
+
 export const ASK_SCHEMA = {
   type: 'object',
   properties: {
@@ -67,6 +78,7 @@ export const ASK_SCHEMA = {
     blocks: { type: 'string', description: 'What cannot go on until this is answered, in a few words.' },
     pictures: { type: 'array', items: { type: 'string', description: 'An absolute path to an image.' } },
     ships_unless: { type: 'boolean', description: 'Only for a look call that may ship (see the rule above).' },
+    ...OFFER_PROPERTIES,
   },
   required: ['kind', 'question'],
 } as const
@@ -94,6 +106,7 @@ export const REPORT_SCHEMA = {
       description: 'normal (default) or low; high when the user asked to be told at once or something the user relies on is broken.',
     },
     pictures: { type: 'array', items: { type: 'string', description: 'An absolute path to an image.' } },
+    ...OFFER_PROPERTIES,
   },
   required: ['text'],
 } as const
@@ -116,11 +129,14 @@ export type AskInput = {
   blocks?: unknown
   pictures?: unknown
   ships_unless?: unknown
-}
+} & OfferFields
+
+/** The offer's fields, on whistle_ask and whistle_report. */
+export type OfferFields = { offer_topic?: unknown; offer_doc?: unknown; offer_brief?: unknown }
 
 export type ReplyInput = { id?: unknown; text?: unknown; options?: unknown; pick?: unknown; why?: unknown; pictures?: unknown }
 
-export type ReportInput = { text?: unknown; priority?: unknown; pictures?: unknown }
+export type ReportInput = { text?: unknown; priority?: unknown; pictures?: unknown } & OfferFields
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 const strs = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
@@ -138,6 +154,16 @@ function choiceArgs(input: { options?: unknown; pick?: unknown; why?: unknown; p
   return args
 }
 
+/** The offer's flags. A field left empty is not given, so an empty optional field never refuses a filing. */
+function offerArgs(input: OfferFields): string[] {
+  const args: string[] = []
+  for (const [name, field] of [['offer-topic', 'offer_topic'], ['offer-doc', 'offer_doc'], ['offer-brief', 'offer_brief']] as const) {
+    const value = str(input[field])
+    if (value !== undefined && value.trim()) args.push(flag(name, value))
+  }
+  return args
+}
+
 /** `whistle ask …` for the tool's input; the program checks the rules and says what is wrong. */
 export function askArgs(input: AskInput): string[] {
   const args = ['ask']
@@ -147,6 +173,7 @@ export function askArgs(input: AskInput): string[] {
   }
   args.push(...choiceArgs(input))
   if (input.ships_unless === true) args.push('--ships-unless')
+  args.push(...offerArgs(input))
   return args
 }
 
@@ -164,6 +191,7 @@ export function reportArgs(input: ReportInput): string[] {
   const priority = str(input.priority)
   if (priority !== undefined) args.push(flag('priority', priority))
   for (const picture of strs(input.pictures)) args.push(flag('picture', picture))
+  args.push(...offerArgs(input))
   return args
 }
 

@@ -30,6 +30,7 @@ export type KeyName =
   | "ctrl-p"
   | "ctrl-r"
   | "ctrl-f"
+  | "ctrl-t"
   | "ctrl-v";
 
 /** `paste`: the text came as one bracketed paste (a pasted picture arrives as its path). */
@@ -77,6 +78,7 @@ const ctrl: Record<string, KeyName> = {
   "\x10": "ctrl-p",
   "\x12": "ctrl-r",
   "\x13": "ctrl-s",
+  "\x14": "ctrl-t",
   "\x15": "ctrl-u",
   "\x16": "ctrl-v",
   "\x17": "ctrl-w",

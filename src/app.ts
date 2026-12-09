@@ -10,11 +10,11 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
-import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, withPictures, type Asker, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, untakenOffer, withPictures, type Asker, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
 import { cleanTitle, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
 import { inView, nextCard } from "./order";
 import { attachPaste } from "./pictures";
-import { CLAUDE_MODELS, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
+import { CLAUDE_MODELS, defaultPreset, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
 import { newThreadArgs, type FilterTarget } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
 import { activeProposals, carriedPictures, type Shown } from "./proposals";
@@ -128,6 +128,8 @@ export class App {
   private modelOverride: ModelChoice | null = null;
   /** What /reopen undoes, the last close last. */
   private closes: Closed[] = [];
+  /** Cards whose offer a proposal is starting now, so a second proposal for it cannot start it twice. */
+  private offersStarting = new Set<string>();
   /** Whether each thread waited when it was last seen, by thread key: a closed topic comes back when one of its sessions comes to wait. */
   private wasWaiting = new Map<string, boolean>();
   /** Closed topics seen to have something new, until the store has reopened them: topic id → when it was seen. */
@@ -1040,7 +1042,7 @@ export class App {
   private async apply(e: Effect): Promise<void> {
     switch (e.type) {
       case "spawn":
-        return this.spawnTopic(e.source, e.args, e.pictures ?? []);
+        return this.spawnTopic(e.source, e.args, e.pictures ?? [], { offer: e.offer, plain: e.plain });
       case "command": {
         const original = this.screen.bottom.text;
         this.screen.bottom.clear();
@@ -1327,12 +1329,24 @@ export class App {
       if (!where.cwd) return this.finish(key, fail("NoFolder", `workspace ${where.name} is not known now; nothing was started`), null);
       // A new topic from a card or a topic: the new pane makes its file, titled and linked, before it becomes the agent.
       const topic = p.topic ? { title: p.topic.title, from: p.topic.from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset } : undefined;
+      // One offer starts one topic: a proposal made for an offer that has started since (or is starting) starts nothing.
+      const offerCard = p.topic?.offer ? p.topic.from.card : undefined;
+      if (offerCard) {
+        const started = this.d.cards.find(offerCard)?.card.offer?.started;
+        if (started || this.offersStarting.has(offerCard))
+          return this.finish(key, fail("OfferStarted", `that offer was started already${started ? `, as "${cleanTitle(started.title)}"` : ""}; nothing was started. Ctrl+D closes this proposal`), null);
+        this.offersStarting.add(offerCard);
+      }
       let outcome: Outcome;
       try {
         outcome = await startNewThread(this.d.corgi, where, withPictures(p.text, pictures), preset, { exe: this.d.exe, outbox: this.d.outbox }, topic);
       } catch (err) {
         outcome = fail("StartFailed", String((err as Error).message), true);
+      } finally {
+        if (offerCard) this.offersStarting.delete(offerCard);
       }
+      // Wherever the source card is by now; nothing else on it changes. A card an older tab rewrote without its offer has none to mark.
+      if (outcome.ok && offerCard && topic) this.d.cards.startOffer(offerCard, topic.title, new Date(this.now()));
       if (!outcome.ok) return this.finish(key, outcome, null);
       const what = topic ? `the new topic "${topic.title}"` : "a new thread";
       this.d.cards.note(id, `started ${what} in ${where.name} (${where.cwd}) on ${preset.name}: ${preset.model}, effort ${preset.effort}`);
@@ -1368,15 +1382,20 @@ export class App {
   markSeen() {
     const { view } = this.screen;
     const keyOf = this.queue().keyOf;
-    const eligible = (c: Card) => seenCloses(c) && inView(c, view, keyOf);
+    const seen = (c: Card) => seenCloses(c) && inView(c, view, keyOf);
+    // A report that offers a topic you have not taken stays: /seen closes many without opening them, and would bury it.
+    const eligible = (c: Card) => seen(c) && !untakenOffer(c);
     const closed: Card[] = [];
-    for (const c of this.d.cards.open().filter(eligible)) {
+    const open = this.d.cards.open();
+    for (const c of open.filter(eligible)) {
       const r = this.d.cards.closeWithNote(c.id, eligible, "marked as seen");
       if (r.ok) closed.push(r.card);
     }
     if (closed.length) this.remember({ cards: closed });
     this.loadCards();
-    this.status = `marked ${closed.length} report${closed.length === 1 ? "" : "s"} as seen`;
+    const left = open.filter(c => seen(c) && untakenOffer(c)).length;
+    this.status = `marked ${closed.length} report${closed.length === 1 ? "" : "s"} as seen`
+      + (left ? ` · left ${left} that offer${left === 1 ? "s" : ""} a new topic you have not taken: open ${left === 1 ? "it" : "each"}, Ctrl+T takes the offer, Enter closes it` : "");
   }
 
   /** Undoes the last close not undone yet: a card, a /seen batch, or a topic. */
@@ -1464,7 +1483,7 @@ export class App {
   /** `/new [PRESET] [WORDS]` typed in a card or an open topic (`source`): a new card of yours with one proposal to start
    * a new topic from it, briefed by Whistle, in the source's workspace and folder, opened at once. Nothing is sent
    * to the source's agent, its card is not changed, and nothing starts before Enter on the proposal. */
-  private spawnTopic(source: string, args: string, pictures: string[]) {
+  private spawnTopic(source: string, args: string, pictures: string[], o: { offer?: boolean; plain?: boolean } = {}) {
     const s = this.screen;
     const back = s.focus;
     const say = (why: string) => {
@@ -1472,16 +1491,23 @@ export class App {
       this.draw();
     };
     if (s.openKey !== source) return;
-    const { words, preset } = newThreadArgs(args, this.presets);
+    // Ctrl+T gives your words alone; `/new` may name a preset first.
+    const { words, preset } = o.plain ? { words: args, preset: defaultPreset(this.presets) } : newThreadArgs(args, this.presets);
     const now = new Date(this.now());
     const q = this.queue();
     // It starts in the source session's workspace and folder: without them, nothing is made.
     const where = (a: Asker) => (a.workspace && a.cwd ? null : "its session has no workspace or folder that Whistle knows");
     let session: Asker, title: string, brief: string, place: string;
     let from: { topic?: string; card?: string };
+    let offered = false;
     if (source.startsWith(CARD)) {
-      const card = this.cards.find(c => CARD + c.id === source);
+      const id = source.slice(CARD.length);
+      // Read again: whether its offer was started is the file's to say.
+      const card = this.d.cards.get(id) ?? this.cards.find(c => c.id === id);
       if (!card?.from) return say("that card is no longer open");
+      // An offer not started yet is what `/new` and Ctrl+T take here; once it is started, `/new` is a plain new topic from the card.
+      const offer = card.origin === "agent" ? untakenOffer(card) : null;
+      if (o.offer && !offer) return say(card.offer?.started ? `its offered topic was started already, as "${cleanTitle(card.offer.started.title)}"` : "this card offers no new topic");
       const live = this.list ? threadFor(card, this.threads) : null;
       session = live ? { ...askerOf(live), cwd: live.cwd || card.from.cwd, workspace: askerOf(live).workspace ?? card.from.workspace } : card.from;
       const missing = where(session);
@@ -1491,9 +1517,10 @@ export class App {
       const topicId = content?.topic?.id ?? this.topicStore.filingId(card.from, now);
       const topicName = content?.title || card.from.title || "";
       from = { ...(topicId && { topic: topicId }), card: card.id };
-      title = spawnTitle(words, cardFirstLine(card));
-      brief = cardBrief(card, { topic: { title: topicName, id: topicId }, session, words });
+      title = offer ? spawnTitle("", offer.title) : spawnTitle(words, cardFirstLine(card));
+      brief = cardBrief(card, { topic: { title: topicName, id: topicId }, session, words }, offer ?? undefined);
       place = cardFirstLine(card);
+      offered = !!offer;
     } else {
       const content = q.topicAt(source);
       const lead = content?.lead;
@@ -1510,8 +1537,8 @@ export class App {
     }
     const ws = session.workspace!;
     const proposal: StoredProposal = { kind: "new_thread", workspace: ws.id, workspace_name: ws.name, cwd: session.cwd,
-      preset, text: brief, verbatim: true, reason: "", topic: { title, from } };
-    const question = `new topic from "${cleanTitle(place)}"` + (words.trim() ? `: ${words}` : "");
+      preset, text: brief, verbatim: true, reason: "", topic: { title, from, ...(offered && { offer: true as const }) } };
+    const question = (offered ? `the offered topic "${title}", from "${cleanTitle(place)}"` : `new topic from "${cleanTitle(place)}"`) + (words.trim() ? `: ${words}` : "");
     let card: Card;
     try {
       card = this.fileOwnerCard(question, pictures, [{ at: now.toISOString(), from: "dispatcher", text: "", proposals: [proposal] }]);

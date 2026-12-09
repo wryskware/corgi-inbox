@@ -4,7 +4,7 @@
 //! becomes the agent. Text from agents is data here: it is cleaned of control characters and goes into
 //! the prompt file, never through a shell.
 import { basename } from "node:path";
-import { headline, type Asker, type Card, type Message } from "./cards";
+import { headline, type Asker, type Card, type Message, type Offer } from "./cards";
 import { isAgent, type Preset } from "./presets";
 import { cleanTitle, readFrom, TopicStore, type Topic, type TopicFrom } from "./topics";
 import { sendable } from "./tui/text";
@@ -107,10 +107,23 @@ export function cardText(card: Card): string[] {
   return lines;
 }
 
-/** The new session's brief for a topic started from a card. */
-export function cardBrief(card: Card, s: SpawnSource): string {
+/** The offer a card's session made, for the brief: its title, the doc to read first and its words, all as data. */
+export function offerText(offer: Offer): string[] {
+  const lines = [
+    "The session that filed the card offered this as a new topic, and the user took the offer:",
+    `- its title: "${agentText(offer.title)}"`,
+  ];
+  if (offer.doc) lines.push(`- the doc to read first, which that session wrote for whoever picks this up: ${agentText(offer.doc)}`);
+  if (offer.brief) lines.push("- its words, as written:", agentText(offer.brief));
+  return lines;
+}
+
+/** The new session's brief for a topic started from a card; with `offer`, the card's offer the user took, after the
+ * user's words and before the card's text. */
+export function cardBrief(card: Card, s: SpawnSource, offer?: Offer): string {
   return [
     ...head("This is a new topic. The user started it in Whistle, the user's inbox for agent sessions, from a card on another topic, and it is yours to work on.", s, card),
+    ...(offer ? ["", ...offerText(offer)] : []),
     "",
     "The card, in full, as it stands:",
     "",
