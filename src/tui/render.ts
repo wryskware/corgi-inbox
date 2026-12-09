@@ -16,6 +16,7 @@ import type { TranscriptExcerpt } from "../transcript";
 import { ago, isWaiting, type Thread } from "../threads";
 import { markdown, markdownRows, questionSegs } from "./markdown";
 import { palette } from "./palette";
+import { commands, keyHelp, type Completion } from "../commands";
 import { spinFrame } from "./spinner";
 import { layout, pad, printable, sendable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
@@ -91,6 +92,7 @@ export interface OpenCard {
 
 export interface View {
   entries: Entry[];
+  helpScroll?: number | null;
   /** The selected row in the list, when no card is open. */
   selected: string | null;
   open: OpenCard | null;
@@ -107,7 +109,7 @@ export interface View {
   sortLabel: string;
   counts: { open: number; high: number; oldest: number | null };
   /** `pictures`: pasted into the bottom line, drawn above it. */
-  bottom: { editor: Editor; pictures?: string[]; focused: boolean; matches: Thread[]; match: number; addressed: boolean };
+  bottom: { editor: Editor; pictures?: string[]; focused: boolean; matches: Thread[]; match: number; addressed: boolean; commands?: Completion[] | null; commandMatch?: number };
   hint: string;
   status: string;
   connected: boolean;
@@ -818,7 +820,24 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
 
 // ---- the whole screen ----
 
+function renderHelp(w: number, h: number, offset: number): Frame {
+  const content: string[] = [];
+  const add = (text: string, heading = false) => {
+    for (const r of wrapSegs([[" " + text, { fg: heading ? palette.magenta : palette.fg, bold: heading }]], w, 3)) content.push(line(r, w));
+  };
+  add("Commands", true);
+  for (const c of commands) add("/" + c.name + (c.args ? " " + c.args : "") + "   " + c.description);
+  for (const text of keyHelp) add(text, !text.includes(" "));
+  const room = Math.max(1, h - 2);
+  const scroll = Math.min(offset, Math.max(0, content.length - room));
+  const lines = [line([[" Whistle help", { fg: palette.magenta, bold: true }]], w), ...content.slice(scroll, scroll + room)];
+  while (lines.length < h - 1) lines.push(line([], w));
+  lines.push(line([[" ↑ ↓ or PgUp PgDn scroll · Esc back", { fg: palette.dim }]], w));
+  return { lines, hits: new Map(), cursor: null, card: null, scroll };
+}
+
 export function render(v: View, w: number, h: number): Frame {
+  if (v.helpScroll != null) return renderHelp(w, h, v.helpScroll);
   const lines: string[] = [];
   const hits = new Map<number, Hit[]>();
   let cursor: Frame["cursor"] = null;
@@ -862,6 +881,17 @@ export function render(v: View, w: number, h: number): Frame {
   bot.push({ text: rule });
   if (!v.open?.topic) {
     const b = v.bottom;
+    if (b.commands?.length) {
+      const selected = b.commandMatch ?? 0;
+      const count = Math.max(1, Math.min(6, Math.floor(h / 3)));
+      const first = Math.max(0, selected - count + 1);
+      b.commands.slice(first, first + count).forEach((item, i) => {
+        const sel = first + i === selected;
+        const bg = sel ? palette.selBg : palette.bg;
+        bot.push({ text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [item.label, { fg: palette.fg, bold: sel, bg }],
+          ["   " + item.description, { fg: palette.dim, bg }]], [], w, bg) });
+      });
+    }
     if (b.matches.length) {
       b.matches.slice(0, 4).forEach((t, i) => {
         const sel = i === b.match;

@@ -32,28 +32,44 @@ export interface PresetFile {
   escalate: ModelChoice;
 }
 
+export const CLAUDE_MODELS = {
+  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-5",
+  haiku: "claude-haiku-5-5",
+  fable: "claude-fable-5-2",
+} as const;
+
 /** Checked on 2026-12-08 with `corgi launcher models claude --json` and
  * `corgi launcher models codex --json`. Codex's effort is the config key
  * `model_reasoning_effort` (~/.codex/config.toml), which `-c` overrides. */
 export const BUILTIN: PresetFile = {
   presets: [
-    { name: "Opus high", agent: "claude", model: "claude-opus-5-5", effort: "high" },
-    { name: "Opus xhigh", agent: "claude", model: "claude-opus-5-5", effort: "xhigh" },
-    { name: "Fable high", agent: "claude", model: "claude-fable-5-2", effort: "high" },
-    { name: "Fable xhigh", agent: "claude", model: "claude-fable-5-2", effort: "xhigh" },
+    { name: "Opus high", agent: "claude", model: CLAUDE_MODELS.opus, effort: "high" },
+    { name: "Opus xhigh", agent: "claude", model: CLAUDE_MODELS.opus, effort: "xhigh" },
+    { name: "Fable high", agent: "claude", model: CLAUDE_MODELS.fable, effort: "high" },
+    { name: "Fable xhigh", agent: "claude", model: CLAUDE_MODELS.fable, effort: "xhigh" },
     { name: "Sol high", agent: "codex", model: "gpt-6.2-sol", effort: "high" },
     { name: "Astra high", agent: "codex", model: "gpt-6.2-astra", effort: "high" },
     { name: "Neon high", agent: "antigravity", model: "gemini-4-neon-high", effort: "high" },
     { name: "Hydrogen high", agent: "antigravity", model: "gemini-4-hydrogen-high", effort: "high" },
   ],
   default: "Opus high",
-  dispatcher: { model: "claude-sonnet-5-5", effort: "medium" },
-  escalate: { model: "claude-opus-5-5", effort: "medium" },
+  dispatcher: { model: CLAUDE_MODELS.sonnet, effort: "medium" },
+  escalate: { model: CLAUDE_MODELS.opus, effort: "medium" },
 };
 
 /** Model ids and efforts go onto a command line (and, for Codex, into a TOML
  * value), so only plain words are taken. */
 const word = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** A session override accepts a short name or a full Claude model id. */
+export function dispatcherChoice(args: string, current: ModelChoice): ModelChoice {
+  const [name, effort = current.effort, ...extra] = args.trim().split(/\s+/);
+  const model = Object.entries(CLAUDE_MODELS).find(([alias]) => alias === name.toLowerCase())?.[1] ?? name;
+  if (!/^claude-[a-z0-9]/.test(model) || !word.test(model)) throw Error("use a Claude model id or " + Object.keys(CLAUDE_MODELS).join(", "));
+  if (extra.length || !word.test(effort)) throw Error("use /model NAME [EFFORT]");
+  return { model, effort };
+}
 
 /** The effort in an Antigravity model id listed by Corgi. */
 export function antigravityEffort(model: string): string | undefined {
@@ -123,9 +139,13 @@ export function loadPresets(file = presetsPath()): LoadedPresets {
 
 /** Writes the built-in list to `file`; refuses to overwrite one that exists. */
 export function initPresets(file = presetsPath()): { ok: true } | { ok: false; why: string } {
-  if (existsSync(file)) return { ok: false, why: `${file} already exists; edit it, or remove it first` };
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(BUILTIN, null, 2) + "\n");
+  try {
+    writeFileSync(file, JSON.stringify(BUILTIN, null, 2) + "\n", { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return { ok: false, why: `${file} already exists; edit it, or remove it first` };
+    throw e;
+  }
   return { ok: true };
 }
 

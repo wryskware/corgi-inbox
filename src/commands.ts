@@ -1,0 +1,127 @@
+//! Local commands for the list input. The menu, help and Enter share these definitions.
+import type { App } from "./app";
+import { SORTS } from "./order";
+import { CLAUDE_MODELS, defaultPreset, type PresetFile } from "./presets";
+import type { World } from "./screen";
+
+export interface FilterTarget {
+  name: string;
+  view: { workspace: number } | { thread: string };
+}
+
+interface Choice {
+  label: string;
+  description: string;
+}
+export interface Command {
+  name: string;
+  args: string;
+  description: string;
+  choices?: (w: World, args: string) => Choice[];
+  run: (app: App, args: string, w: World) => void;
+}
+
+const names = (values: readonly string[], description: string) => values.map(label => ({ label, description }));
+
+export const commands: Command[] = [
+  { name: "help", args: "", description: "Show keys and commands", run: app => { app.screen.helpScroll = 0; } },
+  { name: "new", args: "[PRESET] WORDS", description: "Propose a new thread with your words",
+    choices: w => w.presets.presets.map(p => ({ label: p.name, description: p.model + " · " + p.effort })),
+    run: (app, args, w) => app.proposeThread(args, w) },
+  { name: "seen", args: "", description: "Close reports in this view as seen", run: app => app.markSeen() },
+  { name: "reopen", args: "", description: "Undo your last close, including a batch", run: app => app.undoClose() },
+  { name: "filter", args: "[WORKSPACE|THREAD]", description: "Narrow the queue to a workspace or thread",
+    choices: w => [...names(["off", "all"], "Show everything"), ...(w.filters?.() ?? []).map(t => ({
+      label: t.name, description: "workspace" in t.view ? "Workspace " + t.view.workspace : "Thread " + t.view.thread,
+    }))],
+    run: (app, args, w) => {
+      const value = args.trim().toLowerCase();
+      if (!value) return app.screen.cycleView(w);
+      if (value === "off" || value === "all") {
+        app.screen.view = { all: true };
+        return;
+      }
+      const hits = w.filters?.().filter(t => t.name.toLowerCase() === value) ?? [];
+      if (hits.length !== 1) throw Error(hits.length ? "several filters have that name" : "unknown workspace or thread");
+      app.screen.view = hits[0].view;
+    } },
+  { name: "sort", args: "[KEY]", description: "Change the order of the queue", choices: () => names(SORTS, "Sort key"),
+    run: (app, args) => {
+      if (!args.trim()) return app.screen.cycleSort();
+      const key = SORTS.find(k => k === args.trim().toLowerCase());
+      if (!key) throw Error("sort keys: " + SORTS.join(", "));
+      app.screen.sort = key;
+    } },
+  { name: "presets", args: "", description: "Edit your thread presets", run: app => app.editPresets() },
+  { name: "model", args: "[NAME [EFFORT]]", description: "Show or change your dispatcher model",
+    choices: (_, args) => Object.entries(CLAUDE_MODELS).map(([name, id]) =>
+      args.toLowerCase().startsWith("cl") ? { label: id, description: name } : { label: name, description: id }),
+    run: (app, args) => app.chooseModel(args) },
+  { name: "restart", args: "", description: "Reload Whistle and keep your drafts", run: app => app.restart() },
+];
+
+/** Consume one separator. Any other spaces, tabs or newlines in the prompt belong to the user. */
+export function parseCommand(text: string) {
+  if (!text.startsWith("/") || text.startsWith("//")) return null;
+  const [, name, separator, args] = /^\/(\S*)(\s?)([\s\S]*)$/.exec(text)!;
+  const command = commands.find(c => c.name === name.toLowerCase());
+  return { name, command, hasArgs: !!separator, args };
+}
+
+export interface Completion extends Choice {
+  text: string;
+  command: Command;
+}
+
+export function completions(parsed: NonNullable<ReturnType<typeof parseCommand>>, w: World): Completion[] {
+  const { command, hasArgs, args, name } = parsed;
+  if (hasArgs) {
+    if (!command?.choices) return [];
+    return command.choices(w, args).filter(c => c.label.toLowerCase().startsWith(args.toLowerCase())).map(c => ({
+      ...c, command, text: "/" + command.name + " " + c.label + (command.name === "new" || command.name === "model" ? " " : ""),
+    }));
+  }
+  return commands.filter(c => c.name.startsWith(name.toLowerCase())).map(command => ({
+    command, label: "/" + command.name + (command.args ? " " + command.args : ""), description: command.description,
+    text: "/" + command.name + (command.args ? " " : ""),
+  }));
+}
+
+export function newThreadArgs(args: string, pf: PresetFile) {
+  const candidate = args.trimStart();
+  const lower = candidate.toLowerCase();
+  const match = [...pf.presets].sort((a, b) => b.name.length - a.name.length).find(p =>
+    lower.startsWith(p.name.toLowerCase()) && (candidate.length === p.name.length || /\s/.test(candidate[p.name.length])));
+  return { preset: match ?? defaultPreset(pf), words: match ? candidate.slice(match.name.length + 1) : args };
+}
+
+export const keyHelp = [
+  "List",
+  "↑ ↓ move · Enter open a card or a topic, toggle a fold, or object to a shipped pick",
+  "Type to start a card. On a thread with no card, typing opens its card.",
+  "Tab go to the thread · Ctrl+P change card priority or pin a thread",
+  "Ctrl+F cycle the view · Ctrl+R cycle the sort · PgUp PgDn scroll",
+  "Esc clear selection · Ctrl+C clear input, then quit",
+  "Top input",
+  "Enter ask the dispatcher · @title address a thread (↑ ↓ choose, Enter open)",
+  "/ show commands · ↑ ↓ choose · Tab complete · Enter run · Esc hide · // send a literal /",
+  "Topic",
+  "↑ ↓ choose a line · Enter open a closed card where it sits, or a card that waits",
+  "Type to write to its session · Enter send and close · Alt+Enter or Ctrl+S send and ask for a reply",
+  "PgUp PgDn scroll, and show a cut last message whole · Tab go to the thread",
+  "Esc return to the list, your words kept",
+  "Card",
+  "1–9 pick an option · Enter send and resolve, or mark an empty report seen",
+  "Alt+Enter or Ctrl+S send and ask for a reply on the card",
+  "Ctrl+D close a card that can be closed silently · Tab go to the thread",
+  "Ctrl+P priority · Ctrl+F view · Ctrl+R sort · PgUp PgDn scroll the card",
+  "Esc return to the list with your draft · Ctrl+C clear input, then pick, then quit",
+  "Dispatcher card",
+  "Type and Enter ask · ↑ ↓ choose proposal · ← → change preset · Enter take proposal",
+  "Ctrl+O ask on the escalation model · Esc cancel the call or return to the list",
+  "Editing",
+  "Ctrl+J new line · ← → move cursor · ↑ ↓ move through wrapped lines",
+  "Home / Ctrl+A and End / Ctrl+E move to line ends · Delete erase next character",
+  "Ctrl+W erase previous word · Ctrl+U erase to line start · Ctrl+V attach picture",
+  "Backspace erase, then remove the newest picture on an empty input, then drop the pick",
+];

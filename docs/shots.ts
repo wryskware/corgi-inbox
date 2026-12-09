@@ -436,3 +436,7 @@ await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);
   await t.keys(CTRL_R); // the next sort
 });
+await shot("commands", 100, 24, async t => {
+  if (t.app.view().open) await t.keys(ESC);
+  await t.keys("/", DOWN);
+});

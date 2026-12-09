@@ -810,9 +810,10 @@ export class CardStore {
   }
 
   /** A resolved card back to `open/`, the owner to move. An open card is left as it is. */
-  reopen(id: string, now = new Date()): ChangeResult {
+  reopen(id: string, now = new Date(), closedAt?: string): ChangeResult {
     return this.change(id, (c, where) => {
       if (where === "withdrawn") return { refuse: "withdrawn" };
+      if (closedAt !== undefined && c.resolved_at !== closedAt) return { refuse: where };
       if (where === "open") return { card: c, to: "open" };
       return { card: { ...unresolved(c), turn: "owner", reopened_at: [...(c.reopened_at ?? []), now.toISOString()] }, to: "open" };
     });
@@ -821,6 +822,16 @@ export class CardStore {
   /** An open card to `resolved/` with nothing sent. */
   resolve(id: string, now = new Date()): ChangeResult {
     return this.changeOpen(id, c => ({ card: resolvedAt(c, now.toISOString()), to: "resolved" }));
+  }
+
+  /** Check the latest card under its claim before marking a report seen or closing by hand. */
+  closeWithNote(id: string, eligible: (c: Card) => boolean, note: string, now = new Date()): ChangeResult {
+    const at = now.toISOString();
+    return this.changeOpen(id, c => {
+      if (!eligible(c)) return { refuse: "open" };
+      const message: Message = { from: "note", at, text: note };
+      return { to: "resolved", card: resolvedAt({ ...c, messages: [...c.messages, message], turn: "owner" }, at) };
+    });
   }
 
   /** The owner's priority tag, which an agent never changes. */
