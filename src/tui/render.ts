@@ -13,26 +13,15 @@ import { liveState, type LiveState } from "../sent";
 import type { Summary } from "../summaries";
 import type { TranscriptExcerpt } from "../transcript";
 import { ago, isWaiting, type Thread } from "../threads";
+import { markdown, markdownRows, questionSegs } from "./markdown";
+import { palette } from "./palette";
 import { spinFrame } from "./spinner";
 import { layout, pad, printable, sendable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
 export { width, truncate, pad, wrap };
 export type { Style };
 
-export const palette = {
-  bg: [14, 12, 28],
-  fg: [214, 210, 238],
-  dim: [112, 106, 146],
-  faint: [74, 70, 104],
-  indigo: [108, 99, 255],
-  violet: [167, 123, 255],
-  cyan: [63, 216, 232],
-  magenta: [255, 79, 216],
-  warm: [255, 180, 84],
-  selBg: [32, 27, 62],
-  /** The mouse selection's background, painted over whatever is drawn. */
-  select: [74, 66, 150],
-} as const;
+export { palette };
 
 const fgc = (c: Rgb) => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
 const bgc = (c: Rgb) => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
@@ -44,7 +33,12 @@ function line(segs: Seg[], w: number, bg: Rgb = palette.bg): string {
   for (const [text0, st = {}] of segs) {
     if (used >= w) break;
     const text = truncate(printable(text0), w - used);
-    out += bgc(st.bg ?? bg) + fgc(st.fg ?? palette.fg) + (st.bold ? "\x1b[1m" : "\x1b[22m") + text;
+    out += bgc(st.bg ?? bg) + fgc(st.fg ?? palette.fg) + (st.bold ? "\x1b[1m" : "\x1b[22m");
+    if (st.italic) out += "\x1b[3m";
+    if (st.strike) out += "\x1b[9m";
+    out += text;
+    if (st.strike) out += "\x1b[29m";
+    if (st.italic) out += "\x1b[23m";
     used += width(text);
   }
   return out + bgc(bg) + "\x1b[22m" + " ".repeat(Math.max(0, w - used)) + "\x1b[0m";
@@ -394,6 +388,9 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   const para = (segs: Seg[], hang = 0, hit?: string) => {
     for (const r of wrapSegs(segs, inner, hang)) add(r, hit);
   };
+  const drawMarkdown = (text: string) => {
+    for (const r of markdownRows(markdown(text), inner)) add(r);
+  };
   const c = o.card;
   const u = o.ui;
   const pictureRows = (paths: readonly string[], hit: (i: number) => string) =>
@@ -412,7 +409,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
       const age = o.thread && o.thread.status !== "working" ? ` · ${ago(now - o.lastMessage.mtimeMs)} ago` : "";
       para([[`its last message${age}`, { fg: palette.cyan }]]);
-      para([[sendable(o.lastMessage.text), { fg: palette.fg }]]);
+      drawMarkdown(o.lastMessage.text);
     } else if (o.lastMessage === undefined && o.thread?.transcript) {
       para([["reading its last message…", { fg: palette.dim }]]);
     } else {
@@ -465,10 +462,10 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     blank();
     if (c.kind === "report") {
       // A report shows all of its text: its first line as the title, the rest as written.
-      const [first, ...rest] = c.question.split("\n");
+      const [first, ...rest] = sendable(c.question).split("\n");
       para([[first, { fg: palette.fg, bold: true }]]);
-      if (rest.length) para([[rest.join("\n"), { fg: palette.fg }]]);
-    } else para([[c.question, { fg: palette.fg, bold: true }]]);
+      if (rest.length) drawMarkdown(rest.join("\n"));
+    } else para(questionSegs(c.question));
     if (choicesFromCard && choices.options.length) {
       blank();
       optionRows();
@@ -492,7 +489,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     for (const m of msgs) lines.push({ m, text: m.text });
     if (lines.length) blank();
     const hasDisp = lines.some(l => l.m.from === "dispatcher");
-    const lw = hasDisp ? 12 : 7;
+    const lw = Math.min(hasDisp ? 12 : 7, inner - 2);
     let pic = c.pictures.length;
     lines.forEach(({ m, text }, i) => {
       if (i > 0 && (m.from === "dispatcher" || lines[i - 1].m.from === "dispatcher")) blank();
@@ -500,13 +497,16 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       if (m.from === "owner" && m.sent_to) extra.push(`sent to ${m.sent_to}`);
       if (m.from === "owner" && m.reached === false && c.origin === "agent" && m.sent_to !== undefined) extra.push("did not reach it");
       if (m.from === "owner" && m.wants_reply) extra.push("reply wanted");
-      const textRows = wrap(text, inner - lw);
+      const textRows = m.from === "agent" || m.from === "dispatcher"
+        ? markdownRows(markdown(text), inner - lw)
+        : wrap(text, inner - lw).map((t): Seg[] => [[t, { fg: m.from === "note" ? palette.dim : palette.fg }]]);
+      if (!textRows.length) textRows.push([]); // An empty fenced block still has a speaker.
       const sub = m.from === "dispatcher" ? shortModel(m.model, m.effort) : "";
-      textRows.forEach((t, j) => {
+      textRows.forEach((segs, j) => {
         const lab = j === 0 ? label(m) : j === 1 ? sub : "";
         add([
           [pad(lab, lw), { fg: j === 0 ? labelColor[m.from] : palette.faint, bold: j === 0 }],
-          [t, { fg: m.from === "note" ? palette.dim : palette.fg }],
+          ...segs,
         ]);
       });
       if (textRows.length === 1 && sub) add([[pad(sub, lw), { fg: palette.faint }]]);

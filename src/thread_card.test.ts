@@ -20,7 +20,7 @@ test("a click opens the prompt's thread, with its summary, model and a safe, cop
   const h = harness({ now: () => now, threads: [{ pane: 7, title: "Gauge", needs_input: true }], copy: s => copied.push(s) });
   const path = transcriptFor(h);
   const control = "\x1b]52;c;unsafe\x07";
-  const words = "north" + control + " gauge";
+  const words = "**north" + control + "** `gauge`";
   writeFileSync(path, JSON.stringify({ type: "assistant", message: { model: "claude-opus-5-5", content: [{ type: "text", text: words }] } }));
   utimesSync(path, (now - 120_000) / 1000, (now - 120_000) / 1000);
   h.app.d.summaries.get = () => ({ about: "Check water levels", inflight: "", needs: { kind: "question", line: "Which gauge?" } });

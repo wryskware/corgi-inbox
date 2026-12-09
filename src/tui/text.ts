@@ -8,6 +8,15 @@ export function width(s: string): number {
   return Bun.stringWidth(s.includes("\t") ? s.replaceAll("\t", " ") : s);
 }
 
+// Some screen glyphs (such as ❤️) occupy a different number of cells together
+// than their code points do separately. Ordinary letters and CJK need no segmentation.
+const segmenter = new Intl.Segmenter();
+export function graphemes(s: string) {
+  if (/[\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\u1100-\u11ff\u{e0020}-\u{e007f}]/u.test(s)) {
+    return segmenter.segment(s);
+  }
+}
+
 // Escape sequences as a terminal reads them: CSI, OSC (to its BEL or ST, or to the end), and the short ones.
 const SEQUENCE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x1b[ -/]*[0-~]?/g;
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
@@ -64,9 +73,13 @@ export interface Row {
 /** Wraps `text` into rows of at most `w` cells (the rows after the first at
  * most `wNext`), breaking at spaces and, inside a word longer than a row,
  * anywhere. A new line always breaks. Every character is in a row, or is the
- * space or new line a row broke at. */
-export function layout(text: string, w: number, wNext = w): Row[] {
+ * space or new line a row broke at. Hard wrapping keeps spaces on their rows. */
+export function layout(text: string, w: number, wNext = w, hard = false): Row[] {
   const rows: Row[] = [];
+  const joined = new Map<number, string>();
+  for (const { segment, index } of graphemes(text) ?? []) {
+    if (segment.length > 1) joined.set(index, segment);
+  }
   const room = () => Math.max(1, rows.length === 0 ? w : wNext);
   let ps = 0;
   for (;;) {
@@ -77,16 +90,14 @@ export function layout(text: string, w: number, wNext = w): Row[] {
       lastSpace = -1,
       i = ps;
     while (i < pe) {
-      const cp = text.codePointAt(i)!;
-      const len = cp > 0xffff ? 2 : 1;
-      const ch = text.slice(i, i + len);
+      const ch = joined.get(i) ?? String.fromCodePoint(text.codePointAt(i)!);
       const cw = width(ch);
       if (used + cw > room() && i > rowStart) {
-        if (ch === " ") {
+        if (!hard && ch === " ") {
           rows.push({ start: rowStart, end: i });
           rowStart = i + 1;
           i = rowStart;
-        } else if (lastSpace > rowStart && wordWidth(text, lastSpace + 1, pe) <= Math.max(1, wNext)) {
+        } else if (!hard && lastSpace > rowStart && wordWidth(text, lastSpace + 1, pe) <= Math.max(1, wNext)) {
           rows.push({ start: rowStart, end: lastSpace });
           rowStart = lastSpace + 1;
           i = rowStart;
@@ -100,7 +111,7 @@ export function layout(text: string, w: number, wNext = w): Row[] {
       }
       if (ch === " ") lastSpace = i;
       used += cw;
-      i += len;
+      i += ch.length;
     }
     rows.push({ start: rowStart, end: pe });
     if (pe >= text.length) break;
@@ -128,27 +139,29 @@ export interface Style {
   fg?: Rgb;
   bg?: Rgb;
   bold?: boolean;
+  italic?: boolean;
+  strike?: boolean;
 }
 export type Seg = [string, Style?];
 
 /** Styled runs wrapped as one text: the first row `w` cells wide, the rest
  * `w - hang` wide and started with `hang` spaces. */
-export function wrapSegs(segs: Seg[], w: number, hang = 0): Seg[][] {
+export function wrapSegs(segs: Seg[], w: number, hang = 0, hard = false): Seg[][] {
   const text = segs.map(s => s[0].replace(/[\r\t]/g, " ")).join("");
-  const starts: number[] = [];
-  let at = 0;
-  for (const [t] of segs) {
-    starts.push(at);
-    at += t.length;
-  }
-  const rows = layout(text, w, Math.max(1, w - hang));
+  const rows = layout(text, w, Math.max(1, w - hang), hard);
+  let segment = 0, start = 0;
   return rows.map((r, ri) => {
     const out: Seg[] = ri > 0 && hang ? [[" ".repeat(hang)]] : [];
-    segs.forEach(([t, st], si) => {
-      const a = Math.max(r.start, starts[si]),
-        b = Math.min(r.end, starts[si] + t.length);
-      if (b > a) out.push([text.slice(a, b), st]);
-    });
+    // Rows are in order. Resume at the last run, including one split by the wrap.
+    while (segment < segs.length && start < r.end) {
+      const [t, style] = segs[segment];
+      const end = start + t.length;
+      const a = Math.max(r.start, start), b = Math.min(r.end, end);
+      if (b > a) out.push([text.slice(a, b), style]);
+      if (end > r.end) break;
+      segment++;
+      start = end;
+    }
     return out;
   });
 }

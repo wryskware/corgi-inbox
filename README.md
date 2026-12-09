@@ -36,6 +36,7 @@ is sent; type a few words instead and they go to the thread, as on any card.
 Alt+Enter sends your words and keeps the card open, and the agent is told to reply on the card. Its
 reply appears there, with a new set of options if it has one. One topic stays on one card however many
 turns it takes, and a resolved card opens again with its history if the agent comes back to it.
+The card draws markdown in replies from the agent and the dispatcher. Your words appear as you typed them.
 
 ![A card with a back-and-forth on it](docs/img/conversation.png)
 
