@@ -235,9 +235,10 @@ Who is asking is taken from the agent's environment (its Corgi pane), never type
 Whistle is new. It grew out of a smaller tool, corgi-inbox, and the `corgi-inbox` command still runs it.
 
 - It is developed and tested on Linux. macOS is untried.
-- Claude Code threads are the well-worn path. Codex and Google Antigravity (`agy`) threads use the
-  command line for cards. Both have built-in presets and transcript summaries, and their launches
-  are tested against a fake Corgi.
+- Claude Code threads are the well-worn path. Codex and Google Antigravity (`agy`) threads get the
+  same tools through `whistle mcp` and the reply reminder through their own hooks, and both have
+  built-in presets and transcript summaries. These are tested against a fake Corgi and have had
+  little real use yet.
 - Corgi has no plugin system today, so Whistle cannot put a row or a badge in Corgi's side panel. It
   runs as an ordinary tab and reaches Corgi through Corgi's own commands (`corgi watch`, `corgi list`,
   `corgi message`, `corgi tab new`, `corgi focus`).
