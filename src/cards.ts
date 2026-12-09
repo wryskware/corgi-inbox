@@ -1,4 +1,4 @@
-//! Cards: one JSON file per topic. A card holds a question (or the owner's
+//! Cards: one JSON file per card. A card holds a question (or the owner's
 //! first words), the back-and-forth after it, and its end. Open cards live in
 //! `open/<id>.json`; resolved ones in `resolved/`, withdrawn ones in
 //! `withdrawn/`. Every write goes to a temporary name and is renamed into
@@ -79,6 +79,7 @@ export interface Message {
 
 export interface Card {
   id: string;
+  topic?: string;
   /** ISO time. */
   created: string;
   /** Who opened it. */
@@ -426,6 +427,7 @@ export function normalize(v: unknown): Card | null {
     messages,
     turn: oneOf(v.turn, ["owner", "agent", "dispatcher"] as const, "owner"),
   };
+  if (typeof card.topic !== "string" || !ID_RE.test(card.topic)) delete card.topic;
   return card;
 }
 
@@ -446,7 +448,12 @@ export function startOfDay(now: number): number {
 }
 
 /** A valid card file name, which is also a valid id. */
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export function newId(now: Date): string {
+  const suffix = [...randomBytes(5)].map(b => ALPHABET[b % ALPHABET.length]).join("");
+  return `${localDate(now)}-${suffix}`;
+}
 
 export type Where = "open" | "resolved" | "withdrawn";
 
@@ -555,9 +562,7 @@ export class CardStore {
     const base = normalize({ ...input, id: "x", messages: input.messages ?? [] });
     if (!base) throw Error("not a card");
     for (let attempt = 0; attempt < 50; attempt++) {
-      const bytes = randomBytes(5);
-      const suffix = [...bytes].map(b => ALPHABET[b % ALPHABET.length]).join("");
-      const id = `${localDate(now)}-${suffix}`;
+      const id = newId(now);
       if (existsSync(join(this.resolvedDir, `${id}.json`)) || existsSync(join(this.withdrawnDir, `${id}.json`))) continue;
       const { id: _, ...rest } = base;
       const full: Card = { id, ...rest };
@@ -583,6 +588,11 @@ export class CardStore {
   open(): Card[] {
     this.recoverStale();
     return this.list(this.openDir);
+  }
+
+  /** Closed cards still record when a topic's sessions filed or received words. */
+  archived(): Card[] {
+    return [...this.list(this.resolvedDir), ...this.list(this.withdrawnDir)];
   }
 
   /** A change that died between claiming a card and writing it leaves the
@@ -795,8 +805,8 @@ export class CardStore {
   }
 
   /** A card goes to a thread: from now on its party is that thread. */
-  handTo(id: string, asker: Asker): ChangeResult {
-    return this.changeOpen(id, c => ({ card: { ...c, party: "thread", from: asker }, to: "open" }));
+  handTo(id: string, asker: Asker, topic?: string): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, party: "thread", from: asker, topic }, to: "open" }));
   }
 
   /** A resolved card back to `open/`, the owner to move. An open card is left as it is. */

@@ -10,6 +10,7 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { topicLeads, TopicStore, type Topic } from "./topics";
 import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
@@ -94,6 +95,10 @@ export class App {
   private closed = false;
   /** Every open card, ships-unless ones included. */
   cards: Card[] = [];
+  private readonly topicStore: TopicStore;
+  private topics: Topic[] = [];
+  private archived: Card[] = [];
+  private leads = new Map<string, Thread>();
   private seen: Map<string, number> | null = null;
   private count: DailyCount | null = null;
   private stopCardsWatch: (() => void) | null = null;
@@ -128,6 +133,7 @@ export class App {
       this.presets = l.presets;
       this.presetsError = l.error ? `presets: ${l.error}; using the built-in list` : null;
     }
+    this.topicStore = new TopicStore(d.cards.dir);
     this.pins = new Pins(d.state, () => this.now());
   }
 
@@ -227,6 +233,7 @@ export class App {
     const now = this.now();
     this.since = updateSince(this.since, this.threads, now);
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
+    this.refreshTopicLeads();
     this.followSends();
     void this.refreshThreadMessage();
   }
@@ -453,6 +460,9 @@ export class App {
       store.expireShipped();
     } catch {}
     this.cards = store.open();
+    this.topics = this.topicStore.all();
+    this.archived = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : [];
+    this.refreshTopicLeads(true);
     try {
       this.count = store.count();
     } catch {}
@@ -498,12 +508,28 @@ export class App {
     }
   }
 
+  /** The stored title is only a copy for when the session is gone, so it is written with the
+   * 15-second reload (`persist`), not on every thread update. */
+  private refreshTopicLeads(persist = false) {
+    this.leads = topicLeads(this.topics, this.threads, [...this.cards, ...this.archived]);
+    if (!persist || !this.list) return; // Wait for session identities before persisting a pane's title.
+    for (const [index, topic] of this.topics.entries()) {
+      const title = this.leads.get(topic.id)?.title.trim();
+      if (title && !topic.closed_at && topic.title_by === "auto" && title !== topic.title) {
+        // No wait in the tab. A competing writer wins and the next reload retries.
+        try { this.topics[index] = this.topicStore.setAutoTitle(topic.id, title, 0); } catch {}
+      }
+    }
+  }
+
   // ---- what the screen sees ----
 
   private queueCache: Queue | null = null;
 
   queue(): Queue {
     return buildQueue({
+      topics: this.topics,
+      leads: this.leads,
       cards: this.cards,
       threads: this.threads,
       known: this.list !== null,
@@ -872,11 +898,13 @@ export class App {
     if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
     let card: Card;
     try {
+      const from = askerOf(t);
       card = this.d.cards.file({
         created: new Date(this.now()).toISOString(),
         origin: "owner",
         party: "thread",
-        from: askerOf(t),
+        from,
+        topic: this.topicStore.filingId(from, new Date(this.now())),
         kind: null,
         question: words,
         options: [],
@@ -1024,7 +1052,8 @@ export class App {
       if (!t) return this.finish(key, fail("Gone", `${p.title} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
       const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true, pictures }));
       if (!outcome.ok) return this.finish(key, outcome, null);
-      this.d.cards.handTo(id, askerOf(t));
+      const from = askerOf(t);
+      this.d.cards.handTo(id, from, this.topicStore.filingId(from, new Date(this.now())));
       // Stored are only the pictures not yet on the card (a gone thread's answer's).
       const had = ownerPictures(card);
       this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures: pictures.filter(x => !had.includes(x)) });
