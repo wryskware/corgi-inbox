@@ -1,0 +1,313 @@
+//! Topics outlive the sessions that work on them. Only their title and session
+//! membership live here. Filing and sending times come from the cards themselves.
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { askerOf, awaitsAnswer, CardStore, ID_RE, newId, sameAsker, threadFor, type Asker, type Card } from "./cards";
+import { askerKey, askerTitle, YOU_ASKED } from "./order";
+import type { Preset } from "./presets";
+import type { Thread } from "./threads";
+
+export interface TopicSession extends Asker {
+  joined: string;
+  left?: string;
+  preset?: Preset;
+}
+
+export interface Topic {
+  id: string;
+  created: string;
+  title: string;
+  title_by: "auto" | "owner";
+  closed_at?: string;
+  reopened_at?: string[];
+  sessions: TopicSession[];
+}
+
+/** Prefer the most recent membership. A card can still belong to a session that left. */
+function membership(topics: Topic[], asker: Asker, includeLeft = false) {
+  let match: { topic: Topic; session: TopicSession } | undefined;
+  for (const topic of topics) {
+    for (const session of topic.sessions) {
+      if ((!includeLeft && session.left) || !sameAsker(session, asker)) continue;
+      if (!match || Date.parse(session.joined) > Date.parse(match.session.joined)) match = { topic, session };
+    }
+  }
+  return match;
+}
+
+export interface Placement {
+  key: string;
+  title: string;
+  topic?: Topic;
+}
+
+function placed(topic: Topic): Placement {
+  return { key: `topic:${topic.id}`, title: topic.title, topic };
+}
+
+export function topicForThread(thread: Thread, topics: Topic[]): Placement {
+  const match = membership(topics, askerOf(thread));
+  return match ? placed(match.topic) : { key: thread.key, title: thread.title || thread.key };
+}
+
+export function topicForCard(card: Card, topics: Topic[], threads: Thread[] = []): Placement {
+  const explicit = card.topic && topics.find(t => t.id === card.topic);
+  if (explicit) return placed(explicit);
+  if (!card.from || card.party === "dispatcher") return { key: YOU_ASKED, title: "You asked" };
+  const match = membership(topics, card.from, true);
+  if (match) return placed(match.topic);
+  const live = threadFor(card, threads);
+  return { key: live?.key ?? askerKey(card.from), title: live?.title || askerTitle(card.from) };
+}
+
+/** Latest filing or delivered words win, even after that card closes. With no
+ * activity, use the most recently joined live session, then its thread key. */
+export function topicLeads(topics: Topic[], threads: Thread[], history: Card[]): Map<string, Thread> {
+  const leads = new Map<string, Thread>();
+  if (!topics.length) return leads;
+  const activity = new Map<string, number>();
+  const members = new Map<string, { topic: Topic; session: TopicSession }>();
+  for (const thread of threads) {
+    const match = membership(topics, askerOf(thread));
+    if (match) members.set(thread.key, match);
+  }
+  // With one member there is no choice to make, and no history to scan.
+  const counts = new Map<string, number>();
+  for (const { topic } of members.values()) counts.set(topic.id, (counts.get(topic.id) ?? 0) + 1);
+  if ([...counts.values()].some(n => n > 1)) {
+    for (const c of history) {
+      const t = threadFor(c, threads);
+      if (!t) continue;
+      const member = members.get(t.key);
+      if (!member || counts.get(member.topic.id) === 1 || topicForCard(c, topics).topic !== member.topic) continue;
+      let last = activity.get(t.key) ?? -Infinity;
+      if (c.origin === "agent" && Date.parse(c.created) > last) last = Date.parse(c.created);
+      for (const m of c.messages) {
+        if (m.from === "owner" && m.reached && Date.parse(m.at) > last) last = Date.parse(m.at);
+      }
+      activity.set(t.key, last);
+    }
+  }
+  const ranked = threads.filter(t => members.has(t.key)).sort((a, b) =>
+    (activity.get(b.key) ?? -Infinity) - (activity.get(a.key) ?? -Infinity)
+    || Date.parse(members.get(b.key)!.session.joined) - Date.parse(members.get(a.key)!.session.joined)
+    || a.key.localeCompare(b.key));
+  for (const t of ranked) {
+    const id = members.get(t.key)!.topic.id;
+    if (!leads.has(id)) leads.set(id, t);
+  }
+  return leads;
+}
+
+export function topicTitle(topic: Topic, lead?: Thread): string {
+  return (topic.title_by === "auto" && lead?.title.trim()) || topic.title;
+}
+
+function timestamp(v: unknown): boolean {
+  return typeof v === "string" && Number.isFinite(Date.parse(v));
+}
+
+function validSession(s: TopicSession): boolean {
+  return !!s && timestamp(s.joined) && (s.left === undefined || timestamp(s.left))
+    && typeof s.cwd === "string" && [s.title, s.provider, s.session].every(x => x === null || typeof x === "string")
+    && [s.pane, s.headless].every(x => x === null || Number.isInteger(x))
+    && (s.workspace === null || (!!s.workspace && Number.isInteger(s.workspace.id) && typeof s.workspace.name === "string"));
+}
+
+function complete(s: TopicSession, asker: Asker) {
+  s.session ??= asker.session;
+  s.provider ??= asker.provider;
+  s.headless ??= asker.headless;
+  s.pane ??= asker.pane;
+  s.workspace ??= asker.workspace;
+  s.title ||= asker.title;
+  s.cwd ||= asker.cwd;
+}
+
+function reopen(topic: Topic, now: Date) {
+  if (!topic.closed_at) return;
+  delete topic.closed_at;
+  (topic.reopened_at ??= []).push(now.toISOString());
+}
+
+export class TopicStore {
+  readonly dir: string;
+  constructor(readonly state: string) {
+    this.dir = join(state, "topics");
+  }
+
+  get(id: string): Topic | null {
+    if (typeof id !== "string" || !ID_RE.test(id)) return null;
+    try {
+      const path = join(this.dir, id + ".json");
+      if (!statSync(path).isFile()) return null;
+      const t = JSON.parse(readFileSync(path, "utf8")) as Topic;
+      return t?.id === id && typeof t.title === "string" && timestamp(t.created)
+        && (t.title_by === "auto" || t.title_by === "owner")
+        && (t.closed_at === undefined || timestamp(t.closed_at))
+        && (t.reopened_at === undefined || (Array.isArray(t.reopened_at) && t.reopened_at.every(timestamp)))
+        && Array.isArray(t.sessions) && t.sessions.every(validSession) ? t : null;
+    } catch { return null; }
+  }
+
+  private list(): Topic[] {
+    return readdirSync(this.dir).filter(n => n.endsWith(".json")).flatMap(n => this.get(n.slice(0, -5)) ?? []);
+  }
+
+  all(): Topic[] {
+    try { return this.list(); } catch { return []; }
+  }
+
+  forAsker(asker: Asker): Topic | null {
+    return membership(this.all().filter(t => !t.closed_at), asker)?.topic ?? null;
+  }
+
+  private locked<T>(work: () => T, waitMs = 1500): T {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const path = join(this.dir, ".lock");
+    const end = performance.now() + waitMs;
+    let fd: number;
+    for (;;) {
+      try {
+        fd = openSync(path, "wx", 0o600);
+        break;
+      } catch (e: any) {
+        if (e.code !== "EEXIST") throw e;
+        const dead = this.dead(path);
+        if (dead === null) continue; // gone in the meantime: try at once
+        if (dead) this.bury(path);
+        const remaining = end - performance.now();
+        if (remaining <= 0) throw Error("topic store is busy");
+        Bun.sleepSync(Math.min(dead ? 2 : 25, remaining));
+      }
+    }
+    try { return work(); }
+    finally {
+      try {
+        // A paused writer may have outlived its lock.
+        if (statSync(path, { throwIfNoEntry: false })?.ino === fstatSync(fd).ino) unlinkSync(path);
+      } finally { closeSync(fd); }
+    }
+  }
+
+  /** Whether the lock is older than 10 seconds, which no change takes; null when it is not there. */
+  private dead(path: string): boolean | null {
+    const st = statSync(path, { throwIfNoEntry: false });
+    return st ? Date.now() - st.mtimeMs > 10_000 : null;
+  }
+
+  /** Removes a dead lock. One process at a time may do it, and it looks at the lock again once it is
+   * the one: two processes that each check and then remove can otherwise take a live lock away. */
+  private bury(path: string) {
+    const guard = path + ".takeover";
+    let fd: number;
+    try {
+      fd = openSync(guard, "wx", 0o600);
+    } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+      // Someone else is burying it, which takes two calls. A guard left by a crash is cleared after a minute.
+      const st = statSync(guard, { throwIfNoEntry: false });
+      if (st && Date.now() - st.mtimeMs > 60_000) {
+        try { unlinkSync(guard); } catch {}
+      }
+      return;
+    }
+    try {
+      if (this.dead(path)) unlinkSync(path);
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    } finally {
+      closeSync(fd);
+      try { unlinkSync(guard); } catch {}
+    }
+  }
+
+  private write(topic: Topic) {
+    const temp = join(this.dir, ".tmp-" + randomUUID());
+    try {
+      writeFileSync(temp, JSON.stringify(topic, null, 1) + "\n", { mode: 0o600, flag: "wx" });
+      renameSync(temp, join(this.dir, topic.id + ".json"));
+    } finally { if (existsSync(temp)) unlinkSync(temp); }
+    return topic;
+  }
+
+  ensureFor(asker: Asker, title: string, now = new Date()): Topic {
+    return this.locked(() => {
+      const topics = this.list();
+      const match = membership(topics.filter(t => !t.closed_at), asker) ?? membership(topics.filter(t => t.closed_at), asker);
+      if (match) {
+        const { topic, session } = match;
+        const before = JSON.stringify(topic);
+        reopen(topic, now);
+        complete(session, asker);
+        return before === JSON.stringify(topic) ? topic : this.write(topic);
+      }
+      let id: string;
+      do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
+      const at = now.toISOString();
+      return this.write({ id, created: at, title, title_by: "auto", sessions: [{ ...asker, joined: at }] });
+    });
+  }
+
+  /** Filing and handoff are best effort. The caller can always write the card. */
+  filingId(asker: Asker, now = new Date()): string | undefined {
+    try { return this.ensureFor(asker, asker.title?.trim() || basename(asker.cwd) || asker.cwd, now).id; }
+    catch { return undefined; }
+  }
+
+  private change(id: string, edit: (topic: Topic) => void, waitMs?: number): Topic {
+    return this.locked(() => {
+      const topic = this.get(id);
+      if (!topic) throw Error("topic is missing");
+      const before = JSON.stringify(topic);
+      edit(topic);
+      return before === JSON.stringify(topic) ? topic : this.write(topic);
+    }, waitMs);
+  }
+
+  join(id: string, asker: Asker, preset?: Preset, now = new Date()): Topic {
+    return this.change(id, t => {
+      if (membership(this.list().filter(other => other.id !== id), asker)) throw Error("session is still on another topic");
+      const member = membership([t], asker);
+      if (member) {
+        complete(member.session, asker);
+        member.session.preset ??= preset;
+      } else {
+        t.sessions.push({ ...asker, joined: now.toISOString(), ...(preset && { preset }) });
+        t.sessions.sort((a, b) => Date.parse(a.joined) - Date.parse(b.joined));
+      }
+    });
+  }
+
+  leave(id: string, asker: Asker, now = new Date()): Topic {
+    return this.change(id, t => {
+      const member = membership([t], asker);
+      if (member) member.session.left = now.toISOString();
+    });
+  }
+
+  rename(id: string, title: string): Topic {
+    return this.change(id, t => { t.title = title; t.title_by = "owner"; });
+  }
+
+  setAutoTitle(id: string, title: string, waitMs?: number): Topic {
+    return this.change(id, t => { if (t.title_by === "auto") t.title = title; }, waitMs);
+  }
+
+  close(id: string, live: Thread[] = [], now = new Date()): Topic {
+    return this.change(id, t => {
+      if (live.length) {
+        const topics = this.list();
+        const waiting = new CardStore(this.state).open().some(c => !c.ships_unless && awaitsAnswer(c)
+          && threadFor(c, live) && topicForCard(c, topics).topic?.id === id);
+        if (waiting) throw Error("a live thread is waiting for an answer on this topic");
+      }
+      t.closed_at ??= now.toISOString();
+    });
+  }
+
+  reopen(id: string, now = new Date()): Topic {
+    return this.change(id, t => reopen(t, now));
+  }
+}

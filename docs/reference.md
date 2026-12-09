@@ -3,7 +3,7 @@
 Everything the program does, in detail. The [README](../README.md) is the short tour.
 
 Whistle is a terminal program for a Corgi tab. Agents file what they need from you as cards, and the tab
-shows every open card as one queue, grouped by the thread that asked. The focused card opens in place
+shows every open card as one queue, grouped by topic. The focused card opens in place
 with its own input: you answer there, the agent can reply on the same card, and the card holds the
 back-and-forth. Typing with no card open asks the dispatcher, a small read-only model call that answers
 you or proposes where your words should go. Nothing is sent, and no thread is started, without your key.
@@ -111,16 +111,28 @@ changed; a label line and a last line are added around them. The first answer on
   The path is Whistle's own copy (see [Pictures](#pictures)). A message with pictures and no words ends
   its label line and carries the picture lines alone.
 
+## Topics
+
+A topic holds a title, the sessions working on it and a history drawn from its cards. Each question
+or report still closes on its own. The first card a session files creates its topic. Further cards
+from that session, cards you open to it and cards the dispatcher hands to it carry the topic's id.
+An automatic title follows the live session that most recently filed a card or received your words.
+The topic keeps its last title when that session is gone. A title you set stays yours. The text output of `mine` and `show` includes the stored topic title.
+
+Topic writers take one short lock by creating `topics/.lock` exclusively. Readers skip the lock.
+A writer waits up to about a second and a half and may take over a lock older than ten seconds.
+If a topic cannot be recorded, the card is still filed. Whistle places it by the session that asked,
+as it does for older cards. A session without a topic file keeps its usual header.
+
 ## Screen
 
-The queue is the screen. Threads are the groups, cards are the lines, and the focused card opens in
+The queue is the screen. Topics are the groups, cards are the lines, and the focused card opens in
 place.
 
 - **The header** shows the view (everything, a workspace, or a thread), the sort, and the counts: open
   cards, how many are high, and the oldest one's age.
-- **A thread's line** shows its title, its state, and its model and effort when they are known: the
-  preset for a thread Whistle started, else the model named in a Claude or Antigravity transcript.
-  It never guesses.
+- **A topic's line** shows its title and its lead thread's state. The model and effort come from the preset
+  for a thread Whistle started, or from a Claude or Antigravity transcript when available.
 - **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
   the question; the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
@@ -411,6 +423,7 @@ A new thread always names its agent, model and effort; there is no "default" lau
 | Folder | Holds |
 | --- | --- |
 | `open/` | open cards, one JSON file each |
+| `topics/` | topic titles and session histories, one 0600 JSON file each, written whole and renamed |
 | `resolved/` | resolved cards |
 | `withdrawn/` | withdrawn cards |
 | `summaries/` | thread summaries |

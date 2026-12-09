@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { TopicStore } from "./topics";
 import type { CorgiRunner, RunResult } from "./corgi";
 import { cleanup, listJson, tmpDir } from "../test/helpers";
 import { runCardCommand, whoAsked, type CliIO } from "./ask";
@@ -104,4 +107,27 @@ describe("ask, reply, show, mine", () => {
     expect(r.err).toMatch(/--blocks/);
     expect((await run(7, "ask", [...ASK, "--priority", "high", "--blocks", "the title render"])).code).toBe(0);
   });
+});
+
+test("ask and report share a topic, and show and mine use its current title", async () => {
+  const { store, run } = setup();
+  const ask = store.get((await run(7, "ask", ASK)).out.trim())!;
+  const report = store.get((await run(7, "report", ["done"])).out.trim())!;
+  const topics = new TopicStore(store.dir);
+  expect(ask.topic).toBe(report.topic);
+  expect(topics.get(ask.topic!)?.title).toBe("thread 7");
+  topics.rename(ask.topic!, "Flaky test");
+  expect((await run(7, "show", [ask.id])).out).toContain("topic: Flaky test");
+  expect((await run(7, "mine", [])).out.match(/topic: Flaky test/g)).toHaveLength(2);
+});
+
+test("ask and report still file when the topics directory cannot be created", async () => {
+  const { store, run } = setup();
+  writeFileSync(join(store.dir, "topics"), "");
+  for (const [cmd, args] of [["ask", ASK], ["report", ["done"]]] as const) {
+    const r = await run(7, cmd, [...args]);
+    expect(r.code).toBe(0);
+    expect(store.get(r.out.trim())).not.toHaveProperty("topic");
+  }
+  expect(store.open()).toHaveLength(2);
 });

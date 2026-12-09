@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Topic } from "./topics";
 import { buildQueue, FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type QueueInput } from "./queue";
 import { agentCard, ownerCard, t10, t7, t8, t9 } from "../test/cards_fixture";
 import { thread } from "../test/helpers";
@@ -91,4 +92,27 @@ describe("the queue", () => {
     const q = buildQueue(input({ drafts: ["pane:8"] }));
     expect(q.order).toContain("draft:pane:8");
   });
+});
+
+test("one topic header follows the last live recipient, even with a gone filer", () => {
+  const first = agentCard(t7);
+  const second = agentCard(t8);
+  const topic: Topic = {
+    id: "lake", created: first.created, title: "Stored", title_by: "auto",
+    sessions: [first, second].map(c => ({ ...c.from!, joined: c.created })),
+  };
+  const options = { topics: [topic], cards: [first, second], threads: [t7, t8] };
+  const headers = (q: ReturnType<typeof buildQueue>) => q.entries.filter(e => e.t === "group");
+  expect(headers(buildQueue(input(options)))).toMatchObject([{ cards: 2, title: t8.title, thread: t8 }]);
+  first.messages.push({ from: "owner", text: "yes", reached: true, at: "2027-01-01T00:00:00Z" });
+  const q = buildQueue(input(options));
+  expect(headers(q)).toMatchObject([{ cards: 2, title: t7.title, thread: t7, key: "thread:pane:7" }]);
+  expect(q.entries.find(e => e.t === "card" && e.card === second)).toMatchObject({ thread: t8 });
+  expect(q.bestForThread(t7.key)).toBe(first);
+  expect(headers(buildQueue(input({ ...options, sort: "workspace" })))).toHaveLength(1);
+  topic.title_by = "owner";
+  const gone = buildQueue(input({ ...options, threads: [t8] }));
+  expect(headers(gone)).toMatchObject([{ title: "Stored", thread: t8, gone: false, cards: 2 }]);
+  expect(gone.entries.find(e => e.t === "card" && e.card === first)).toMatchObject({ thread: null });
+  expect(headers(buildQueue(input({ ...options, threads: [] })))).toMatchObject([{ title: "Stored", key: null, gone: true }]);
 });
