@@ -11,7 +11,7 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, withPictures, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
-import { topicLeads, TopicStore, type Topic } from "./topics";
+import { topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
 import { inView, nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
@@ -27,7 +27,7 @@ import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace 
 import { SPIN_MS } from "./tui/spinner";
 import { readLaunched, type Launched } from "./launched";
 import { InputParser, type Event, type Mouse } from "./tui/input";
-import { diff, palette, render, shortModel, threadState, type Frame, type OpenCard, type View } from "./tui/render";
+import { diff, NAMING_HINT, palette, render, shortModel, threadState, type Frame, type OpenCard, type View } from "./tui/render";
 import { paint, selectedText, spans, wordAt, type Point, type Selection } from "./tui/select";
 
 export interface AppDeps {
@@ -67,6 +67,11 @@ export function threadLabel(t: Thread): string {
 const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
 
 /** The last message of the thread whose unfiled card is open, for that one opening. */
+/** One close /reopen can undo: cards (one, or a /seen batch), or a topic as it was closed. */
+type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
+/** How many closes /reopen can go back through. */
+const UNDO_DEPTH = 50;
+
 interface ThreadMessage {
   focus: Screen["focus"];
   path: string;
@@ -118,7 +123,12 @@ export class App {
   private lookSeq = 0;
   presets: PresetFile;
   private modelOverride: ModelChoice | null = null;
-  private lastClose: Card[] = [];
+  /** What /reopen undoes, the last close last. */
+  private closes: Closed[] = [];
+  /** Whether each thread waited when it was last seen, by thread key: a closed topic comes back when one of its sessions comes to wait. */
+  private wasWaiting = new Map<string, boolean>();
+  /** Closed topics seen to have something new, until the store has reopened them: topic id → when it was seen. */
+  private comeBack = new Map<string, number>();
   private presetsError: string | null = null;
   private launched = new Map<number, Launched>();
   private models = new Map<string, { size: number; model: string | null }>();
@@ -274,6 +284,7 @@ export class App {
     this.since = updateSince(this.since, this.threads, now);
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
     this.refreshTopicLeads();
+    this.checkComeBack();
     this.followSends();
     const oldKey = this.screen.openKey;
     this.screen.updateTopicKeys(this.queue());
@@ -533,6 +544,7 @@ export class App {
     const forLeads = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : undefined;
     this.archived = forLeads ?? [];
     this.refreshTopicLeads(true);
+    this.checkComeBack();
     if (this.screen.reading) {
       void this.refreshHistory(forLeads);
       void this.refreshThreadMessage();
@@ -593,6 +605,53 @@ export class App {
         // No wait in the tab. A competing writer wins and the next reload retries.
         try { this.topics[index] = this.topicStore.setAutoTitle(topic.id, title, 0); } catch {}
       }
+    }
+  }
+
+  /** A closed topic comes back when one of its live sessions comes to wait on you after the close: seen going
+   * from not waiting to waiting in this run, or waiting with Corgi's own time of its last change later than the
+   * close. A session already waiting when its topic was closed is not new, however long it goes on waiting, and
+   * a restart alone brings nothing back: a session first seen waiting counts only on Corgi's time. */
+  private checkComeBack() {
+    const now = this.now();
+    for (const t of this.threads) {
+      const waiting = isWaiting(t);
+      const topic = waiting ? topicForThread(t, this.topics).topic : undefined;
+      if (!topic?.closed_at) continue;
+      const closed = Date.parse(topic.closed_at);
+      const cameToWait = this.wasWaiting.get(t.key) === false && now >= closed;
+      const changedSince = t.changedAt !== null && t.changedAt > closed;
+      if (cameToWait || changedSince) this.comeBack.set(topic.id, now);
+    }
+    this.wasWaiting = new Map(this.threads.map(t => [t.key, isWaiting(t)]));
+    for (const [id, seen] of this.comeBack) {
+      const i = this.topics.findIndex(x => x.id === id);
+      const topic = this.topics[i];
+      // Gone, open already, or closed again since: nothing to do.
+      if (!topic?.closed_at || Date.parse(topic.closed_at) > seen) {
+        this.comeBack.delete(id);
+        continue;
+      }
+      try {
+        // No wait in the tab: a busy store is tried again with the next update.
+        this.topics[i] = this.topicStore.reopen(id, new Date(now), 0);
+        this.comeBack.delete(id);
+        this.status = `"${topicTitle(topic, this.leads.get(id))}" is back: a session of it waits on you`;
+      } catch (e) {
+        this.status = `a closed topic has something new and could not be reopened: ${(e as Error).message}`;
+      }
+    }
+  }
+
+  /** You wrote to `t`: its topic comes back if it was closed. Says what failed, and nothing else changes then. */
+  private reopenFor(t: Thread): string {
+    const topic = topicForThread(t, this.topics).topic;
+    if (!topic?.closed_at) return "";
+    try {
+      this.topicStore.reopen(topic.id, new Date(this.now()));
+      return "";
+    } catch (e) {
+      return ` · its topic could not be reopened: ${(e as Error).message}`;
     }
   }
 
@@ -658,6 +717,8 @@ export class App {
         let state = t ? threadState(t) : "no agent on it";
         if (trace) state = liveState(t, trace.at, trace.seen, now).label;
         else if (state === "waiting" && waitSince != null) state += " " + ago(now - waitSince);
+        if (topic.topic?.closed_at) state = "closed · " + state;
+        if (s.naming?.key === topic.key) open.naming = s.naming.editor;
         open.topic = { ...topic, state, history: w.history ?? [], reading: s.reading, stateOf: c => {
           const session = w.threadOf(c);
           return this.waitOf(c, session)?.label ?? (session ? threadState(session) : "thread gone");
@@ -699,6 +760,8 @@ export class App {
         ? [...q.entries, { t: "card", key: open.key, card: open.card, thread: null, group: "you", place: null }]
         : q.entries,
       helpScroll: s.helpScroll,
+      // A title typed from the list is drawn on the bottom line.
+      naming: !key && s.naming ? s.naming.editor : null,
       selected,
       open,
       now,
@@ -756,6 +819,7 @@ export class App {
   private hint(): string {
     const s = this.screen;
     const keys = "Ctrl+F view · Ctrl+R sort · Ctrl+V picture";
+    if (s.naming) return NAMING_HINT;
     if (s.openKey) {
       const c = s.openKey.startsWith(CARD) ? this.cards.find(x => CARD + x.id === s.openKey) : null;
       return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll · Esc back`;
@@ -774,9 +838,9 @@ export class App {
       ? "↑ ↓ move"
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
-        : sel.startsWith(TOPIC) ? "Enter open the topic"
+        : sel.startsWith(TOPIC) ? "Enter open the topic · Ctrl+N name it · Ctrl+D close it"
         : sel.startsWith("thread:")
-          ? `Enter open the topic · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))}`
+          ? `Enter open the topic · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))} · Ctrl+N name the topic · Ctrl+D close it`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"
             : sel.startsWith("shipped:")
@@ -968,6 +1032,10 @@ export class App {
         return this.goto(e.thread);
       case "pin":
         return this.pin(e.thread);
+      case "rename":
+        return this.renameTopic(e.topic, e.title);
+      case "close-topic":
+        return this.closeTopic(e.topic);
       case "picture":
         return this.openPicture(e.path);
       case "quit":
@@ -1000,6 +1068,7 @@ export class App {
     if (!t) return this.finish(key, fail("Gone", "its thread is gone; nothing was sent"), null);
     const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply, pictures }));
     if (!outcome.ok) return this.finish(key, outcome, null);
+    const reopened = this.reopenFor(t);
     // A card the owner opened whose first send failed already holds its first words' pictures: they are not stored twice.
     const own = card.origin === "owner" && !card.messages.some(m => m.from === "owner") ? card.pictures : [];
     const r = this.d.cards.say(id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve, pictures: pictures.filter(p => !own.includes(p)) });
@@ -1007,9 +1076,9 @@ export class App {
     this.loadCards();
     // The card closed with the send: the thread stays in the list as sent until it has finished with the words.
     if (resolve) this.traceSend(t, words, pictures.length);
-    const note = r.ok
+    const note = (r.ok
       ? `${resolve ? "sent and resolved" : "sent; waiting for its reply"} · ${outcome.reply}`
-      : `sent · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`;
+      : `sent · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`) + reopened;
     this.finish(key, { ok: true, reply: note }, this.nextAfter(card) ?? (resolve ? null : key));
   }
 
@@ -1049,12 +1118,13 @@ export class App {
       this.screen.rekey(key, CARD + card.id);
       return this.finish(CARD + card.id, outcome, null);
     }
+    const reopened = this.reopenFor(t);
     const r = this.d.cards.say(card.id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
     if (resolve) this.rememberClose(r);
     this.loadCards();
     if (resolve) this.traceSend(t, words, pictures.length);
     const next = source && !resolve ? CARD + card.id : this.nextAfter(null) ?? (resolve ? null : CARD + card.id);
-    this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}` }, next);
+    this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}${reopened}` }, next);
   }
 
   private finish(key: string, outcome: Outcome, next: string | null) {
@@ -1188,13 +1258,14 @@ export class App {
       if (!t) return this.finish(key, fail("Gone", `${p.title} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
       const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true, pictures }));
       if (!outcome.ok) return this.finish(key, outcome, null);
+      const reopened = this.reopenFor(t);
       const from = askerOf(t);
       this.d.cards.handTo(id, from, this.topicStore.filingId(from, new Date(this.now())));
       // Stored are only the pictures not yet on the card (a gone thread's answer's).
       const had = ownerPictures(card);
       this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures: pictures.filter(x => !had.includes(x)) });
       this.loadCards();
-      return this.finish(key, { ok: true, reply: `sent to ${t.title || t.key}; the card waits for its reply under it · ${outcome.reply}` }, this.nextAfter(null) ?? key);
+      return this.finish(key, { ok: true, reply: `sent to ${t.title || t.key}; the card waits for its reply under it · ${outcome.reply}${reopened}` }, this.nextAfter(null) ?? key);
     }
     if (p.kind === "new_thread") {
       if (!preset) return this.finish(key, fail("NoPreset", "a new thread needs a preset; nothing was started"), null);
@@ -1220,16 +1291,22 @@ export class App {
     if (!t) return this.finish(key, fail("Gone", `the thread that asked "${found.card.question}" is gone; nothing was sent`), null);
     const outcome = await this.deliverTo(t, cardMessage(found.card, p.text, { wantsReply: true, pictures }));
     if (!outcome.ok) return this.finish(key, outcome, null);
+    const reopened = this.reopenFor(t);
     this.d.cards.reopen(p.card);
     this.d.cards.say(p.card, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures });
     this.d.cards.note(id, `reopened "${found.card.question}" and sent your words to ${t.title || t.key}`);
     this.rememberClose(this.d.cards.resolve(id));
     this.loadCards();
-    this.finish(key, { ok: true, reply: `reopened the card and sent it to ${t.title || t.key}` }, CARD + p.card);
+    this.finish(key, { ok: true, reply: `reopened the card and sent it to ${t.title || t.key}${reopened}` }, CARD + p.card);
   }
 
   private rememberClose(r: ChangeResult) {
-    if (r.ok) this.lastClose = [r.card];
+    if (r.ok) this.remember({ cards: [r.card] });
+  }
+
+  private remember(c: Closed) {
+    this.closes.push(c);
+    if (this.closes.length > UNDO_DEPTH) this.closes.shift();
   }
 
   markSeen() {
@@ -1239,30 +1316,48 @@ export class App {
     const closed: Card[] = [];
     for (const c of this.d.cards.open().filter(eligible)) {
       const r = this.d.cards.closeWithNote(c.id, eligible, "marked as seen");
-      if (r.ok) {
-        closed.push(r.card);
-        this.lastClose = closed;
-      }
+      if (r.ok) closed.push(r.card);
     }
+    if (closed.length) this.remember({ cards: closed });
     this.loadCards();
     this.status = `marked ${closed.length} report${closed.length === 1 ? "" : "s"} as seen`;
   }
 
+  /** Undoes the last close not undone yet: a card, a /seen batch, or a topic. */
   undoClose() {
-    if (!this.lastClose.length) {
+    const last = this.closes.pop();
+    if (!last) {
       this.status = "nothing to reopen";
+      return;
+    }
+    if ("topic" in last) {
+      const current = this.topicStore.get(last.topic);
+      if (!current || current.closed_at !== last.closed_at) {
+        // It came back by itself, or was closed again since.
+        this.status = `the topic "${last.title}" is ${current && !current.closed_at ? "open already" : "not as you closed it any more"}; nothing changed`;
+        return;
+      }
+      try {
+        this.topicStore.reopen(last.topic, new Date(this.now()));
+      } catch (e) {
+        this.closes.push(last);
+        this.status = `could not reopen the topic: ${(e as Error).message}; try /reopen again`;
+        return;
+      }
+      this.loadCards();
+      this.status = `reopened the topic "${last.title}"`;
       return;
     }
     let count = 0, sent = false;
     const busy: Card[] = [];
-    for (const c of this.lastClose) {
+    for (const c of last.cards) {
       const r = this.d.cards.reopen(c.id, new Date(this.now()), c.resolved_at);
       if (r.ok) {
         count++;
         if (c.messages.some(m => m.reached)) sent = true;
       } else if (r.why === "busy") busy.push(c);
     }
-    this.lastClose = busy;
+    if (busy.length) this.closes.push({ cards: busy });
     this.loadCards();
     this.status = `reopened ${count} card${count === 1 ? "" : "s"}` + (sent ? " · your answer stays sent" : "")
       + (busy.length ? " · some cards are busy, try /reopen again" : "");
@@ -1373,6 +1468,73 @@ export class App {
       else this.screen.select(null);
     }
     this.status = "closed";
+    this.draw();
+  }
+
+  /** Who a topic with no file stands for: its live session, else the session that filed its cards. */
+  private askerOfTopic(content: NonNullable<ReturnType<Queue["topicAt"]>>) {
+    return content.lead ? askerOf(content.lead) : content.cards.find(c => c.from && c.party !== "dispatcher")?.from ?? null;
+  }
+
+  /** Ctrl+N's title, typed: it is yours from then on. A session with no topic file gets one. Nothing is sent. */
+  private renameTopic(key: string, title: string) {
+    const content = this.queue().topicAt(key);
+    const asker = content && !content.topic ? this.askerOfTopic(content) : null;
+    if (!content || (!content.topic && !asker)) {
+      this.status = "that topic is no longer listed; its name is as it was";
+      return this.draw();
+    }
+    try {
+      if (content.topic) this.topicStore.rename(content.topic.id, title);
+      else this.topicStore.renameFor(asker!, title, new Date(this.now()));
+    } catch (e) {
+      this.status = `could not name the topic: ${(e as Error).message}; its name is as it was`;
+      return this.draw();
+    }
+    this.loadCards();
+    this.status = `named the topic "${title}"`;
+    this.draw();
+  }
+
+  /** Ctrl+D on a topic: it leaves the list until it has something new. Nothing is sent, and no card changes. */
+  private closeTopic(key: string) {
+    const q = this.queue();
+    const content = q.topicAt(key);
+    const asker = content && !content.topic ? this.askerOfTopic(content) : null;
+    if (!content || (!content.topic && !asker)) {
+      this.status = "that topic is no longer listed; nothing was closed";
+      return this.draw();
+    }
+    if (!this.list) {
+      this.status = "the threads are not known yet; nothing was closed";
+      return this.draw();
+    }
+    const now = new Date(this.now());
+    let topic: Topic;
+    try {
+      topic = content.topic
+        ? this.topicStore.close(content.topic.id, this.threads, now)
+        : this.topicStore.closeFor(asker!, content.title, this.threads, now);
+    } catch (e) {
+      const why = (e as Error).message;
+      this.status = why === WAITING_ON_YOU
+        ? "not closed: a session waits on your answer in this topic; answer it first"
+        : `could not close the topic: ${why}`;
+      return this.draw();
+    }
+    this.remember({ topic: topic.id, closed_at: topic.closed_at!, title: content.title });
+    // The selected row may leave the list: the row that takes its place is selected.
+    const s = this.screen;
+    const sel = s.focus.kind === "list" ? s.focus.key : null;
+    const at = sel ? q.order.indexOf(sel) : -1;
+    const inside = s.focus.kind === "topic" && q.topicAt(s.focus.key)?.key === content.key;
+    this.loadCards();
+    if (inside) s.select(null);
+    else if (sel && s.focus.kind === "list" && s.focus.key === null && at >= 0) {
+      const order = this.world().queue.order;
+      s.select(order[Math.min(at, order.length - 1)] ?? null);
+    }
+    this.status = `closed "${content.title}" · it comes back when there is something new · /reopen undoes it`;
     this.draw();
   }
 

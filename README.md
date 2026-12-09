@@ -23,7 +23,8 @@ and may say what it blocks and attach pictures.
 The queue groups cards by topic, most pressing first. Enter on a topic opens its history, the cards
 that wait, the lead session's last message and an input. Enter on a card opens it in full. Press a
 digit to pick an option, or type an answer, and Enter sends it and resolves the card. The next card
-opens.
+opens. Ctrl+N names a topic, and Ctrl+D closes one you are done with for now: it leaves the list and
+comes back by itself when one of its sessions has something new for you, or when you write to it.
 
 ![An open topic: what was decided, the cards that wait, the session's last message and the input](docs/img/topic.png)
 

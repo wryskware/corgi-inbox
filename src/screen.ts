@@ -70,6 +70,10 @@ export type Effect =
   | { type: "goto"; thread: string }
   /** Pin the thread, or unpin it when it is pinned. */
   | { type: "pin"; thread: string }
+  /** Name a topic (by its key, `topic:ID` or `topic:~SESSION`): the title becomes yours. */
+  | { type: "rename"; topic: string; title: string }
+  /** Close a topic until it has something new. */
+  | { type: "close-topic"; topic: string }
   | { type: "picture"; path: string }
   | { type: "command"; command: Command; args: string }
   | { type: "quit" };
@@ -136,6 +140,8 @@ export class Screen {
   commandMatch = 0;
   private dismissed: string | null = null;
   helpScroll: number | null = null;
+  /** A topic's title being typed (Ctrl+N): its topic's key, and whether it was started inside the open topic. */
+  naming: { key: string; editor: Editor; inTopic: boolean } | null = null;
 
   commandMenu(w: World) {
     const parsed = parseCommand(this.bottom.text);
@@ -285,14 +291,64 @@ export class Screen {
       }
       return [];
     }
+    if (this.naming) return this.nameKey(e);
     const k = this.openKey;
     if (k) return this.cardKey(e, k, w);
     return this.listKey(e, w);
   }
 
+  /** Ctrl+N: the topic's title becomes an input holding it, the cursor at its end. */
+  private startNaming(row: string, w: World, inTopic: boolean): Effect[] {
+    const topic = w.queue.topicAt(row);
+    if (!topic) return [];
+    this.naming = { key: topic.key, editor: new Editor(topic.title), inTopic };
+    if (this.reading) this.reading.showInput = true;
+    this.note = "";
+    return [];
+  }
+
+  /** Keys while a title is typed: Enter keeps it, Esc leaves the old one; nothing else is reached. */
+  private nameKey(e: Key): Effect[] {
+    const n = this.naming!;
+    // A title is one line.
+    if ("text" in e) {
+      n.editor.insert(e.text.replace(/[\x00-\x1f\x7f]+/g, " "));
+      return [];
+    }
+    switch (e.name) {
+      case "esc":
+      case "ctrl-c":
+        this.naming = null;
+        this.note = "the topic's name is as it was";
+        return [];
+      case "enter": {
+        this.naming = null;
+        const title = n.editor.text.replace(/\s+/g, " ").trim();
+        if (!title) {
+          this.note = "an empty name keeps the old one";
+          return [];
+        }
+        return [{ type: "rename", topic: n.key, title }];
+      }
+      case "left":
+      case "right":
+      case "home":
+      case "end":
+      case "backspace":
+      case "delete":
+      case "ctrl-u":
+      case "ctrl-w":
+        n.editor.key(e);
+        return [];
+      default:
+        return [];
+    }
+  }
+
   /** A click: `hit` is what the screen drew at that place. */
   click(hit: string, w: World): Effect[] {
-    if (this.helpScroll !== null) return [];
+    // While a title is typed, Enter or Esc ends it first.
+    if (this.helpScroll !== null || this.naming) return [];
     if (hit === "head:view") return this.cycleView(w), [];
     if (hit === "head:sort") return this.cycleSort(), [];
     if (hit === "bottom") {
@@ -622,7 +678,14 @@ export class Screen {
         return sel?.startsWith(CARD) ? this.retag(sel.slice(CARD.length), w) : [];
       case "ctrl-d":
         if (sel?.startsWith(CARD)) return this.close(sel.slice(CARD.length), w, null);
+        // On a topic's line or a session's row: the topic.
+        if (sel && topicRow(sel)) {
+          const topic = w.queue.topicAt(sel);
+          return topic ? [{ type: "close-topic", topic: topic.key }] : [];
+        }
         return [];
+      case "ctrl-n":
+        return sel && topicRow(sel) ? this.startNaming(sel, w, false) : [];
       case "pgup":
       case "pgdn":
         this.follow = false;
@@ -719,6 +782,14 @@ export class Screen {
     if (isTopic && this.reading) {
       const topic = w.queue.topicAt(key)!;
       if (name === "esc") { this.leave(key, u); return []; }
+      if (name === "ctrl-n" || name === "ctrl-d") {
+        // Words or pictures in the input are yours to send or clear first.
+        if (!u.editor.empty || u.pictures.length) {
+          this.note = name === "ctrl-d" ? "nothing was closed: send or clear your words first" : "send or clear your words first, then Ctrl+N names the topic";
+          return [];
+        }
+        return name === "ctrl-n" ? this.startNaming(key, w, true) : [{ type: "close-topic", topic: topic.key }];
+      }
       if (!topic.lead || (u.editor.empty && !u.pictures.length)) {
         if (name === "enter") return this.actOnLine(this.reading.selected, key, w);
         if (name === "up" || name === "down") {

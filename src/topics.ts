@@ -36,6 +36,9 @@ function membership(topics: Topic[], asker: Asker, includeLeft = false) {
   return match;
 }
 
+/** Why a topic cannot be closed now. */
+export const WAITING_ON_YOU = "a live thread is waiting for an answer on this topic";
+
 export interface Placement {
   key: string;
   title: string;
@@ -295,19 +298,56 @@ export class TopicStore {
     return this.change(id, t => { if (t.title_by === "auto") t.title = title; }, waitMs);
   }
 
+  /** Refuses while a live session waits on an answer in `topic`, which may not be written yet. */
+  private refuseWhileWaiting(topic: Topic, live: Thread[]) {
+    if (!live.length) return;
+    const topics = [...this.list().filter(t => t.id !== topic.id), topic];
+    const waiting = new CardStore(this.state).open().some(c => !c.ships_unless && awaitsAnswer(c)
+      && threadFor(c, live) && topicForCard(c, topics).topic?.id === topic.id);
+    if (waiting) throw Error(WAITING_ON_YOU);
+  }
+
   close(id: string, live: Thread[] = [], now = new Date()): Topic {
     return this.change(id, t => {
-      if (live.length) {
-        const topics = this.list();
-        const waiting = new CardStore(this.state).open().some(c => !c.ships_unless && awaitsAnswer(c)
-          && threadFor(c, live) && topicForCard(c, topics).topic?.id === id);
-        if (waiting) throw Error("a live thread is waiting for an answer on this topic");
-      }
+      this.refuseWhileWaiting(t, live);
       t.closed_at ??= now.toISOString();
     });
   }
 
-  reopen(id: string, now = new Date()): Topic {
-    return this.change(id, t => reopen(t, now));
+  /** A change to the topic of a session that may have no file yet: the file is made with the change, in one
+   * write, and nothing is written when `edit` throws. A session already on a topic has it changed as it is. */
+  private editFor(asker: Asker, title: string, edit: (topic: Topic) => void, now: Date): Topic {
+    return this.locked(() => {
+      const topics = this.list();
+      const match = membership(topics.filter(t => !t.closed_at), asker) ?? membership(topics.filter(t => t.closed_at), asker);
+      let topic: Topic;
+      if (match) topic = match.topic;
+      else {
+        let id: string;
+        do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
+        const at = now.toISOString();
+        topic = { id, created: at, title, title_by: "auto", sessions: [{ ...asker, joined: at }] };
+      }
+      const before = match ? JSON.stringify(topic) : "";
+      edit(topic);
+      return before === JSON.stringify(topic) ? topic : this.write(topic);
+    });
+  }
+
+  /** Names the session's topic, making its file when it has none. */
+  renameFor(asker: Asker, title: string, now = new Date()): Topic {
+    return this.editFor(asker, title, t => { t.title = title; t.title_by = "owner"; }, now);
+  }
+
+  /** Closes the session's topic, making its file, closed, when it has none. `title` names a new file. */
+  closeFor(asker: Asker, title: string, live: Thread[] = [], now = new Date()): Topic {
+    return this.editFor(asker, title, t => {
+      this.refuseWhileWaiting(t, live);
+      t.closed_at ??= now.toISOString();
+    }, now);
+  }
+
+  reopen(id: string, now = new Date(), waitMs?: number): Topic {
+    return this.change(id, t => reopen(t, now), waitMs);
   }
 }

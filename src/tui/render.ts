@@ -57,9 +57,14 @@ export const kindColor: Record<string, Rgb> = {
 };
 const prioColor = (p: string): Rgb => (p === "high" ? palette.magenta : p === "low" ? palette.faint : palette.dim);
 
+/** The hint while a topic's title is typed (Ctrl+N). */
+export const NAMING_HINT = "Enter keep this name · Esc leave the name as it was · an empty name keeps the old one";
+
 /** The open card, with everything the screen shows on it. */
 export interface OpenCard {
   topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string };
+  /** The open topic's title as you type it (Ctrl+N), drawn in its head. */
+  naming?: Editor | null;
   fromTopic?: boolean;
   key: string;
   /** Null for a card the owner is writing to a thread, not yet filed. */
@@ -93,6 +98,8 @@ export interface OpenCard {
 export interface View {
   entries: Entry[];
   helpScroll?: number | null;
+  /** A topic's title as you type it from the list (Ctrl+N), drawn in place of the bottom line. */
+  naming?: Editor | null;
   /** The selected row in the list, when no card is open. */
   selected: string | null;
   open: OpenCard | null;
@@ -280,6 +287,7 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
   const right: string[] = [];
   // A thread you sent words to shows its live state, coloured, before the rest.
   const live = e.sent && e.thread ? liveState(e.thread, e.sent.at, e.sent.seen, v.now) : null;
+  if (e.closed) right.push("closed");
   if (e.pinned) right.push("pinned");
   if (e.thread) {
     if (!live) right.push(threadState(e.thread));
@@ -523,11 +531,21 @@ function topicRow(left: Seg[], right: string, cells: number, selected = false): 
   return segs;
 }
 
-function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNullable<OpenCard["topic"]>, inner: number, now: number) {
+/** Returns where the cursor goes while the title is typed. */
+function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNullable<OpenCard["topic"]>, inner: number, now: number): CardRows["cursor"] {
   const { add, para, blank } = out;
   const dim = { fg: palette.dim };
   const status = [topic.liveCount > 1 && `${topic.liveCount} sessions`, o.model, topic.state].filter(Boolean).join(" · ");
-  add(topicRow([[topic.title, { bold: true }]], status, inner));
+  let cursor: CardRows["cursor"] = null;
+  if (o.naming) {
+    // The title becomes an input: "name ›" and the title as typed, wrapped, the cursor in it.
+    const prompt = "name › ";
+    const pw = width(prompt);
+    o.naming.width = Math.max(4, inner - pw - 1);
+    const lay = o.naming.layout();
+    cursor = { row: out.rows.length + lay.cursor.row, x: pw + lay.cursor.x };
+    lay.rows.forEach((r, i) => add([[i === 0 ? prompt : " ".repeat(pw), { fg: palette.warm, bold: true }], [r, { bold: true }]]));
+  } else add(topicRow([[topic.title, { bold: true }]], status, inner));
   if (o.summary?.about) para([[o.summary.about, dim]]);
   if (topic.history.length || topic.cards.length) blank();
   // Words you sent have no kind of their own.
@@ -572,11 +590,14 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
     ];
     item("card:" + card.id, left, turn + " · " + ageOf(now, card.created));
   }
+  return cursor;
 }
 
 /** `clip`: in an open topic, the most rows of the session's last message to show (its end). */
 function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardRows {
   let message: number | undefined;
+  /** Where the cursor goes while the open topic's title is typed. */
+  let naming: CardRows["cursor"] = null;
   const out = rowWriter(inner);
   const { rows, add, blank, para, drawMarkdown, pictureRows } = out;
   const c = o.card;
@@ -586,12 +607,12 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
     const state = o.thread ? threadState(o.thread) : "thread gone";
     const summary = o.summary;
     if (o.topic) {
-      drawTopic(out, o, o.topic, inner, now);
+      naming = drawTopic(out, o, o.topic, inner, now);
       if (!o.thread) {
         blank();
         para([["no agent is on this topic", { fg: palette.dim }]]);
-        para([["↑ ↓ choose · Enter open · Esc back to the list", { fg: palette.dim }]]);
-        return { rows, cursor: null, message };
+        para([[o.naming ? NAMING_HINT : "↑ ↓ choose · Enter open · Ctrl+N name · Ctrl+D close the topic · Esc back to the list", { fg: palette.dim }]]);
+        return { rows, cursor: naming, message };
       }
     } else {
       para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
@@ -725,6 +746,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
     para([[`Esc back to your text · nothing is resent${o.thread ? " · Tab go to the thread" : ""}`, { fg: palette.dim }]]);
     return { rows, cursor, message };
   }
+  if (naming) cursor = naming;
   if (u.note) para([[u.note, { fg: palette.violet }]]);
   let hint = hintFor(o, choices.options.length);
   if (o.fromTopic) hint = hint.replace("back to the list", "back to the topic");
@@ -736,8 +758,9 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
 function hintFor(o: OpenCard, options: number): string {
   const u = o.ui;
   const p = o.proposals[u.proposal];
+  if (o.topic && o.naming) return NAMING_HINT;
   if (o.topic && u.editor.empty && !u.pictures.length)
-    return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Esc back to the list";
+    return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Ctrl+N name · Ctrl+D close the topic · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
@@ -881,53 +904,65 @@ export function render(v: View, w: number, h: number): Frame {
   bot.push({ text: rule });
   if (!v.open?.topic) {
     const b = v.bottom;
-    if (b.commands?.length) {
-      const selected = b.commandMatch ?? 0;
-      const count = Math.max(1, Math.min(6, Math.floor(h / 3)));
-      const first = Math.max(0, selected - count + 1);
-      b.commands.slice(first, first + count).forEach((item, i) => {
-        const sel = first + i === selected;
-        const bg = sel ? palette.selBg : palette.bg;
-        bot.push({ text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [item.label, { fg: palette.fg, bold: sel, bg }],
-          ["   " + item.description, { fg: palette.dim, bg }]], [], w, bg) });
-      });
-    }
-    if (b.matches.length) {
-      b.matches.slice(0, 4).forEach((t, i) => {
-        const sel = i === b.match;
-        const bg = sel ? palette.selBg : palette.bg;
-        bot.push({
-          text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [t.title, { fg: palette.fg, bold: sel, bg }], [`  ${t.workspace.name} · ${threadState(t)}`, { fg: palette.dim, bg }]], [], w, bg),
-        });
-      });
-      if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
-    }
-    // Pictures pasted into the bottom line, not sent yet: directly above it, drawn as a card's are.
-    (b.pictures ?? []).forEach((p, i) => {
-      for (const r of wrapSegs([["   picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], w, 11)) bot.push({ text: line(r, w), hit: `attached:bottom:${i}` });
-    });
-    const prompt = " + ";
-    const pw = width(prompt);
-    b.editor.width = Math.max(4, w - pw - 1);
-    if (b.editor.empty) {
-      bot.push({
-        text: line([[prompt, { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [w >= 72 ? "type to ask a question, send to a thread (@name), or start one" : w >= 44 ? "type to ask, @name a thread, or start one" : "type to ask", { fg: palette.faint }]], w),
-        hit: "bottom",
-        cursorX: b.focused ? pw : undefined,
-      });
+    if (v.naming) {
+      // A topic's title, typed from the list, in place of the bottom line.
+      const prompt = " name the topic › ";
+      const pw = width(prompt);
+      v.naming.width = Math.max(4, w - pw - 1);
+      const lay = v.naming.layout();
+      lay.rows.forEach((r, i) => bot.push({
+        text: line([[i === 0 ? prompt : " ".repeat(pw), { fg: palette.warm, bold: true }], [r, { fg: palette.fg, bold: true }]], w),
+        cursorX: i === lay.cursor.row ? pw + lay.cursor.x : undefined,
+      }));
     } else {
-      const lay = b.editor.layout();
-      const maxRows = Math.max(1, Math.floor(h / 4));
-      const first = Math.max(0, Math.min(lay.cursor.row - maxRows + 1, lay.rows.length - maxRows));
-      lay.rows.slice(first, first + maxRows).forEach((r, i) => {
-        const ri = first + i;
-        bot.push({
-          text: line([[ri === 0 ? prompt : " ".repeat(pw), { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [r, { fg: b.focused ? palette.fg : palette.dim }]], w),
-          hit: "bottom",
-          cursorX: b.focused && ri === lay.cursor.row ? pw + lay.cursor.x : undefined,
+      if (b.commands?.length) {
+        const selected = b.commandMatch ?? 0;
+        const count = Math.max(1, Math.min(6, Math.floor(h / 3)));
+        const first = Math.max(0, selected - count + 1);
+        b.commands.slice(first, first + count).forEach((item, i) => {
+          const sel = first + i === selected;
+          const bg = sel ? palette.selBg : palette.bg;
+          bot.push({ text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [item.label, { fg: palette.fg, bold: sel, bg }],
+            ["   " + item.description, { fg: palette.dim, bg }]], [], w, bg) });
         });
+      }
+      if (b.matches.length) {
+        b.matches.slice(0, 4).forEach((t, i) => {
+          const sel = i === b.match;
+          const bg = sel ? palette.selBg : palette.bg;
+          bot.push({
+            text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [t.title, { fg: palette.fg, bold: sel, bg }], [`  ${t.workspace.name} · ${threadState(t)}`, { fg: palette.dim, bg }]], [], w, bg),
+          });
+        });
+        if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
+      }
+      // Pictures pasted into the bottom line, not sent yet: directly above it, drawn as a card's are.
+      (b.pictures ?? []).forEach((p, i) => {
+        for (const r of wrapSegs([["   picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], w, 11)) bot.push({ text: line(r, w), hit: `attached:bottom:${i}` });
       });
-      if (b.addressed && !b.matches.length) bot.push({ text: line([["   no live thread's title matches", { fg: palette.warm }]], w) });
+      const prompt = " + ";
+      const pw = width(prompt);
+      b.editor.width = Math.max(4, w - pw - 1);
+      if (b.editor.empty) {
+        bot.push({
+          text: line([[prompt, { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [w >= 72 ? "type to ask a question, send to a thread (@name), or start one" : w >= 44 ? "type to ask, @name a thread, or start one" : "type to ask", { fg: palette.faint }]], w),
+          hit: "bottom",
+          cursorX: b.focused ? pw : undefined,
+        });
+      } else {
+        const lay = b.editor.layout();
+        const maxRows = Math.max(1, Math.floor(h / 4));
+        const first = Math.max(0, Math.min(lay.cursor.row - maxRows + 1, lay.rows.length - maxRows));
+        lay.rows.slice(first, first + maxRows).forEach((r, i) => {
+          const ri = first + i;
+          bot.push({
+            text: line([[ri === 0 ? prompt : " ".repeat(pw), { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [r, { fg: b.focused ? palette.fg : palette.dim }]], w),
+            hit: "bottom",
+            cursorX: b.focused && ri === lay.cursor.row ? pw + lay.cursor.x : undefined,
+          });
+        });
+        if (b.addressed && !b.matches.length) bot.push({ text: line([["   no live thread's title matches", { fg: palette.warm }]], w) });
+      }
     }
     bot.push({ text: rule });
     for (const r of wrapSegs([[" " + v.hint, { fg: palette.dim }]], w, 1)) bot.push({ text: line(r, w) });
