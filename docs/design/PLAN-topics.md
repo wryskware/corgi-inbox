@@ -74,7 +74,9 @@ topic gets worked on, and it can end, be replaced or be joined by another withou
   Corgi, be added later without touching topics.
 - **Closing a topic** takes it off the list and keeps it on disk. It opens again when one of its sessions
   files, or when you or the dispatcher reopen it. It cannot be closed while a live session waits on an
-  answer in it, as a card cannot.
+  answer in it, as a card cannot. A closed topic never hides an open card: the store can close a topic
+  from package 1 on, but the list shows every open card, and what closing hides (its idle sessions, its
+  sent traces) is built with the topic view, where the key for it is.
 
 ## The topic file
 
