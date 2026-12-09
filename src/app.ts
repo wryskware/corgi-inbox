@@ -462,7 +462,7 @@ export class App {
     this.cards = store.open();
     this.topics = this.topicStore.all();
     this.archived = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : [];
-    this.refreshTopicLeads();
+    this.refreshTopicLeads(true);
     try {
       this.count = store.count();
     } catch {}
@@ -508,9 +508,11 @@ export class App {
     }
   }
 
-  private refreshTopicLeads() {
+  /** The stored title is only a copy for when the session is gone, so it is written with the
+   * 15-second reload (`persist`), not on every thread update. */
+  private refreshTopicLeads(persist = false) {
     this.leads = topicLeads(this.topics, this.threads, [...this.cards, ...this.archived]);
-    if (!this.list) return; // Wait for session identities before persisting a pane’s title.
+    if (!persist || !this.list) return; // Wait for session identities before persisting a pane's title.
     for (const [index, topic] of this.topics.entries()) {
       const title = this.leads.get(topic.id)?.title.trim();
       if (title && !topic.closed_at && topic.title_by === "auto" && title !== topic.title) {

@@ -125,8 +125,8 @@ export function buildQueue(q: QueueInput): Queue {
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
   // Ctrl+F still selects a thread. A gone card can also select its topic by group key.
   const threadKey = keyFor(q.threads);
-  const inV = (c: Card) => !placeOf(c).topic?.closed_at
-    && (inView(c, q.view, threadKey) || ("thread" in q.view && q.view.thread === keyOf(c)));
+  // An open card always shows, whatever its topic's state: what closing a topic hides is decided with the topic view.
+  const inV = (c: Card) => inView(c, q.view, threadKey) || ("thread" in q.view && q.view.thread === keyOf(c));
   const visible = q.cards.filter(c => !c.ships_unless && inV(c));
   const waiting = visible.filter(waitsOnOwner);
   const entries: Entry[] = [];
@@ -148,7 +148,7 @@ export function buildQueue(q: QueueInput): Queue {
   const ordered = [...gs.filter(g => hasWaiting(g.cards)), ...gs.filter(g => !hasWaiting(g.cards))];
   const flat = q.sort === "priority" || q.sort === "kind" || q.sort === "age";
   const shownThreads = new Set<string>();
-  const viewThreads = q.threads.filter(t => !placements.get(t.key)?.topic?.closed_at && threadInView(t, q.view));
+  const viewThreads = q.threads.filter(t => threadInView(t, q.view));
   const viewKeys = new Set(viewThreads.map(t => t.key));
   const draftsLeft = new Set(q.drafts.filter(k => viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);

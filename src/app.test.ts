@@ -189,6 +189,9 @@ test("a resolved card can determine the lead after a restart, and the tab writes
   await ready(h);
   expect(h.app.queue().entries.find(e => e.t === "group")).toMatchObject({ title: "Lake", key: "thread:pane:7", cards: 1 });
   expect(h.app.queue().bestForThread("pane:7")?.id).toBe(newer.id);
+  // The stored copy of the title is written with the next reload of the cards, not on a thread update.
+  expect(topics.get(id)?.title).toBe("Initial");
+  h.app.loadCards();
   expect(topics.get(id)?.title).toBe("Lake");
   const path = join(topics.dir, id + ".json");
   const before = statSync(path, { bigint: true });

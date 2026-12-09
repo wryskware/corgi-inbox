@@ -590,7 +590,7 @@ export class CardStore {
     return this.list(this.openDir);
   }
 
-  /** Closed cards still record when a topic’s sessions filed or received words. */
+  /** Closed cards still record when a topic's sessions filed or received words. */
   archived(): Card[] {
     return [...this.list(this.resolvedDir), ...this.list(this.withdrawnDir)];
   }

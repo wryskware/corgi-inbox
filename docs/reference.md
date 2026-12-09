@@ -115,7 +115,7 @@ changed; a label line and a last line are added around them. The first answer on
 
 A topic holds a title, the sessions working on it and a history drawn from its cards. Each question
 or report still closes on its own. The first card a session files creates its topic. Further cards
-from that session, cards you open to it and cards the dispatcher hands to it carry the topic’s id.
+from that session, cards you open to it and cards the dispatcher hands to it carry the topic's id.
 An automatic title follows the live session that most recently filed a card or received your words.
 The topic keeps its last title when that session is gone. A title you set stays yours. The text output of `mine` and `show` includes the stored topic title.
 
@@ -131,7 +131,7 @@ place.
 
 - **The header** shows the view (everything, a workspace, or a thread), the sort, and the counts: open
   cards, how many are high, and the oldest one's age.
-- **A topic’s line** shows its title and its lead thread’s state. The model and effort come from the preset
+- **A topic's line** shows its title and its lead thread's state. The model and effort come from the preset
   for a thread Whistle started, or from a Claude or Antigravity transcript when available.
 - **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
   the question; the options with the agent's pick and its why; each picture's path; and the messages so

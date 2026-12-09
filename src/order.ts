@@ -4,7 +4,7 @@
 //! The queue supplies each card's topic key. Without topics the default,
 //! `groupKey`, works from the card alone (`provider:session` when the asker's
 //! conversation is known, else `pane:N`, `headless:N` or `cwd:PATH`). The screen
-//! may also use the live thread’s key for a session without a topic file.
+//! may also use the live thread's key for a session without a topic file.
 import type { Asker, Card } from "./cards";
 
 /** Ranks, best first. Only types are imported from cards.ts, which imports this file. */
