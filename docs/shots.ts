@@ -164,8 +164,34 @@ function seed(store: CardStore) {
       ],
     }),
   ).id;
+  // What the Checkout redesign topic has behind it: closed cards, oldest first.
+  const at = (minutes: number) => new Date(NOW - minutes * 60_000);
+  const past = (minutes: number, over: Partial<NewCard>) => store.file(base({ created: ago(minutes), from: asker(11), ...over })).id;
+  const answered = (minutes: number, over: Partial<NewCard>, answer: string) => {
+    const c = past(minutes, over);
+    store.say(c, answer, { reached: true, resolve: true }, at(minutes - 6));
+  };
+  answered(2900, { kind: "direction", question: "Should the checkout be one page, or three steps with a progress bar?" }, "three steps");
+  store.resolve(past(2600, { kind: "report", question: "The address form is done.\nIt validates as you type, and postcode lookups are cached for the session." }), at(2590));
+  answered(1500, { kind: "look", question: "Should the order summary sit to the right of the form or below it?" }, "to the right; below it on phones");
+  answered(1300, { kind: "direction", question: "Should guests be able to check out without an account?" }, "yes, and offer the account after the order");
+  store.resolve(past(420, { kind: "report", question: "The order review step is done and its tests pass.\nPayment is next." }), at(410));
+  const sent = past(190, { origin: "owner", party: "thread", question: "keep the old order summary behind the switch until the new one is reviewed" });
+  store.say(sent, "keep the old order summary behind the switch until the new one is reviewed", { reached: true, wantsReply: true }, at(190));
+  store.reply(sent, { text: "Done: the old summary stays behind `checkout.summary_v1`." }, asker(11), at(184));
+  store.resolve(sent, at(184));
   return id;
 }
+
+/** The last thing the Checkout redesign thread said, as its transcript holds it. */
+const LAST_MESSAGE = [
+  "The address form and the order review are done, and their tests pass.",
+  "",
+  "Payment is next. Two things wait on you before I can finish it:",
+  "",
+  "- the **empty-cart illustration**: both versions sit behind `cart.empty_art`",
+  "- dropping the **legacy coupons table** on staging",
+].join("\n");
 
 // ---- the tab, with a fake Corgi ----
 
@@ -179,10 +205,12 @@ function tab(columns: number, rows: number) {
   // One pinned thread: asleep, with no card, and still one key away.
   const pinned = THREADS.find(t => t.title === "Tablet layout")!;
   writePins(state, [{ session: `claude:s-${pinned.pane}`, key: `pane:${pinned.pane}`, title: pinned.title, seen: NOW }]);
+  const transcript = join(state, "checkout.jsonl");
+  writeFileSync(transcript, JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: LAST_MESSAGE }] } }) + "\n");
   const list = JSON.stringify({
     ok: true,
     result: {
-      panes: THREADS.map(t => ({ id: t.pane, tab: t.pane, workspace: t.ws, cwd: wsOf(t).cwd, dormant: t.dormant ?? false, agent: { provider: "claude", session: `s-${t.pane}`, name: t.title, state: t.status } })),
+      panes: THREADS.map(t => ({ id: t.pane, tab: t.pane, workspace: t.ws, cwd: wsOf(t).cwd, dormant: t.dormant ?? false, agent: { provider: "claude", session: `s-${t.pane}`, name: t.title, state: t.status, ...(t.pane === 11 ? { transcript } : {}) } })),
       workspaces: WORKSPACES,
       headless_sessions: [],
     },
@@ -396,6 +424,13 @@ await shot("conversation", 112, 34, async t => {
 });
 await shot("dispatcher", 112, 34, async t => {
   await openOn(t, t.ids.asked);
+});
+await shot("topic", 112, 30, async t => {
+  if (t.app.view().open) await t.keys(ESC);
+  for (let i = 0; i < 40; i++) await t.keys(UP);
+  await t.until(() => t.app.view().selected === "thread:pane:11");
+  await t.keys(ENTER);
+  for (let i = 0; i < 20 && !t.app.view().open?.lastMessage; i++) await t.keys("");
 });
 await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);

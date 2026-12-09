@@ -25,6 +25,8 @@ that wait, the lead session's last message and an input. Enter on a card opens i
 digit to pick an option, or type an answer, and Enter sends it and resolves the card. The next card
 opens.
 
+![An open topic: what was decided, the cards that wait, the session's last message and the input](docs/img/topic.png)
+
 ### Reports tell you what you would otherwise miss
 
 Not everything an agent has for you is a question. When work you are waiting on is done or has failed,
