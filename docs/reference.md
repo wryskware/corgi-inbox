@@ -35,6 +35,7 @@ whistle reply ID --stdin …   # the text from standard input
 whistle show ID [--json]     # one card, open or closed, with its messages
 whistle mine [--json]        # this thread's open cards, and whose turn each is
 whistle withdraw ID          # the question no longer matters
+whistle topic [ID] [--json]  # this thread's topic, or topic ID: read-only (see Topics)
 ```
 
 - `ask` prints the card's id. `whistle ask --help` and `whistle reply --help` list the fields.
@@ -206,6 +207,33 @@ Nothing starts by itself.
 - Inside a card or a topic, only Whistle's own command names are taken: any other `/word` goes to the agent
   as typed, and `//new …` sends a literal `/new …`. While the input begins with `/new`, the hint says what
   Enter will do.
+
+**What an agent reads of its topic.** `whistle topic [ID] [--json]` (and the native tool `whistle_topic`,
+with an optional `id`) prints a topic to the agent that runs it: its own topic by default, the one a
+card it filed now would land on (its open topic, else a closed one it is still on); with `ID`, that one.
+It is for a session started on a topic that existed before it, and for seeing what the user already
+answered there. In this order:
+
+- the title and id, and whether it is open or closed, since when;
+- the topic it was started from, when its file has `from`: that topic's title and id, and the card's id;
+- its sessions, oldest first: provider and session id, workspace, the session's title and its pane, the
+  folder, when it joined and left, and `(this is you)` on the caller's;
+- its open cards, oldest first: id, kind, whose turn it is (`the user's turn`, `your turn` on the caller's
+  own card, `its agent's turn` on another session's, `with the dispatcher`) and the first line, then a line
+  saying that `whistle show ID` prints one in full;
+- its recent history: the last 10 closed cards (resolved or withdrawn), oldest first by when they closed,
+  each with its id, kind, how and when it closed, its first line, and the user's last words on it, cut to
+  6 lines and 800 characters with a pointer to `whistle show ID`.
+
+A card is the topic's as everywhere else: by its `topic` field, else by who asked. A session on no topic
+yet gets one line saying so (its first card or report makes one), exit 0. An id that is not one is refused
+(exit 2), and an id with no topic file is an error (exit 1), both on stderr. It writes nothing: it makes no
+topic, takes no lock and changes no card, and it works with no `topics/` folder and on a state folder it
+cannot write. `--json` prints `{ "topic": null }` on no topic, else `{ "topic": Topic, "you": INDEX | null,
+"from": { "topic": { "id", "title" } | null, "card": ID | null } | null, "open": Card[], "history": [{
+"status": "resolved" | "withdrawn", "closed_at", "answer": TEXT | null, "card": Card }] }`: `topic` is the
+file as read (`Topic` in `src/topics.ts`), `you` the caller's index in `topic.sessions`, a `from` topic's
+`title` null when its file cannot be read, `open` as `mine --json` prints cards, and each `answer` whole.
 
 Topic writers take one short lock by creating `topics/.lock` exclusively. Readers skip the lock.
 A writer waits up to about a second and a half and may take over a lock older than ten seconds.
@@ -658,8 +686,8 @@ state, with `WHISTLE_STATE` pointing at the copy and `WHISTLE_READONLY=1`.
 
 ## Native tools for Codex and Antigravity
 
-`whistle mcp` serves `whistle_ask`, `whistle_report`, `whistle_reply`, `whistle_mine` and
-`whistle_withdraw` over stdio. Each line is one JSON-RPC message. The tools use the same inputs,
+`whistle mcp` serves `whistle_ask`, `whistle_report`, `whistle_reply`, `whistle_mine`,
+`whistle_withdraw` and `whistle_topic` over stdio. Each line is one JSON-RPC message. The tools use the same inputs,
 descriptions and card commands as the Claude mod. Command failures return the program's message
 in a tool result with `isError: true`.
 
@@ -678,7 +706,8 @@ quietly. The [setup instructions](../README.md#teach-your-agents) include both p
 
 The `whistle` mod for Claude Code ([`mod/`](../mod) in this repository) gives Claude threads native
 tools for cards: `whistle_ask`, `whistle_report`, `whistle_reply`, `whistle_mine` and
-`whistle_withdraw`. The rules for when to ask, when to report and when to reply sit in the tools' descriptions, so no project needs them in its agent
+`whistle_withdraw`, and the read-only `whistle_topic`, which prints the session's topic (see
+[Topics](#topics)). The rules for when to ask, when to report and when to reply sit in the tools' descriptions, so no project needs them in its agent
 rules. At the end of a turn it checks that a card which asked for a reply got one, and tells the agent
 once if not. Each tool runs this program with the session's own environment, so who is asking is still
 taken from the environment. The command line and the tab work without it. The mod's own

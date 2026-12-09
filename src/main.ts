@@ -35,7 +35,9 @@ whistle reply ID TEXT|--stdin         answer on a card this thread has (reply --
 whistle show ID [--json]              one card, open or closed, with its messages
 whistle withdraw ID                   the question no longer matters
 whistle mine [--json]                 this thread's open cards, and whose turn each is
-whistle mcp                           serve the five card tools over stdio
+whistle topic [ID] [--json]           this thread's topic, or topic ID: its sessions, open cards and recent
+                                      answers; read-only (topic --help; the native tool whistle_topic)
+whistle mcp                           serve the six card tools over stdio
 whistle hook prompt|stop --agent codex|antigravity   remember requested replies or check them at turn end
 whistle migrate --from DIR            move the corgi-inbox state folder DIR into Whistle's
 whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call

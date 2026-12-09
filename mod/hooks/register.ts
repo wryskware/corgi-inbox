@@ -1,8 +1,8 @@
 // whistle: Whistle's card commands as native tools for a Claude thread, and a
 // check at the end of a turn that a card which asked this thread for a reply got one.
 //
-// 1. `session.start` registers whistle_ask, whistle_report, whistle_reply, whistle_mine
-//    and whistle_withdraw; the rules for using them are in their descriptions. A
+// 1. `session.start` registers whistle_ask, whistle_report, whistle_reply, whistle_mine,
+//    whistle_withdraw and the read-only whistle_topic; the rules for using them are in their descriptions. A
 //    `tool.call` hook on each runs the `whistle` program (WHISTLE_EXE, else the one
 //    on PATH) with the session's environment, so the program still tells who asks.
 // 2. `prompt.submit` (the main conversation's prompts) notes each `[whistle card ID]`
@@ -29,6 +29,8 @@ import {
   REPLY_SCHEMA,
   REPORT_DESCRIPTION,
   REPORT_SCHEMA,
+  TOPIC_DESCRIPTION,
+  TOPIC_SCHEMA,
   WITHDRAW_DESCRIPTION,
   WITHDRAW_SCHEMA,
   callTool, cardsWantingReply, reminder, unanswered, type Ran, type ToolName,
@@ -149,6 +151,14 @@ export const register: Register = on => {
       title: 'Whistle withdraw',
       searchHint: 'take back a Whistle card for the user',
     })
+    await $.tool.register({
+      name: 'whistle_topic',
+      description: TOPIC_DESCRIPTION,
+      inputSchema: TOPIC_SCHEMA,
+      isReadOnly: true,
+      title: 'Whistle topic',
+      searchHint: "this session's Whistle topic: its open cards and the user's answers",
+    })
     return next(e)
   })
 
@@ -157,6 +167,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__whistle__whistle_reply' }, async ($, e) => handle($, 'whistle_reply', e)).catch(failed)
   on('tool.call', { tool: 'mcp__whistle__whistle_mine' }, async ($, e) => handle($, 'whistle_mine', e)).catch(failed)
   on('tool.call', { tool: 'mcp__whistle__whistle_withdraw' }, async ($, e) => handle($, 'whistle_withdraw', e)).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_topic' }, async ($, e) => handle($, 'whistle_topic', e)).catch(failed)
 
   // 2. A card's message that wants a reply: remember it until its turn has ended.
   on('prompt.submit', async ($, e, next) => {

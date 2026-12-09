@@ -351,3 +351,17 @@ test('whistle_ask and whistle_report pass an offered topic on as flags; an empty
     expect(text).toContain('a doc you wrote for whoever picks it up')
   }
 })
+
+test('whistle_topic runs `whistle topic`, with the id when one is given, and refuses an id that is a flag', async ($, on) => {
+  const { w } = world(on)
+  await start($)
+  expect(w.tools.whistle_topic?.description).toContain('existed before you')
+  expect(w.tools.whistle_topic?.description).toContain('what the user already answered')
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic' })
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: OTHER })
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: '' })
+  const bad = await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: '--json' })
+  expect(bad.deny).toContain('not a topic id')
+  expect(w.runs.map(r => r.argv.slice(1))).toEqual([['topic'], ['topic', OTHER], ['topic']])
+  expect(w.runs[0]?.env).toMatchObject(SESSION_ENV)
+})

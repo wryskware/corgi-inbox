@@ -26,6 +26,10 @@ the end of a turn that a card which asked for a reply got one.
   follow-up on the same topic is a reply; a new subject is a new ask.
 - **`whistle_mine`**: this thread's open cards and whose turn each is.
 - **`whistle_withdraw`**: takes back a card that no longer matters.
+- **`whistle_topic`**: read-only; prints the session's topic (or the one `id` names): its title,
+  sessions, open cards and whose turn each is, and its last closed cards with the user's answers. Its
+  description says when: the session was started on a topic that existed before it, or wants to see
+  what the user already answered there.
 - **The end-of-turn check**: when a card's message that wants a reply (its last line starts
   `(Reply on the card`) reaches the main conversation, the card is remembered. Once that turn has
   ended and the session is idle, the mod runs `whistle show ID --json`. If the card is still open and
@@ -65,9 +69,10 @@ with an error that says so.
 | `whistle_reply` | `whistle reply ID --stdin` | `id`, `text` (sent on standard input); `options`, `pick`, `why`, `pictures` |
 | `whistle_mine` | `whistle mine` | none |
 | `whistle_withdraw` | `whistle withdraw ID` | `id` |
+| `whistle_topic` | `whistle topic [ID]` | `id` (optional; left out, the session's own topic) |
 
 `whistle_ask`, `whistle_report` and `whistle_reply` are in the model's tool list from the start, so
-their rules are read before the first question or report; the other two load through tool search. The tools are listed as
+their rules are read before the first question or report; the other three load through tool search. The tools are listed as
 `mcp__whistle__<name>`.
 
 ## Develop

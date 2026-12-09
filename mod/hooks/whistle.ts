@@ -58,6 +58,11 @@ export const MINE_DESCRIPTION =
 export const WITHDRAW_DESCRIPTION =
   'Take back an open Whistle card this thread filed, once the question no longer matters or the user has answered it in this thread.'
 
+export const TOPIC_DESCRIPTION = `Read a topic in Whistle, the user's inbox. A topic is what your cards are filed on: it outlives the sessions that work on it. This prints its title and id, whether it is closed, the topic it was started from, its sessions (which one is you), its open cards and whose turn each is, and its recent history: the last 10 closed cards, each with the user's answer. It changes nothing.
+
+Use it when you were started on a topic that existed before you (your brief says so), to read what was asked and answered there before you go on; and to see what the user already answered on your topic before you ask again. With no id it is this session's own topic; a session that has filed nothing yet is on none. whistle_mine still lists only this thread's open cards.
+id: another topic's id, to read that topic instead.`
+
 const OPTION_ITEMS = { type: 'string', description: '"LABEL: what the user would see or get"' }
 
 const OFFER_PROPERTIES = {
@@ -112,6 +117,11 @@ export const REPORT_SCHEMA = {
 } as const
 
 export const MINE_SCHEMA = { type: 'object', properties: {} } as const
+
+export const TOPIC_SCHEMA = {
+  type: 'object',
+  properties: { id: { type: 'string', description: "A topic's id; leave it out for this session's own topic." } },
+} as const
 
 export const WITHDRAW_SCHEMA = {
   type: 'object',
@@ -195,12 +205,19 @@ export function reportArgs(input: ReportInput): string[] {
   return args
 }
 
+/** `whistle topic [ID]`: no id, or an empty one, is this session's own topic. The id is checked in `callTool`. */
+export function topicArgs(input: { id?: unknown }): string[] {
+  const id = str(input.id)?.trim()
+  return id ? ['topic', id] : ['topic']
+}
+
 export const tools = [
   { name: 'whistle_ask', description: ASK_DESCRIPTION, inputSchema: ASK_SCHEMA },
   { name: 'whistle_report', description: REPORT_DESCRIPTION, inputSchema: REPORT_SCHEMA },
   { name: 'whistle_reply', description: REPLY_DESCRIPTION, inputSchema: REPLY_SCHEMA },
   { name: 'whistle_mine', description: MINE_DESCRIPTION, inputSchema: MINE_SCHEMA },
   { name: 'whistle_withdraw', description: WITHDRAW_DESCRIPTION, inputSchema: WITHDRAW_SCHEMA },
+  { name: 'whistle_topic', description: TOPIC_DESCRIPTION, inputSchema: TOPIC_SCHEMA },
 ] as const
 
 export type ToolName = typeof tools[number]['name']
@@ -219,6 +236,11 @@ export async function callTool(run: RunWhistle, name: ToolName, input: Record<st
     }
     case 'whistle_mine':
       return run(['mine'])
+    case 'whistle_topic': {
+      const args = topicArgs(input)
+      if (args[1] !== undefined && !isCardId(args[1])) return { ok: false, error: `"${args[1]}" is not a topic id: leave id out for this session's own topic.` }
+      return run(args)
+    }
     case 'whistle_withdraw':
     case 'whistle_reply': {
       if (!isCardId(input.id)) return { ok: false, error: `"${String(input.id)}" is not a card id: \`whistle_mine\` lists this thread's open cards.` }

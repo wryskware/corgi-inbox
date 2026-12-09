@@ -1,4 +1,5 @@
-//! The writing side: `whistle ask`, `report`, `reply`, `show`, `mine` and `withdraw`,
+//! The writing side: `whistle ask`, `report`, `reply`, `show`, `mine` and `withdraw`, and the read-only
+//! `whistle topic` (in topic_cmd.ts),
 //! which any agent can run from its shell. Who is calling comes from the
 //! environment the command runs in (CORGI_PANE, Corgi's own list, the
 //! provider's session variable) and the working folder; the agent never types
@@ -20,6 +21,7 @@ import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
 import { CardStore, MAX_OFFER_BRIEF, MAX_OFFER_TITLE, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, currentChoices, headline, sameAsker, type Asker, type Card, type Where } from "./cards";
 import { TopicStore, topicForCard } from "./topics";
 import { ago } from "./threads";
+import { topicCommand } from "./topic_cmd";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
 function envSession(env: Record<string, string | undefined>, provider: string | null): string | null {
@@ -157,9 +159,9 @@ export interface CliIO {
   stdin?: () => Promise<string>;
 }
 
-export const CARD_COMMANDS = ["ask", "report", "reply", "show", "mine", "withdraw"] as const;
+export const CARD_COMMANDS = ["ask", "report", "reply", "show", "mine", "withdraw", "topic"] as const;
 
-/** Runs ask / report / reply / show / mine / withdraw; returns the exit code. */
+/** Runs ask / report / reply / show / mine / withdraw / topic; returns the exit code. */
 export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Promise<number> {
   const now = io.now ?? (() => new Date());
   if (cmd === "ask") {
@@ -246,6 +248,7 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
     }
     return 0;
   }
+  if (cmd === "topic") return topicCommand(argv, io, () => whoAsked(io.env, io.cwd, io.corgi), now().getTime());
   throw Error(`not a card command: ${cmd}`);
 }
 
