@@ -119,6 +119,29 @@ from that session, cards you open to it and cards the dispatcher hands to it car
 An automatic title follows the live session that most recently filed a card or received your words.
 The topic keeps its last title when that session is gone. A title you set stays yours. The text output of `mine` and `show` includes the stored topic title.
 
+**Naming a topic.** Ctrl+N on a topic's line, on any row that stands for one of its sessions, or inside
+the open topic while its input is empty, turns the title into an input that holds it. Enter keeps what
+you typed, Esc leaves the title as it was, and an empty title keeps the old one. A title you typed is
+yours: the session's own title no longer replaces it, in the list or in the topic. Naming the topic of
+a session that has no topic file makes the file. Nothing is sent, and no card changes.
+
+**Closing a topic.** Ctrl+D in the same places closes the topic: you are done with it for now. It leaves
+the list (see [Screen](#screen)), and its file, its cards and its history stay. Nothing is sent, and no
+card is filed, changed or moved. Ctrl+D is refused while a live session waits on your answer in the
+topic, and inside the topic while your words or pictures are in its input. Closing the topic of a
+session with no topic file makes the file, closed. `/reopen` undoes the close.
+
+**A closed topic comes back by itself**, and the tab records the time it came back:
+
+- when one of its sessions files a card or a report;
+- when you send words to one of its sessions from the tab;
+- when one of its sessions comes to wait on you after the close: the tab sees it go from not waiting to
+  waiting, or finds it waiting with Corgi's own time of its last change later than the close.
+
+A session that was already waiting when you closed its topic does not bring it back, however long it
+goes on waiting. A restart of the tab alone brings nothing back: a session found waiting at start counts
+as new only when Corgi's time says its state changed after the close.
+
 Topic writers take one short lock by creating `topics/.lock` exclusively. Readers skip the lock.
 A writer waits up to about a second and a half and may take over a lock older than ten seconds.
 If a topic cannot be recorded, the card is still filed. Whistle places it by the session that asked,
@@ -158,6 +181,11 @@ place.
   the session's header in the list says "words not sent" until you send or clear them.
 - A header above a row that stands for the same session (its last message, what you sent) is not a
   stop of its own for ↑ and ↓; a click on it opens the topic all the same.
+- **A closed topic** leaves the list: its header, its waiting session's line, its "you sent" line, its
+  pinned row, and its rows in the working and idle folds and its part in their counts. An open card of a
+  closed topic always shows, under its header, which says "closed" and still opens the topic; the counts
+  at the top do not change. The open topic's head says "closed" too. See [Topics](#topics) for when it
+  comes back.
 - **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
   with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
   yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of
@@ -219,7 +247,8 @@ In the list:
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
 | Ctrl+P | on a card: change its priority (your tag sticks; an agent never changes it); on a thread's row: pin or unpin the thread |
-| Ctrl+D | close the selected card; nothing is sent (see below for when it works) |
+| Ctrl+N | on a topic's line or a session's row: name the topic (Enter keeps the name, Esc leaves it as it was) |
+| Ctrl+D | on a card: close it; nothing is sent (see below for when it works). On a topic's line or a session's row: close the topic until it has something new |
 | PgUp PgDn | scroll the list |
 | Esc | clear the selection |
 | Ctrl+C | clear the bottom line; quit when it is empty |
@@ -241,6 +270,8 @@ In a topic, the view opens at the bottom with the input in sight.
 | Enter, with words or pictures | send a new card to the lead session and close it |
 | Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
 | Tab | go to the lead session's pane |
+| Ctrl+N, input empty | name the topic: the title becomes an input; Enter keeps it, Esc leaves it as it was |
+| Ctrl+D, input empty | close the topic and return to the list; with words or pictures typed it closes nothing |
 | PgUp PgDn or wheel | scroll the topic; going up also shows a cut last message whole |
 | Esc | return to the list and keep your input for this topic |
 
@@ -315,7 +346,7 @@ line, `//text` sends `/text` to the dispatcher. Local commands never call a mode
 | `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
 | `/new [PRESET] WORDS` | Open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
 | `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open. |
-| `/reopen` | Undo the last close in this tab session, including an entire `/seen` batch. An answer that reached a thread stays sent. |
+| `/reopen` | Undo the last close in this tab session: a card, an entire `/seen` batch, or a topic. Again, it undoes the close before that. An answer that reached a thread stays sent. A topic that came back by itself or was closed again since is left as it is. |
 | `/filter [WORKSPACE\|THREAD]` | Filter by a workspace name or thread title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything. |
 | `/sort [KEY]` | Set the sort to `thread`, `priority`, `kind`, `age` or `workspace`. Tab completes keys. With no argument, cycle as Ctrl+R does. |
 | `/presets` | Create the presets file from the built-ins if it is missing. Open it in `$VISUAL`, falling back to `$EDITOR`, or show the path if neither is set. On return, reload the list. An invalid file shows the reason and uses the built-ins. |

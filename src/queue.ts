@@ -31,6 +31,8 @@ export type Entry =
       sent?: { at: number; seen: boolean };
       /** The thread is pinned. */
       pinned?: boolean;
+      /** Its topic is closed: it shows only for its open cards. */
+      closed?: boolean;
     }
   | { t: "card"; key: string; card: Card; group: string; thread: Thread | null; place: string | null }
   | { t: "draft"; key: string; thread: Thread }
@@ -157,9 +159,11 @@ export function buildQueue(q: QueueInput): Queue {
     return topic ? topicTitle(topic, leads.get(topic.id)) : t.title || t.key;
   };
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
+  // A closed topic's sessions leave the list: their waiting lines, sent traces, pinned rows and fold rows.
+  const closed = (t: Thread) => !!placements.get(t.key)?.topic?.closed_at;
   // Ctrl+F still selects a thread. A gone card can also select its topic by group key.
   const threadKey = keyFor(q.threads);
-  // An open card always shows, whatever its topic's state: what closing a topic hides is decided with the topic view.
+  // An open card always shows, whatever its topic's state: closing a topic hides only the rows of its sessions.
   const inV = (c: Card) => inView(c, q.view, threadKey) || ("thread" in q.view && q.view.thread === keyOf(c));
   const visible = q.cards.filter(c => !c.ships_unless && inV(c));
   const waiting = visible.filter(waitsOnOwner);
@@ -186,7 +190,7 @@ export function buildQueue(q: QueueInput): Queue {
   const viewKeys = new Set(viewThreads.map(t => t.key));
   const draftsLeft = new Set(q.drafts.filter(k => viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
-  const traces = new Map((q.traces ?? []).filter(x => viewKeys.has(x.thread)).map(x => [x.thread, x]));
+  const traces = new Map((q.traces ?? []).filter(x => viewKeys.has(x.thread) && !closed(byKey.get(x.thread)!)).map(x => [x.thread, x]));
   /** Threads whose trace line went under their own group's header. */
   const traced = new Set<string>();
   const sentLine = (x: QueueTrace, t: Thread) => {
@@ -216,6 +220,7 @@ export function buildQueue(q: QueueInput): Queue {
         noCard: false,
         ...(tr ? { sent: { at: tr.at, seen: tr.seen } } : {}),
         ...(pinned(t) ? { pinned: true } : {}),
+        ...(topic?.closed_at ? { closed: true } : {}),
       });
       if (t && tr) sentLine(tr, t);
     }
@@ -253,7 +258,7 @@ export function buildQueue(q: QueueInput): Queue {
   }
 
   // Threads that wait on the owner but filed no card, and threads with a card being written.
-  const noCard = waitingThreads(viewThreads, q.since).filter(t => !shownThreads.has(t.key));
+  const noCard = waitingThreads(viewThreads, q.since).filter(t => !shownThreads.has(t.key) && !closed(t));
   for (const t of noCard) {
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
@@ -301,7 +306,7 @@ export function buildQueue(q: QueueInput): Queue {
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
   const about = (t: Thread) => q.summary(t)?.about ?? "";
   // Pinned threads that would be folded away get a block of their own above the folds, which do not count them.
-  const pins = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t) && pinned(t));
+  const pins = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t) && pinned(t) && !closed(t));
   if (pins.length) {
     push({ t: "gap" });
     push({ t: "heading", text: "pinned" });
@@ -310,7 +315,7 @@ export function buildQueue(q: QueueInput): Queue {
       push({ t: "pinned", key: `thread:${t.key}`, thread: t, about: about(t) });
     }
   }
-  const rest = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t));
+  const rest = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t) && !closed(t));
   const working = rest.filter(isActive),
     quiet = rest.filter(t => !isActive(t));
   const items = [
