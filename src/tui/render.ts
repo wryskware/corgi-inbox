@@ -1,11 +1,17 @@
 //! The screen as text lines, a pure function of the view. Dark ground,
-//! indigo / violet / cyan / magenta accents, one warm accent for the tags
-//! that wait on an answer (question, approval).
-import { GO_KEY, type RouterBox } from "../router_box";
-import type { Choice } from "../router";
-import type { Tag, Thread } from "../threads";
-import { SHIPPED_DAYS, type Card } from "../cards";
-import { LATER_KEY, type DecisionMode, type Draft } from "../decision_box";
+//! indigo / violet / cyan / magenta accents, one warm accent for what waits
+//! on an answer. The queue is the screen: threads are the groups, cards the
+//! lines, and the open card shows everything, wrapped and never cut.
+import { currentChoices, type Card, type Message } from "../cards";
+import type { Preset, PresetFile } from "../presets";
+import type { Shown } from "../proposals";
+import type { Entry } from "../queue";
+import type { CardUi } from "../screen";
+import { ago, isWaiting, type Thread } from "../threads";
+import { layout, pad, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
+
+export { width, truncate, pad, wrap };
+export type { Style };
 
 export const palette = {
   bg: [14, 12, 28],
@@ -19,38 +25,9 @@ export const palette = {
   warm: [255, 180, 84],
   selBg: [32, 27, 62],
 } as const;
-type Rgb = readonly [number, number, number];
-
-export interface Style {
-  fg?: Rgb;
-  bg?: Rgb;
-  bold?: boolean;
-}
-type Seg = [string, Style?];
 
 const fgc = (c: Rgb) => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
 const bgc = (c: Rgb) => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
-
-export function width(s: string): number {
-  return Bun.stringWidth(s);
-}
-export function truncate(s: string, w: number): string {
-  if (w <= 0) return "";
-  if (width(s) <= w) return s;
-  let out = "",
-    used = 0;
-  for (const ch of s) {
-    const cw = width(ch);
-    if (used + cw > w - 1) break;
-    out += ch;
-    used += cw;
-  }
-  return out + "…";
-}
-export function pad(s: string, w: number): string {
-  const t = truncate(s, w);
-  return t + " ".repeat(Math.max(0, w - width(t)));
-}
 
 /** One screen line: segments clipped to `w`, padded with the line's background. */
 function line(segs: Seg[], w: number, bg: Rgb = palette.bg): string {
@@ -65,451 +42,696 @@ function line(segs: Seg[], w: number, bg: Rgb = palette.bg): string {
   return out + bgc(bg) + "\x1b[22m" + " ".repeat(Math.max(0, w - used)) + "\x1b[0m";
 }
 
-export interface NeedRow {
-  thread: Thread;
-  tag: Tag;
-  waited: string;
-  summary: string;
-}
-export interface OtherRow {
-  thread: Thread;
-  about: string;
-}
-/** The one decision on screen. */
-export interface DecisionView {
-  card: Card;
-  waited: string;
-  /** Where it came from: workspace, title, pane. */
-  from: string;
-  /** Whether the asking thread is live, gone, or not known yet. */
-  thread: "live" | "gone" | "unknown";
-  focused: boolean;
-  draft: Draft;
-  mode: DecisionMode;
-  note: string;
-}
-export interface ShippedRow {
-  /** `card:<id>`: the row key. */
-  key: string;
-  card: Card;
-  waited: string;
-  from: string;
-}
-export interface View {
-  box: RouterBox;
-  needs: NeedRow[];
-  /** Threads that do not wait but are doing something (working, blocked). */
-  others: OtherRow[];
-  /** Idle, done and asleep threads: one fold line, listed under it only when open. */
-  quiet?: OtherRow[];
-  quietOpen?: boolean;
-  selected: string | null;
-  scroll: number;
-  status: string;
-  connected: boolean;
-  /** Which part takes typing. */
-  focus?: "decision" | "router";
-  decision?: DecisionView | null;
-  /** Open cards that wait on the owner (ships-unless ones are not counted). */
-  decisionsOpen?: number;
-  shipped?: ShippedRow[];
-  /** The daily count, for the status line. */
-  count?: string;
-}
-/** The key of the quiet threads' fold line: Enter or a click opens or closes it. */
-export const QUIET_KEY = "fold:quiet";
+const segsWidth = (segs: Seg[]) => segs.reduce((n, [t]) => n + width(t), 0);
 
-/** The selectable rows, top to bottom, as `render` lays them out. */
-export function listOrder(v: View): string[] {
-  const quiet = v.quiet ?? [];
-  return [
-    ...(v.shipped ?? []).map(r => r.key),
-    ...v.needs.map(n => n.thread.key),
-    ...v.others.map(o => o.thread.key),
-    ...(quiet.length ? [QUIET_KEY] : []),
-    ...(v.quietOpen ? quiet.map(o => o.thread.key) : []),
-  ];
-}
-
-export interface Frame {
-  lines: string[];
-  /** Screen row → thread key, for clicks. */
-  rows: Map<number, string>;
-  /** Where the terminal cursor goes, or null to hide it. */
-  cursor: { x: number; y: number } | null;
-  /** The scroll that keeps the selection visible. */
-  scroll: number;
-}
-
-const tagColor: Record<Tag, Rgb> = {
-  approval: palette.warm,
-  question: palette.warm,
-  blocked: palette.magenta,
-  done: palette.cyan,
-};
-
-function place(t: Thread) {
-  return `${t.workspace.name} · ${t.title || (t.pane !== null ? `pane ${t.pane}` : t.key)}`;
-}
-
-function choiceLabel(c: Choice) {
-  return c.kind === "thread" ? place(c.thread) : `New thread in ${c.workspace.name}`;
-}
-
-/** An editable line's text clipped to `avail` cells around the cursor. */
-function inputLine(text: string, cursor: number, avail: number): { shown: string; cursorX: number } {
-  const before = text.slice(0, cursor).replace(/\n/g, "⏎");
-  const after = text.slice(cursor).replace(/\n/g, "⏎");
-  let shown = before + after,
-    cursorX = width(before);
-  if (cursorX > avail - 1) {
-    let cut = before;
-    while (width(cut) > avail - 2) cut = cut.slice(1);
-    shown = "…" + cut + after;
-    cursorX = width(cut) + 1;
-  }
-  return { shown, cursorX };
-}
-
-/** Words wrapped to `w` cells, at most `max` lines (the last one cut with …). */
-export function wrap(text: string, w: number, max: number): string[] {
-  const out: string[] = [];
-  let cur = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const next = cur ? `${cur} ${word}` : word;
-    if (width(next) <= w || !cur) cur = next;
-    else {
-      out.push(cur);
-      cur = word;
-    }
-  }
-  if (cur) out.push(cur);
-  if (out.length > max) {
-    const rest = out.slice(max - 1).join(" ");
-    out.length = max - 1;
-    out.push(truncate(rest + " …", w).replace(/ …$/, "…"));
-  }
-  return out.map(l => truncate(l, w));
-}
-
-const kindColor: Record<Card["kind"], Rgb> = {
+export const kindColor: Record<string, Rgb> = {
   approval: palette.warm,
   chore: palette.warm,
   direction: palette.violet,
   look: palette.cyan,
 };
+const prioColor = (p: string): Rgb => (p === "high" ? palette.magenta : p === "low" ? palette.faint : palette.dim);
 
-/** The Decisions section: one card in full. Returns its lines and, when it
- * takes typing, where the cursor goes (as a line index within the section). */
-function decisionBlock(v: View, w: number): { lines: string[]; keys: Map<number, string>; cursor: { x: number; y: number } | null } {
-  const out: string[] = [];
-  /** Line index → click key, for lines that are more than "the section". */
-  const keys = new Map<number, string>();
-  const d = v.decision;
-  const open = v.decisionsOpen ?? 0;
-  const head: Seg[] = [[" DECISIONS ", { fg: palette.warm, bold: true }], [String(open), { fg: palette.dim }]];
-  if (!d) {
-    out.push(line([...head, ["   nothing to decide", { fg: palette.faint }]], w));
-    out.push(line([], w));
-    return { lines: out, keys, cursor: null };
-  }
-  const it = d.card,
-    m = d.mode;
-  const inner = Math.max(10, w - 4);
-  out.push(
-    line(
-      [
-        ...head,
-        ["   " + it.kind, { fg: kindColor[it.kind], bold: true }],
-        [` · waited ${d.waited} · from ${d.from}`, { fg: palette.dim }],
-        ...(d.thread === "gone" ? ([[" · thread gone", { fg: palette.warm, bold: true }]] as Seg[]) : []),
-      ],
-      w,
-    ),
-  );
-  if (it.objected_at && it.pick)
-    out.push(line([[`   you objected to what it shipped (${it.pick.label}); your answer goes as an objection`, { fg: palette.warm }]], w));
-  for (const l of wrap(it.question, inner, 3)) out.push(line([["   " + l, { fg: palette.fg, bold: true }]], w));
-  if (it.blocks) out.push(line([["   blocks: ", { fg: palette.magenta }], [it.blocks, { fg: palette.fg }]], w));
-  const labelW = Math.min(14, Math.max(...it.options.map(o => width(o.label)), 1));
-  it.options.forEach((o, i) => {
-    const chosen = d.draft.pick === i;
-    const agents = it.pick?.label === o.label;
-    const bg = chosen ? palette.selBg : palette.bg;
-    out.push(
-      line(
-        [
-          [chosen ? " ▸ " : "   ", { fg: palette.magenta, bold: true, bg }],
-          [`${i + 1}  `, { fg: palette.dim, bg }],
-          [pad(o.label, labelW) + "  ", { fg: chosen ? palette.magenta : palette.violet, bold: true, bg }],
-          [o.line, { fg: palette.fg, bold: chosen, bg }],
-          ...(agents ? ([["   ◆ agent's pick", { fg: palette.warm, bg }]] as Seg[]) : []),
-        ],
-        w,
-        bg,
-      ),
-    );
-  });
-  if (it.pick) out.push(line([[`   ◆ ${it.pick.label}: ${it.pick.why}`, { fg: palette.dim }]], w));
-  // Each picture's whole path, wrapped rather than cut; a click opens it in Corgi's image view.
-  it.pictures.forEach((p, i) => {
-    const label = "   picture ";
-    const room = Math.max(8, w - width(label) - 1);
-    const parts: string[] = [];
-    let cur = "";
-    for (const ch of p) {
-      if (width(cur + ch) > room) {
-        parts.push(cur);
-        cur = "";
-      }
-      cur += ch;
-    }
-    parts.push(cur);
-    parts.forEach((part, j) => {
-      keys.set(out.length, `picture:${i}`);
-      out.push(line([[j === 0 ? label : " ".repeat(width(label)), { fg: palette.dim }], [part, { fg: palette.cyan }]], w));
-    });
-  });
-  if (it.pictures.length) out.push(line([["   click a picture to open it in Corgi's image view", { fg: palette.faint }]], w));
-  // The answer line.
-  const prompt = " ❯ ";
-  const chip = d.draft.pick !== null && it.options[d.draft.pick] ? `[${it.options[d.draft.pick].label}] ` : "";
-  let cursor: { x: number; y: number } | null = null;
-  if (!d.focused) {
-    out.push(line([[prompt, { fg: palette.faint }], [chip + (d.draft.text || "Tab to answer"), { fg: palette.faint }]], w));
-  } else {
-    const avail = Math.max(1, w - width(prompt) - width(chip) - 1);
-    const { shown, cursorX } = inputLine(d.draft.text, d.draft.cursor, avail);
-    const empty = !chip && !d.draft.text;
-    const placeholder = it.options.length ? `1–${it.options.length} picks · or type an answer` : "type an answer";
-    out.push(
-      line(
-        [
-          [prompt, { fg: palette.warm, bold: true }],
-          [chip, { fg: palette.magenta, bold: true }],
-          empty ? [placeholder, { fg: palette.faint }] : [shown, { fg: palette.fg }],
-        ],
-        w,
-      ),
-    );
-    if (m.kind === "edit") cursor = { x: width(prompt) + width(chip) + (empty ? 0 : cursorX), y: out.length - 1 };
-  }
-  const hint = (s: string, c: Rgb = palette.dim, bold = false) => out.push(line([["   " + s, { fg: c, bold }]], w));
-  const later = LATER_KEY === "tab" ? "Tab" : LATER_KEY;
-  if (m.kind === "sending") hint("sending…");
-  else if (m.kind === "failed") {
-    hint("✗ " + m.outcome.message, palette.warm, true);
-    hint("Esc back to the answer · nothing is resent");
-  } else if (d.focused) {
-    if (d.note) hint(d.note, palette.violet);
-    hint(
-      d.thread === "gone"
-        ? `the thread is gone: Enter hands the answer to the router box · ${later} later · Esc leave`
-        : `${it.options.length ? "digit pick · " : ""}type an answer · Enter send · ${later} later · Esc leave`,
-    );
-  } else if (d.note) hint(d.note, palette.violet);
-  out.push(line([], w));
-  return { lines: out, keys, cursor };
+/** The open card, with everything the screen shows on it. */
+export interface OpenCard {
+  key: string;
+  /** Null for a card the owner is writing to a thread, not yet filed. */
+  card: Card | null;
+  thread: Thread | null;
+  /** live: its thread runs; gone: it does not; unknown: the threads are not read yet; dispatcher: an owner's card with the dispatcher. */
+  threadState: "live" | "gone" | "unknown" | "dispatcher";
+  /** Where the words go, for an unfiled card. */
+  toTitle: string;
+  ui: CardUi;
+  proposals: Shown[];
+  presets: PresetFile;
+  presetFor: (index: number, p: Shown) => Preset | null;
+  /** How long the dispatcher has been looking, in ms, or null. */
+  looking: number | null;
+  /** The escalate model's short name, for the hint. */
+  escalate: string;
+  /** Name the thread in the card's head (the list is not grouped by thread, so no header above says it). */
+  showPlace: boolean;
 }
+
+export interface View {
+  entries: Entry[];
+  /** The selected row in the list, when no card is open. */
+  selected: string | null;
+  open: OpenCard | null;
+  now: number;
+  /** Card id → when its dispatcher call started (ms). */
+  looking: Map<string, number>;
+  /** Row keys with an unsent draft. */
+  drafted: Set<string>;
+  /** A thread's model and effort, when known. */
+  modelOf: (t: Thread) => string | null;
+  viewLabel: string;
+  sortLabel: string;
+  counts: { open: number; high: number; oldest: number | null };
+  bottom: { editor: Editor; focused: boolean; matches: Thread[]; match: number; addressed: boolean };
+  hint: string;
+  status: string;
+  connected: boolean;
+  scroll: number;
+  /** Keep the focus in view (off after the owner scrolls by hand). */
+  follow: boolean;
+}
+
+export interface Hit {
+  x0: number;
+  x1: number;
+  key: string;
+}
+
+export interface Frame {
+  lines: string[];
+  /** Screen row → what was drawn there, for clicks. */
+  hits: Map<number, Hit[]>;
+  /** Where the terminal cursor goes, or null to hide it. */
+  cursor: { x: number; y: number } | null;
+  /** The list's scroll as drawn. */
+  scroll: number;
+  /** The rows the open card takes on screen, for the wheel. */
+  card: { y0: number; y1: number } | null;
+}
+
+/** "claude-sonnet-5-5", "medium" → "Sonnet med". */
+export function shortModel(model: string | undefined, effort?: string): string {
+  if (!model) return "";
+  const fam = /(opus|sonnet|haiku|fable|sol|astra)/i.exec(model)?.[1];
+  const name = fam ? fam[0].toUpperCase() + fam.slice(1).toLowerCase() : model;
+  const e = effort === "medium" ? "med" : effort;
+  return e ? `${name} ${e}` : name;
+}
+
+export function threadState(t: Thread): string {
+  if (t.needsInput) return "needs input";
+  if (t.dormant) return "asleep";
+  if (t.status === "working" || t.status === "blocked") return t.status;
+  if (isWaiting(t)) return "waiting";
+  return t.status || "idle";
+}
+
+// ---- the list ----
+
+interface BodyLine {
+  text: string;
+  /** The row's key: what a click on it means, and what the focus follows. */
+  key: string | null;
+  hits?: Hit[];
+  /** The cursor, when this line holds it. */
+  cursorX?: number;
+}
+
+const ageOf = (now: number, iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? ago(now - t) : "";
+};
+
+/** A row with text on the left and a short note at the right edge; the left is shortened, never the right. */
+function row(left: Seg[], right: Seg[], w: number, bg: Rgb): string {
+  const rw = segsWidth(right);
+  const room = w - rw - 1;
+  const out: Seg[] = [];
+  let used = 0;
+  for (const [t, st] of left) {
+    if (used >= room) break;
+    const s = truncate(t, room - used);
+    out.push([s, st]);
+    used += width(s);
+  }
+  if (rw && w - used - rw >= 1) out.push([" ".repeat(w - used - rw), { bg }], ...right);
+  return line(out, w, bg);
+}
+
+function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string {
+  const c = e.card;
+  const sel = v.selected === e.key;
+  const bg = sel ? palette.selBg : palette.bg;
+  const theirs = c.turn === "agent" && c.party === "thread";
+  const own = c.party === "dispatcher" || !c.from;
+  const lookingSince = v.looking.get(c.id);
+  const left: Seg[] = [[sel ? " ▌ " : "   ", { fg: palette.magenta, bg }]];
+  if (own) {
+    const state =
+      lookingSince !== undefined
+        ? `looking ${Math.max(0, Math.round((v.now - lookingSince) / 1000))} s`
+        : c.turn === "dispatcher"
+          ? "no answer"
+          : c.messages.some(m => m.from === "dispatcher")
+            ? "answered"
+            : "yours";
+    left.push(["you    · ", { fg: palette.dim, bg }], [pad(state, 11), { fg: lookingSince !== undefined ? palette.cyan : palette.violet, bg }]);
+  } else {
+    left.push([pad(c.priority, 6), { fg: theirs ? palette.faint : prioColor(c.priority), bold: c.priority === "high" && !theirs, bg }]);
+    left.push([" · ", { fg: palette.faint, bg }]);
+    left.push([pad(c.kind ?? "", 11), { fg: theirs ? palette.faint : kindColor[c.kind ?? ""] ?? palette.dim, bg }]);
+  }
+  if (e.place) left.push([pad(e.place, Math.min(22, Math.max(10, Math.floor(w * 0.22)))) + " ", { fg: palette.dim, bg }]);
+  if (theirs) left.push(["waiting for its reply · ", { fg: palette.faint, bg }]);
+  if (v.drafted.has(e.key)) left.push(["✎ ", { fg: palette.warm, bg }]);
+  left.push([c.question, { fg: theirs ? palette.faint : palette.fg, bold: sel, bg }]);
+  return row(left, [[ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]], w, bg);
+}
+
+function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): string {
+  const sel = e.key !== null && v.selected === e.key;
+  const bg = sel ? palette.selBg : palette.bg;
+  const right: string[] = [];
+  if (e.thread) {
+    right.push(threadState(e.thread));
+    const m = v.modelOf(e.thread);
+    if (m) right.push(m);
+  } else if (e.gone) right.push("thread gone");
+  if (e.noCard) right.push("filed no card");
+  else right.push(`${e.cards} card${e.cards === 1 ? "" : "s"}`);
+  const title = e.workspace ? `${e.workspace} · ${e.title}` : e.title;
+  return row(
+    [
+      [sel ? "▌" : " ", { fg: palette.magenta, bg }],
+      [title, { fg: e.gone ? palette.dim : palette.fg, bold: true, bg }],
+    ],
+    [[right.join(" · ") + " ", { fg: e.gone ? palette.warm : palette.dim, bg }]],
+    w,
+    bg,
+  );
+}
+
+function threadRow(e: Extract<Entry, { t: "other" }>, v: View, w: number): string {
+  const sel = v.selected === e.key;
+  const bg = sel ? palette.selBg : palette.bg;
+  const st = threadState(e.thread);
+  const m = v.modelOf(e.thread);
+  return row(
+    [
+      [sel ? " ▌ " : "   ", { fg: palette.indigo, bg }],
+      [pad(st, 10), { fg: st === "working" ? palette.cyan : palette.faint, bg }],
+      [e.thread.title || e.thread.key, { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
+      [m ? ` · ${m}` : "", { fg: palette.faint, bg }],
+      [e.about ? `  ${e.about}` : "", { fg: palette.faint, bg }],
+    ],
+    [],
+    w,
+    bg,
+  );
+}
+
+function foldsLine(e: Extract<Entry, { t: "folds" }>, v: View, w: number, folds: { [k: string]: boolean }): BodyLine[] {
+  // Each fold is its own target; they share a line while they fit and wrap when they do not.
+  const out: BodyLine[] = [];
+  let segs: Seg[] = [[" "]],
+    hits: Hit[] = [],
+    used = 1;
+  for (const it of e.items) {
+    const sel = v.selected === it.key;
+    const label = `${folds[it.key] ? "▾" : "▸"} ${it.n} ${it.label}`;
+    const lw = width(label);
+    if (used > 1 && used + 4 + lw > w) {
+      out.push({ text: line(segs, w), key: hits[0]?.key ?? null, hits });
+      segs = [[" "]];
+      hits = [];
+      used = 1;
+    }
+    if (used > 1) {
+      segs.push(["    "]);
+      used += 4;
+    }
+    hits.push({ x0: used, x1: used + lw, key: it.key });
+    segs.push([label, { fg: sel ? palette.fg : palette.dim, bold: sel, bg: sel ? palette.selBg : palette.bg }]);
+    used += lw;
+  }
+  out.push({ text: line(segs, w), key: hits[0]?.key ?? null, hits });
+  // The focus follows the selected fold's own line.
+  for (const l of out) {
+    const s = l.hits?.find(h => h.key === v.selected);
+    if (s) l.key = s.key;
+  }
+  return out;
+}
+
+// ---- the open card ----
+
+interface CardRows {
+  rows: { segs: Seg[]; hit?: string }[];
+  /** Index in `rows` of the input's first row, and the cursor. */
+  cursor: { row: number; x: number } | null;
+}
+
+const label = (m: Message) => (m.from === "owner" ? "you" : m.from === "agent" ? "agent" : m.from === "dispatcher" ? "dispatcher" : "note");
+const labelColor: Record<string, Rgb> = { owner: palette.warm, agent: palette.cyan, dispatcher: palette.violet, note: palette.dim };
+
+function cardRows(o: OpenCard, inner: number, now: number): CardRows {
+  const rows: CardRows["rows"] = [];
+  const add = (segs: Seg[], hit?: string) => rows.push({ segs, hit });
+  const blank = () => add([]);
+  const para = (segs: Seg[], hang = 0, hit?: string) => {
+    for (const r of wrapSegs(segs, inner, hang)) add(r, hit);
+  };
+  const c = o.card;
+  const u = o.ui;
+  const pictures = (paths: string[], start: number) =>
+    paths.forEach((p, i) => para([["picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], 8, `picture:${o.key}:${start + i}`));
+
+  // The head.
+  if (!c) {
+    para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
+  } else if (c.party === "dispatcher" || !c.from) {
+    para([["you asked", { fg: palette.warm, bold: true }], [` · ${ageOf(now, c.created)}`, { fg: palette.dim }]]);
+  } else {
+    const head: Seg[] = [];
+    if (c.origin === "owner") head.push(["you", { fg: palette.warm, bold: true }], [" · to", { fg: palette.dim }]);
+    else head.push([c.priority.toUpperCase(), { fg: prioColor(c.priority), bold: true }], [" · ", { fg: palette.faint }], [c.kind ?? "", { fg: kindColor[c.kind ?? ""] ?? palette.dim }]);
+    if (o.showPlace || c.origin === "owner") head.push([` · ${o.thread?.title || c.from.title || "its thread"}`, { fg: palette.dim }]);
+    head.push([` · ${ageOf(now, c.created)}`, { fg: palette.dim }]);
+    if (o.threadState === "gone") head.push([" · thread gone", { fg: palette.warm, bold: true }]);
+    if (c.blocks) head.push([" · blocks: ", { fg: palette.magenta }], [c.blocks, { fg: palette.fg }]);
+    para(head, 2);
+    if (c.objected_at && c.pick) para([[`you objected to what it shipped (${c.pick.label}); your words go as an objection`, { fg: palette.warm }]]);
+  }
+
+  const choices = c ? currentChoices(c) : { options: [], pick: null };
+  const choicesFromCard = !!c && choices.options === c.options;
+  const optionRows = () => {
+    const labelW = Math.min(16, Math.max(1, ...choices.options.map(x => width(x.label))));
+    choices.options.forEach((opt, i) => {
+      const chosen = u.pick === i;
+      const agents = choices.pick?.label === opt.label;
+      para(
+        [
+          [chosen ? "▸ " : "  ", { fg: palette.magenta, bold: true }],
+          [`${i + 1}  `, { fg: palette.dim }],
+          [opt.label.padEnd(labelW - (width(opt.label) - opt.label.length)) + "  ", { fg: chosen ? palette.magenta : palette.violet, bold: true }],
+          [opt.line, { fg: palette.fg, bold: chosen }],
+          [agents ? "   (agent's pick)" : "", { fg: palette.warm }],
+        ],
+        5 + labelW + 2,
+        `option:${i}`,
+      );
+      if (agents && choices.pick?.why) para([[" ".repeat(5 + labelW + 2) + "why: " + choices.pick.why, { fg: palette.dim }]], 5 + labelW + 7);
+    });
+  };
+
+  // The question, its options and pictures.
+  if (c && c.origin === "agent") {
+    blank();
+    para([[c.question, { fg: palette.fg, bold: true }]]);
+    if (choicesFromCard && choices.options.length) {
+      blank();
+      optionRows();
+    }
+    if (c.pictures.length) {
+      blank();
+      pictures(c.pictures, 0);
+    }
+  }
+
+  // The back-and-forth.
+  if (c) {
+    const msgs = [...c.messages];
+    const lines: { m: Message; text: string }[] = [];
+    if (c.origin === "owner") {
+      // The owner's first words are the question; a first message that repeats them is the record of their send.
+      const first = msgs[0];
+      if (first && first.from === "owner" && first.text === c.question) lines.push({ m: msgs.shift()!, text: c.question });
+      else lines.push({ m: { at: c.created, from: "owner", text: c.question }, text: c.question });
+    }
+    for (const m of msgs) lines.push({ m, text: m.text });
+    if (lines.length) blank();
+    const hasDisp = lines.some(l => l.m.from === "dispatcher");
+    const lw = hasDisp ? 12 : 7;
+    let pic = c.pictures.length;
+    lines.forEach(({ m, text }, i) => {
+      if (i > 0 && (m.from === "dispatcher" || lines[i - 1].m.from === "dispatcher")) blank();
+      const extra: string[] = [];
+      if (m.from === "owner" && m.sent_to) extra.push(`sent to ${m.sent_to}`);
+      if (m.from === "owner" && m.reached === false && c.origin === "agent" && m.sent_to !== undefined) extra.push("did not reach it");
+      if (m.from === "owner" && m.wants_reply) extra.push("reply wanted");
+      const textRows = wrap(text, inner - lw);
+      const sub = m.from === "dispatcher" ? shortModel(m.model, m.effort) : "";
+      textRows.forEach((t, j) => {
+        const lab = j === 0 ? label(m) : j === 1 ? sub : "";
+        add([
+          [pad(lab, lw), { fg: j === 0 ? labelColor[m.from] : palette.faint, bold: j === 0 }],
+          [t, { fg: m.from === "note" ? palette.dim : palette.fg }],
+        ]);
+      });
+      if (textRows.length === 1 && sub) add([[pad(sub, lw), { fg: palette.faint }]]);
+      if (extra.length) para([[" ".repeat(lw) + extra.join(" · "), { fg: palette.faint }]], lw);
+      if (m.pictures?.length) {
+        pictures(m.pictures, pic);
+        pic += m.pictures.length;
+      }
+    });
+    if (!choicesFromCard && choices.options.length) {
+      blank();
+      optionRows();
+    }
+    if (c.turn === "agent" && c.party === "thread") para([["waiting for its reply", { fg: palette.faint }]]);
+  }
+
+  // The dispatcher's proposals.
+  if (o.proposals.length) {
+    blank();
+    o.proposals.forEach((p, i) => {
+      const sel = i === u.proposal;
+      const segs: Seg[] = [[sel ? "▸ " : "  ", { fg: palette.magenta, bold: true }]];
+      if (p.kind === "new_thread") {
+        const preset = o.presetFor(i, p);
+        segs.push([`Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
+        segs.push([`  ‹ ${preset?.name ?? "no preset"} ›`, { fg: palette.magenta, bold: sel }]);
+      } else if (p.kind === "forward") segs.push([`Send to ${p.title}`, { fg: palette.fg, bold: sel }]);
+      else segs.push([`Reopen "${p.question || p.card}" and send it there`, { fg: palette.fg, bold: sel }]);
+      if (p.reason) segs.push([`   ${p.reason}`, { fg: palette.dim }]);
+      para(segs, 2, `proposal:${i}`);
+      if (sel && p.kind === "new_thread") {
+        // What starts, exactly, before anything does.
+        const preset = o.presetFor(i, p);
+        const what = preset ? `${preset.model}, effort ${preset.effort}${preset.agent === "claude" ? "" : ` (${preset.agent})`}` : "no preset: nothing can start";
+        para([["    " + what + (p.workspace.cwd ? ` · in ${p.workspace.cwd}` : ""), { fg: palette.faint }]], 4, `proposal:${i}`);
+      }
+      if (sel && (!p.verbatim || c?.party === "thread")) {
+        para([["    " + (p.verbatim ? "sends your words: " : "sends the dispatcher's words: "), { fg: palette.faint }], [p.text, { fg: palette.dim }]], 4, `proposal:${i}`);
+      }
+    });
+  }
+
+  if (o.looking !== null) {
+    blank();
+    para([[`looking… ${Math.round(o.looking / 1000)} s`, { fg: palette.cyan, bold: true }], ["  Esc cancels", { fg: palette.dim }]]);
+  }
+
+  // The input.
+  blank();
+  let cursor: CardRows["cursor"] = null;
+  const m = u.mode;
+  if (m.kind === "confirm") {
+    const p = o.proposals[m.index];
+    para([["This exact text goes, in the dispatcher's words:", { fg: palette.warm, bold: true }]]);
+    if (p) for (const r of wrap(p.text, inner - 2)) add([["  " + r, { fg: palette.fg }]]);
+    blank();
+    para([["Enter send it · Esc back", { fg: palette.dim }]]);
+    return { rows, cursor };
+  }
+  if (u.pick !== null && choices.options[u.pick]) {
+    const opt = choices.options[u.pick];
+    para([[`picked ${u.pick + 1}: `, { fg: palette.dim }], [opt.label, { fg: palette.magenta, bold: true }], [opt.line ? ` ${opt.line}` : "", { fg: palette.fg }], ["  (Backspace drops it)", { fg: palette.faint }]], 2);
+  }
+  const prompt = "> ";
+  const pw = width(prompt);
+  const ed = u.editor;
+  ed.width = Math.max(4, inner - pw - 1);
+  const placeholder =
+    o.threadState === "dispatcher" || o.proposals.length
+      ? o.proposals.length
+        ? "type to talk to the dispatcher, or Enter takes the highlighted proposal"
+        : "type to talk to the dispatcher"
+      : o.threadState === "gone"
+        ? "type your answer; the dispatcher proposes where it goes"
+        : choices.options.length
+          ? `1–${choices.options.length} picks · or type an answer`
+          : "type an answer";
+  if (ed.empty) {
+    if (m.kind === "edit") cursor = { row: rows.length, x: pw };
+    para([[prompt, { fg: palette.warm, bold: true }], [placeholder, { fg: palette.faint }]], pw);
+  } else {
+    const lay = ed.layout();
+    if (m.kind === "edit") cursor = { row: rows.length + lay.cursor.row, x: pw + lay.cursor.x };
+    lay.rows.forEach((r, i) => add([[i === 0 ? prompt : " ".repeat(pw), { fg: palette.warm, bold: true }], [r, { fg: m.kind === "edit" ? palette.fg : palette.dim }]]));
+  }
+  blank();
+
+  // What happened, and the keys.
+  if (m.kind === "sending") para([["sending…", { fg: palette.cyan }]]);
+  else if (m.kind === "failed") {
+    para([["✗ " + m.outcome.message, { fg: palette.warm, bold: true }]], 2);
+    para([[`Esc back to your text · nothing is resent${o.thread ? " · Tab go to the thread" : ""}`, { fg: palette.dim }]]);
+    return { rows, cursor };
+  }
+  if (u.note) para([[u.note, { fg: palette.violet }]]);
+  para([[hintFor(o, choices.options.length), { fg: palette.dim }]]);
+  return { rows, cursor };
+}
+
+function hintFor(o: OpenCard, options: number): string {
+  const u = o.ui;
+  const p = o.proposals[u.proposal];
+  if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Ctrl+J new line · Esc back to the list";
+  if (o.proposals.length) {
+    const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
+    const presets = p?.kind === "new_thread" ? ` · ← → preset: ${o.presets.presets.map(x => x.name).join(", ")}` : "";
+    return `Enter ${verb}${presets} · ↑ ↓ choose · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
+  }
+  if (o.threadState === "dispatcher")
+    return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
+  if (o.threadState === "gone") return "the thread is gone: Enter asks the dispatcher where your answer should go · Ctrl+D close · Esc back to the list";
+  const pick = options ? "digit pick · " : "";
+  return `${pick}Enter send and resolve · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread · Esc back to the list`;
+}
+
+/** The open card in its box, at most `maxH` lines; a taller card scrolls inside itself, newest part showing. */
+function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] {
+  const inner = Math.max(8, w - 5);
+  const { rows, cursor } = cardRows(o, inner, now);
+  const room = Math.max(1, maxH - 2);
+  let start = 0,
+    end = rows.length;
+  let above = false,
+    below = false;
+  if (rows.length > room) {
+    const win = Math.max(1, room - 2);
+    const maxScroll = rows.length - win;
+    const scroll = Math.min(o.ui.scroll, maxScroll);
+    o.ui.scroll = scroll;
+    start = rows.length - win - scroll;
+    end = start + win;
+    above = start > 0;
+    below = end < rows.length;
+  } else o.ui.scroll = 0;
+  const border = palette.indigo;
+  const out: BodyLine[] = [];
+  const key = o.key;
+  out.push({ text: line([[" ┌" + "─".repeat(Math.max(0, w - 3)) + "┐", { fg: border }]], w), key });
+  const framed = (segs: Seg[], hit?: string, cursorX?: number) => {
+    const body = line(segs, inner);
+    out.push({
+      text: line([[" │ ", { fg: border }]], 3).replace(/\x1b\[0m$/, "") + body.replace(/\x1b\[0m$/, "") + line([[" │", { fg: border }]], 2),
+      key,
+      hits: hit ? [{ x0: 0, x1: w, key: hit }] : [{ x0: 0, x1: w, key: `in:${key}` }],
+      cursorX: cursorX === undefined ? undefined : 3 + cursorX,
+    });
+  };
+  if (above) framed([[`↑ ${start} more line${start === 1 ? "" : "s"} above · PgUp`, { fg: palette.faint }]]);
+  for (let i = start; i < end; i++) framed(rows[i].segs, rows[i].hit, cursor && cursor.row === i ? cursor.x : undefined);
+  if (below) framed([[`↓ ${rows.length - end} more below · PgDn`, { fg: palette.faint }]]);
+  out.push({ text: line([[" └" + "─".repeat(Math.max(0, w - 3)) + "┘", { fg: border }]], w), key });
+  return out;
+}
+
+// ---- the whole screen ----
 
 export function render(v: View, w: number, h: number): Frame {
   const lines: string[] = [];
-  const rows = new Map<number, string>();
-  const box = v.box,
-    m = box.mode;
-  // Router line.
-  const prompt = " ❯ ";
-  const avail = Math.max(1, w - width(prompt) - 1);
-  // Keep the cursor in view on a long line.
-  const { shown, cursorX } = inputLine(box.text, box.cursor, avail);
-  const routerFocused = v.focus !== "decision" || m.kind !== "edit";
-  const placeholder = box.text ? null : "type a message; Enter proposes where it goes";
-  lines.push(
-    line(
-      [
-        [prompt, { fg: routerFocused ? palette.magenta : palette.faint, bold: true }],
-        placeholder ? [placeholder, { fg: palette.faint }] : [shown, { fg: palette.fg }],
-      ],
-      w,
-    ),
-  );
-  let cursor = m.kind === "edit" && routerFocused ? { x: width(prompt) + cursorX, y: 0 } : null;
+  const hits = new Map<number, Hit[]>();
+  let cursor: Frame["cursor"] = null;
 
-  // The router's own block.
-  const hint = (s: string) => line([["   " + s, { fg: palette.dim }]], w);
-  if (m.kind === "edit") {
-    const onCard = v.selected?.startsWith("card:");
-    const back = v.decision && v.focus !== "decision" ? "Tab decisions · " : "";
-    lines.push(
-      hint(
-        box.note
-          ? box.note
-          : !routerFocused
-            ? "Esc leaves the decision to type a message here"
-            : onCard
-            ? `Enter object to the selected pick · ${back}↑↓ move · Esc unselect`
-            : `${back}Enter route · ↑↓ pick a thread · Enter or click: go to it · Ctrl+C quit`,
-      ),
-    );
-  } else if (m.kind === "routing") {
-    lines.push(hint("finding the thread… (Esc cancels)"));
-  } else if (m.kind === "choose") {
-    lines.push(line([["   Send to:", { fg: palette.violet, bold: true }]], w));
-    m.choices.forEach((c, i) => {
-      const sel = i === m.index;
-      const bg = sel ? palette.selBg : palette.bg;
-      lines.push(
-        line(
-          [
-            [sel ? "   ▸ " : "     ", { fg: palette.magenta, bg }],
-            [pad(choiceLabel(c), Math.min(48, Math.floor(w * 0.45))), { fg: c.kind === "new" ? palette.cyan : palette.fg, bold: sel, bg }],
-            ["  " + (c.reason || "") + (c.kind === "new" && c.better ? "  (fits better)" : ""), { fg: palette.dim, bg }],
-          ],
-          w,
-          bg,
-        ),
-      );
-    });
-    lines.push(hint(`Enter send · ${GO_KEY === "tab" ? "Tab" : GO_KEY} go there without sending · ↑↓ choose · Esc cancel`));
-  } else if (m.kind === "sending") {
-    lines.push(hint(`sending to ${choiceLabel(m.choice)}…`));
-  } else if (m.kind === "failed") {
-    lines.push(line([["   ✗ " + m.outcome.message, { fg: palette.warm, bold: true }]], w));
-    lines.push(
-      hint(
-        m.choice.kind === "thread"
-          ? "Tab go to the thread · Esc back to the text · nothing is resent"
-          : "Esc back to the text · nothing is resent",
-      ),
-    );
-  }
-  lines.push(line([], w));
-
-  // Decisions: one card in full.
-  if (v.decision !== undefined) {
-    const blk = decisionBlock(v, w);
-    const at = lines.length;
-    blk.lines.forEach((l, i) => {
-      rows.set(at + i, blk.keys.get(i) ?? "decision");
-      lines.push(l);
-    });
-    if (blk.cursor) cursor = { x: blk.cursor.x, y: at + blk.cursor.y };
-  }
-
-  // Lists, scrolled to keep the selection in view.
-  const body: { text: string; key: string | null }[] = [];
-  const header = (label: string, n: number, c: Rgb) =>
-    body.push({ text: line([[` ${label} `, { fg: c, bold: true }], [String(n), { fg: palette.dim }]], w), key: null });
-  const tagW = 9,
-    placeW = Math.max(16, Math.min(44, Math.floor(w * 0.34))),
-    waitW = 5;
-  const shipped = v.shipped ?? [];
-  if (shipped.length) {
-    body.push({
-      text: line([[" SHIPPED WITHOUT YOU ", { fg: palette.cyan, bold: true }], [String(shipped.length), { fg: palette.dim }], [`   select one and press Enter to object · each leaves after ${SHIPPED_DAYS} days`, { fg: palette.faint }]], w),
-      key: null,
-    });
-    for (const r of shipped) {
-      const sel = r.key === v.selected;
-      const bg = sel ? palette.selBg : palette.bg;
-      const pick = r.card.pick ? r.card.options.find(o => o.label === r.card.pick!.label) : undefined;
-      body.push({
-        key: r.key,
-        text: line(
-          [
-            [sel ? " ▌ " : "   ", { fg: palette.cyan, bg }],
-            [pad(r.card.kind, tagW), { fg: kindColor[r.card.kind], bg }],
-            [pad(r.from, placeW), { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
-            [truncate(r.waited, waitW).padStart(waitW), { fg: palette.dim, bg }],
-            ["  " + r.card.question, { fg: palette.fg, bg }],
-            [`  → ${r.card.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`, { fg: palette.cyan, bg }],
-          ],
-          w,
-          bg,
-        ),
-      });
+  // The header: name, view, sort; the counts at the right, or on a second line when they do not fit.
+  const vl = `view: ${v.viewLabel}`,
+    sl = `sort: ${v.sortLabel}`;
+  const left: Seg[] = [
+    [" Whistle", { fg: palette.magenta, bold: true }],
+    ["   "],
+    [vl, { fg: palette.violet }],
+    ["   "],
+    [sl, { fg: palette.violet }],
+  ];
+  const headHits: Hit[] = [
+    { x0: 11, x1: 11 + width(vl), key: "head:view" },
+    { x0: 14 + width(vl), x1: 14 + width(vl) + width(sl), key: "head:sort" },
+  ];
+  const counts =
+    `${v.counts.open} open` +
+    (v.counts.high ? ` · ${v.counts.high} high` : "") +
+    (v.counts.oldest !== null ? ` · oldest ${ago(v.now - v.counts.oldest)}` : "") +
+    " ";
+  const lw = segsWidth(left);
+  if (lw + width(counts) + 2 <= w) {
+    lines.push(line([...left, [" ".repeat(w - lw - width(counts))], [counts, { fg: palette.dim }]], w));
+    hits.set(0, headHits);
+  } else {
+    for (const r of wrapSegs(left, w, 1)) {
+      if (!hits.size) hits.set(lines.length, headHits);
+      lines.push(line(r, w));
     }
-    body.push({ text: line([], w), key: null });
+    lines.push(line([[" " + counts, { fg: palette.dim }]], w));
   }
-  header("NEEDS YOU", v.needs.length, palette.magenta);
-  if (!v.needs.length) body.push({ text: line([["   nothing waits on you", { fg: palette.faint }]], w), key: null });
-  for (const r of v.needs) {
-    const sel = r.thread.key === v.selected;
-    const bg = sel ? palette.selBg : palette.bg;
-    body.push({
-      key: r.thread.key,
-      text: line(
-        [
-          [sel ? " ▌ " : "   ", { fg: palette.magenta, bg }],
-          [pad(r.tag, tagW), { fg: tagColor[r.tag], bold: true, bg }],
-          [pad(place(r.thread), placeW), { fg: palette.fg, bold: sel, bg }],
-          [truncate(r.waited, waitW).padStart(waitW), { fg: palette.dim, bg }],
-          ["  " + r.summary, { fg: palette.violet, bg }],
-        ],
-        w,
-        bg,
-      ),
+  const rule = line([["─".repeat(w), { fg: palette.faint }]], w);
+  lines.push(rule);
+  const top = lines.length;
+
+  // The bottom: the new card's line (it grows), the @ matches, the hints and the status.
+  const bot: { text: string; hit?: string; cursorX?: number }[] = [];
+  bot.push({ text: rule });
+  const b = v.bottom;
+  if (b.matches.length) {
+    b.matches.slice(0, 4).forEach((t, i) => {
+      const sel = i === b.match;
+      const bg = sel ? palette.selBg : palette.bg;
+      bot.push({
+        text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [t.title, { fg: palette.fg, bold: sel, bg }], [`  ${t.workspace.name} · ${threadState(t)}`, { fg: palette.dim, bg }]], [], w, bg),
+      });
     });
+    if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
   }
-  body.push({ text: line([], w), key: null });
-  header("WORKING", v.others.length, palette.indigo);
-  const quiet = v.quiet ?? [];
-  if (!v.others.length && !quiet.length) body.push({ text: line([["   no other threads", { fg: palette.faint }]], w), key: null });
-  const threadRow = (r: OtherRow) => {
-    const sel = r.thread.key === v.selected;
-    const bg = sel ? palette.selBg : palette.bg;
-    const state = r.thread.dormant ? "asleep" : r.thread.status;
-    const detail = r.thread.detail ? `  (${r.thread.detail})` : "";
-    body.push({
-      key: r.thread.key,
-      text: line(
-        [
-          [sel ? " ▌ " : "   ", { fg: palette.indigo, bg }],
-          [pad(state, tagW), { fg: state === "working" ? palette.cyan : palette.faint, bg }],
-          [pad(place(r.thread), placeW), { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
-          [" ".repeat(waitW), { bg }],
-          ["  " + (r.about || "") + detail, { fg: palette.faint, bg }],
-        ],
-        w,
-        bg,
-      ),
+  const prompt = " + ";
+  const pw = width(prompt);
+  b.editor.width = Math.max(4, w - pw - 1);
+  if (b.editor.empty) {
+    bot.push({
+      text: line([[prompt, { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [w >= 72 ? "type to ask a question, send to a thread (@name), or start one" : w >= 44 ? "type to ask, @name a thread, or start one" : "type to ask", { fg: palette.faint }]], w),
+      hit: "bottom",
+      cursorX: b.focused ? pw : undefined,
     });
-  };
-  v.others.forEach(threadRow);
-  if (quiet.length) {
-    const sel = v.selected === QUIET_KEY;
-    const bg = sel ? palette.selBg : palette.bg;
-    body.push({
-      key: QUIET_KEY,
-      text: line(
-        [
-          [sel ? " ▌ " : "   ", { fg: palette.indigo, bg }],
-          [`${v.quietOpen ? "▾" : "▸"} ${quiet.length} idle or asleep`, { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
-          [`   Enter or click ${v.quietOpen ? "hides" : "lists"} them`, { fg: palette.faint, bg }],
-        ],
-        w,
-        bg,
-      ),
+  } else {
+    const lay = b.editor.layout();
+    const maxRows = Math.max(1, Math.floor(h / 4));
+    const first = Math.max(0, Math.min(lay.cursor.row - maxRows + 1, lay.rows.length - maxRows));
+    lay.rows.slice(first, first + maxRows).forEach((r, i) => {
+      const ri = first + i;
+      bot.push({
+        text: line([[ri === 0 ? prompt : " ".repeat(pw), { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [r, { fg: b.focused ? palette.fg : palette.dim }]], w),
+        hit: "bottom",
+        cursorX: b.focused && ri === lay.cursor.row ? pw + lay.cursor.x : undefined,
+      });
     });
-    if (v.quietOpen) quiet.forEach(threadRow);
+    if (b.addressed && !b.matches.length) bot.push({ text: line([["   no live thread's title matches", { fg: palette.warm }]], w) });
+  }
+  bot.push({ text: rule });
+  for (const r of wrapSegs([[" " + v.hint, { fg: palette.dim }]], w, 1)) bot.push({ text: line(r, w) });
+  const status = (v.connected ? "" : "not connected to Corgi · ") + v.status;
+  for (const r of wrapSegs([[" " + status, { fg: v.connected ? palette.dim : palette.warm }]], w, 1)) bot.push({ text: line(r, w) });
+
+  const room = Math.max(3, h - top - bot.length);
+
+  // The body.
+  const body: BodyLine[] = [];
+  const folds: Record<string, boolean> = {};
+  for (const e of v.entries) {
+    switch (e.t) {
+      case "gap":
+        body.push({ text: line([], w), key: null });
+        break;
+      case "empty":
+        body.push({ text: line([["   " + e.text, { fg: palette.faint }]], w), key: null });
+        break;
+      case "group":
+        body.push({ text: groupLine(e, v, w), key: e.key });
+        break;
+      case "card":
+        if (v.open?.key === e.key) body.push(...cardBox(v.open, w, room, v.now));
+        else body.push({ text: cardLine(e, v, w), key: e.key });
+        break;
+      case "draft":
+        if (v.open?.key === e.key) body.push(...cardBox(v.open, w, room, v.now));
+        else {
+          const sel = v.selected === e.key;
+          const bg = sel ? palette.selBg : palette.bg;
+          body.push({
+            text: row([[sel ? " ▌ " : "   ", { fg: palette.magenta, bg }], ["you    · writing     ", { fg: palette.dim, bg }], ["✎ a card to this thread, not sent", { fg: palette.warm, bg }]], [], w, bg),
+            key: e.key,
+          });
+        }
+        break;
+      case "lastmsg": {
+        const sel = v.selected === e.key;
+        const bg = sel ? palette.selBg : palette.bg;
+        body.push({
+          text: row(
+            [[sel ? " ▌ " : "   ", { fg: palette.magenta, bg }], ["its last message   ", { fg: palette.dim, bg }], [e.text || "(no summary yet)", { fg: palette.violet, bg }]],
+            [[(e.since !== null ? ago(v.now - e.since) : "") + " ", { fg: palette.dim, bg }]],
+            w,
+            bg,
+          ),
+          key: e.key,
+        });
+        break;
+      }
+      case "folds":
+        for (const it of e.items) folds[it.key] = false;
+        body.push(...foldsLine(e, v, w, foldState(v.entries)));
+        break;
+      case "shipped": {
+        const sel = v.selected === e.key;
+        const bg = sel ? palette.selBg : palette.bg;
+        const c = e.card;
+        const pick = c.pick ? c.options.find(o => o.label === c.pick!.label) : undefined;
+        body.push({
+          text: row(
+            [
+              [sel ? " ▌ " : "   ", { fg: palette.cyan, bg }],
+              [pad(c.kind ?? "", 8), { fg: kindColor[c.kind ?? ""] ?? palette.dim, bg }],
+              [(c.from?.title ?? "") + " · ", { fg: palette.dim, bg }],
+              [c.question, { fg: palette.fg, bg }],
+              [`  → ${c.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`, { fg: palette.cyan, bg }],
+            ],
+            [[ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]],
+            w,
+            bg,
+          ),
+          key: e.key,
+        });
+        break;
+      }
+      case "other":
+        body.push({ text: threadRow(e, v, w), key: e.key });
+        break;
+    }
   }
 
-  const top = lines.length;
-  const room = Math.max(1, h - top - 1);
-  let scroll = Math.max(0, Math.min(v.scroll, Math.max(0, body.length - room)));
-  const selIndex = body.findIndex(b => b.key !== null && b.key === v.selected);
-  if (selIndex >= 0) {
-    if (selIndex < scroll) scroll = selIndex;
-    if (selIndex >= scroll + room) scroll = selIndex - room + 1;
+  // Scroll: keep the focus in view unless the owner scrolled by hand.
+  const focusKey = v.open?.key ?? v.selected;
+  let scroll = v.scroll;
+  if (v.follow && focusKey) {
+    const first = body.findIndex(l => l.key === focusKey);
+    let last = first;
+    for (let i = first; i >= 0 && i < body.length && body[i].key === focusKey; i++) last = i;
+    if (first >= 0) {
+      // Show the line above the card too (its thread), when it fits.
+      const want = first > 0 && body[first - 1].key !== null && last - first + 2 <= room ? first - 1 : first;
+      if (want < scroll) scroll = want;
+      if (last >= scroll + room) scroll = Math.max(want > first ? first : want, last - room + 1);
+      if (last - first + 1 > room) scroll = first;
+    }
   }
+  scroll = Math.max(0, Math.min(scroll, Math.max(0, body.length - room)));
+  let cardRange: Frame["card"] = null;
   for (let i = 0; i < room; i++) {
-    const b = body[scroll + i];
-    if (b?.key) rows.set(lines.length, b.key);
-    lines.push(b ? b.text : line([], w));
+    const l = body[scroll + i];
+    const y = lines.length;
+    if (l) {
+      if (l.hits) hits.set(y, l.hits);
+      else if (l.key) hits.set(y, [{ x0: 0, x1: w, key: l.key }]);
+      if (l.cursorX !== undefined) cursor = { x: l.cursorX, y };
+      if (v.open && l.key === v.open.key) cardRange = cardRange ? { y0: cardRange.y0, y1: y } : { y0: y, y1: y };
+    }
+    lines.push(l ? l.text : line([], w));
   }
-  const status = [v.count, v.status].filter(Boolean).join(" · ");
-  lines.push(line([[" " + (v.connected ? "" : "not connected to Corgi · ") + status, { fg: palette.dim }]], w, palette.bg));
-  return { lines: lines.slice(0, h), rows, cursor, scroll };
+  for (const l of bot) {
+    const y = lines.length;
+    if (l.hit) hits.set(y, [{ x0: 0, x1: w, key: l.hit }]);
+    if (l.cursorX !== undefined && !v.open) cursor = { x: l.cursorX, y };
+    lines.push(l.text);
+  }
+  return { lines: lines.slice(0, h), hits, cursor: cursor && cursor.y < h ? cursor : null, scroll, card: cardRange };
+}
+
+/** Which folds are open, from what the entries list under them. */
+function foldState(entries: Entry[]): Record<string, boolean> {
+  return {
+    "fold:shipped": entries.some(e => e.t === "shipped"),
+    "fold:working": entries.some(e => e.t === "other" && (e.thread.status === "working" || e.thread.status === "blocked") && !e.thread.dormant),
+    "fold:quiet": entries.some(e => e.t === "other" && !((e.thread.status === "working" || e.thread.status === "blocked") && !e.thread.dormant)),
+  };
 }
 
 /** Writes only the lines that changed, inside synchronized output. */
@@ -519,3 +741,5 @@ export function diff(prev: string[], next: string[], cursor: Frame["cursor"]): s
   out += cursor ? `\x1b[${cursor.y + 1};${cursor.x + 1}H\x1b[?25h` : "\x1b[?25l";
   return out + "\x1b[?2026l";
 }
+
+export { layout };

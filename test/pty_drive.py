@@ -2,13 +2,15 @@
 """Drive whistle in a pseudo-terminal (no window) and print the screen.
 
 usage: pty_drive.py OUTDIR STEPS...   each step is  wait:SECONDS | keys:TEXT | shot:NAME
-TEXT takes \\r, \\t, \\x1b and \\x03 escapes. The program runs read-only with the
-fake model unless the environment says otherwise. Screens go to OUTDIR/NAME.txt.
+TEXT takes \\r, \\t, \\x1b and \\x03 escapes (Alt+Enter is \\x1b\\r, Ctrl+J \\n).
+The program runs with the environment it is given: set WHISTLE_STATE,
+WHISTLE_CORGI_BIN and WHISTLE_MODEL=fake (test/seed_screens.ts writes them).
+COLS and ROWS set the terminal's size (120 x 40). Screens go to OUTDIR/NAME.txt.
 A small emulator handles what whistle writes: cursor moves, text, SGR, clears.
 """
-import os, pty, re, select, signal, struct, sys, time, fcntl, termios
+import codecs, os, pty, re, select, signal, struct, sys, time, fcntl, termios
 
-COLS, ROWS = 120, 40
+COLS, ROWS = int(os.environ.get("COLS", 120)), int(os.environ.get("ROWS", 40))
 
 
 class Screen:
@@ -66,6 +68,8 @@ def main():
     os.kill(pid, signal.SIGWINCH)
     scr = Screen()
     raw = open(os.path.join(out, "raw.log"), "w")
+    # A character can be split across two reads.
+    dec = codecs.getincrementaldecoder("utf8")("replace")
 
     def pump(seconds):
         end = time.time() + seconds
@@ -73,7 +77,7 @@ def main():
             r, _, _ = select.select([fd], [], [], 0.05)
             if r:
                 try:
-                    d = os.read(fd, 65536).decode("utf8", "replace")
+                    d = dec.decode(os.read(fd, 65536))
                 except OSError:
                     return
                 raw.write(d)

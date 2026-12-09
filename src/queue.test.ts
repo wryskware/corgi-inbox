@@ -1,0 +1,82 @@
+import { describe, expect, test } from "bun:test";
+import { buildQueue, FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type QueueInput } from "./queue";
+import { agentCard, ownerCard, t10, t7, t8, t9 } from "../test/cards_fixture";
+import { thread } from "../test/helpers";
+
+const input = (over: Partial<QueueInput>): QueueInput => ({
+  cards: [],
+  threads: [t7, t8, t9, t10],
+  known: true,
+  since: new Map(),
+  summary: () => null,
+  view: { all: true },
+  sort: "thread",
+  drafts: [],
+  open: { shipped: false, working: false, quiet: false },
+  ...over,
+});
+
+describe("the queue", () => {
+  test("threads are the groups, a high card's group first; waiting-on-the-thread cards last within it", () => {
+    const a = agentCard(t7);
+    const theirs = agentCard(t7, { turn: "agent" });
+    const high = agentCard(t8, { priority: "high", blocks: "x" });
+    const q = buildQueue(input({ cards: [a, theirs, high] }));
+    const shape = q.entries.filter(e => (e.t === "group" && !e.noCard) || e.t === "card").map(e => (e.t === "group" ? `# ${e.title}` : (e as any).card.id));
+    expect(shape).toEqual(["# Weekly check-in", high.id, "# Lake drawdown", a.id, theirs.id]);
+    expect(q.waiting.map(c => c.id).sort()).toEqual([a.id, high.id].sort());
+  });
+
+  test("a thread that waits with no card has its own group with its last message; Enter goes to it", () => {
+    const q = buildQueue(input({ summary: t => (t.key === "pane:9" ? { about: "rigs", inflight: "", needs: { kind: "question", line: "start walk cycles?" } } : null) }));
+    const last = q.entries.find(e => e.t === "lastmsg");
+    expect(last).toMatchObject({ key: "thread:pane:9", text: "start walk cycles?" });
+    expect(q.order).toContain("thread:pane:9");
+  });
+
+  test("cards the owner opened sit under You asked; ships-unless cards only under the fold", () => {
+    const o = ownerCard();
+    const s = agentCard(t7, { kind: "look", ships_unless: true });
+    const q = buildQueue(input({ cards: [o, s] }));
+    const g = q.entries.find(e => e.t === "group" && e.title === "You asked");
+    expect(g).toBeTruthy();
+    expect(q.entries.some(e => e.t === "card" && e.card.id === s.id)).toBe(false);
+    const folds = q.entries.find(e => e.t === "folds") as any;
+    expect(folds.items.map((i: any) => i.key)).toEqual([FOLD_SHIPPED, FOLD_WORKING, FOLD_QUIET]);
+    const open = buildQueue(input({ cards: [o, s], open: { shipped: true, working: true, quiet: true } }));
+    expect(open.order).toContain(`shipped:${s.id}`);
+    expect(open.order).toContain("thread:pane:10"); // working, no card
+    expect(open.order).toContain("thread:pane:8"); // idle, no card
+  });
+
+  test("the view narrows cards and threads to a workspace or one thread", () => {
+    const a = agentCard(t7),
+      b = agentCard(t8);
+    const ws = buildQueue(input({ cards: [a, b], view: { workspace: 2 } }));
+    expect(ws.waiting.map(c => c.id)).toEqual([b.id]);
+    const one = buildQueue(input({ cards: [a, b], view: { thread: "pane:7" } }));
+    expect(one.waiting.map(c => c.id)).toEqual([a.id]);
+    expect(one.entries.some(e => e.t === "folds")).toBe(false); // every other thread is out of view
+  });
+
+  test("a flat sort has no thread headers and names each card's thread", () => {
+    const a = agentCard(t7, { kind: "look" }),
+      b = agentCard(t8, { kind: "approval", priority: "high" });
+    const q = buildQueue(input({ cards: [a, b], sort: "kind" }));
+    const cards = q.entries.filter(e => e.t === "card") as any[];
+    expect(cards.map(c => c.card.id)).toEqual([b.id, a.id]);
+    expect(cards[0].place).toBe("Weekly check-in");
+    expect(q.entries.some(e => e.t === "group" && e.cards > 0)).toBe(false);
+  });
+
+  test("a card whose thread is gone stays in a group that says so", () => {
+    const gone = agentCard(thread({ key: "pane:99", pane: 99, session: "s-99", title: "Old thread" }));
+    const q = buildQueue(input({ cards: [gone] }));
+    expect(q.entries.find(e => e.t === "group")).toMatchObject({ title: "Old thread", gone: true, key: null });
+  });
+
+  test("an unfiled card to a thread shows under that thread", () => {
+    const q = buildQueue(input({ drafts: ["pane:8"] }));
+    expect(q.order).toContain("draft:pane:8");
+  });
+});

@@ -1,5 +1,5 @@
 //! Everything that writes to Corgi. Nothing here runs without the owner's
-//! confirming key: the router box (router_box.ts) only asks for a send after
+//! confirming key: the screen (screen.ts) only asks for a send after
 //! Enter on a proposal, and nothing here retries.
 import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

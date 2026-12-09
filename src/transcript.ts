@@ -191,3 +191,28 @@ export async function transcriptExcerpt(provider: string | null, path: string): 
   if (parts.first === null && parts.lastAssistant === null) return null;
   return { text: formatExcerpt(parts), size, mtimeMs: st.mtimeMs };
 }
+
+/** The model a Claude transcript names on its newest assistant message, read
+ * from the last 256 KB. Null when it names none (or is not Claude's). */
+export async function transcriptModel(provider: string | null, path: string): Promise<string | null> {
+  if (provider !== "claude") return null;
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return null;
+  }
+  const lines = await readLines(path, Math.max(0, size - (256 << 10)), size);
+  return modelInLines(lines);
+}
+
+/** The newest `message.model` on an assistant line; `<synthetic>` is not a model. */
+export function modelInLines(lines: string[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!l.includes('"type":"assistant"')) continue;
+    const m = /"model":"([A-Za-z0-9._-]+)"/.exec(l);
+    if (m) return m[1];
+  }
+  return null;
+}

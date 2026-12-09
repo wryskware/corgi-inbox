@@ -1,0 +1,712 @@
+//! The screen's keys: a state machine that returns effects, as the router box
+//! and the decision box did. It holds what is on screen (which row is
+//! selected, which card is open, each card's draft, the view and the sort) and
+//! never sends anything itself: `App` runs the effects it returns.
+//!
+//! The rules it keeps:
+//! - Nothing goes to a thread, and no thread starts, without the owner's key:
+//!   Enter (or Alt+Enter, Ctrl+S) in a card, or Enter on a dispatcher proposal.
+//! - A send in flight takes no second Enter; a failed send keeps the text and
+//!   is never sent again by itself.
+//! - The open card changes only on the owner's key or after a send: cards that
+//!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
+import { composeAnswer, currentChoices, PRIORITIES, type Card, type Priority } from "./cards";
+import { SORTS, type CardView, type Sort } from "./order";
+import type { Preset, PresetFile } from "./presets";
+import { activeProposals, beforeLastOwner, lastOwnerWords, type Shown } from "./proposals";
+import { FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type Queue } from "./queue";
+import type { Outcome } from "./send";
+import type { Thread } from "./threads";
+import type { Key } from "./tui/input";
+import { Editor } from "./tui/text";
+
+export type Focus = { kind: "list"; key: string | null } | { kind: "card"; key: string };
+
+export type CardMode =
+  | { kind: "edit" }
+  | { kind: "sending" }
+  | { kind: "failed"; outcome: Extract<Outcome, { ok: false }> }
+  /** A proposal whose text is not the owner's own words, shown in full before it goes. */
+  | { kind: "confirm"; index: number };
+
+/** What the screen keeps for one card (or one unfiled card to a thread). */
+export interface CardUi {
+  editor: Editor;
+  /** The picked option's index among `currentChoices`. */
+  pick: number | null;
+  /** The option labels the pick was made among; a new set drops the pick. */
+  choicesSig: string;
+  mode: CardMode;
+  /** The highlighted proposal. */
+  proposal: number;
+  /** A new-thread proposal's preset, as the owner changed it with ← →: proposal index → preset index. */
+  presets: Map<number, number>;
+  /** Lines scrolled up from the newest part, when the card is taller than the screen. */
+  scroll: number;
+  note: string;
+}
+
+export type Effect =
+  /** The owner's words to the card's live thread. */
+  | { type: "send"; id: string; words: string; wantsReply: boolean; resolve: boolean }
+  /** The first words of a card the owner opens to a thread: file it, then send. */
+  | { type: "send-new"; thread: string; words: string; wantsReply: boolean; resolve: boolean }
+  /** The bottom line: file an owner's card and ask the dispatcher. */
+  | { type: "ask"; text: string }
+  /** Ask the dispatcher on a card. `record`: the words are the owner's new message, stored first.
+   * `before`: the card as the dispatcher is to see it (without the words). */
+  | { type: "dispatch"; id: string; text: string; record: boolean; escalate: boolean; before: Card | null }
+  | { type: "cancel"; id: string }
+  | { type: "carry"; id: string; proposal: Shown; preset: Preset | null }
+  | { type: "close"; id: string }
+  | { type: "retag"; id: string; priority: Priority }
+  | { type: "object"; id: string }
+  | { type: "goto"; thread: string }
+  | { type: "picture"; path: string }
+  | { type: "quit" };
+
+/** What the screen needs to know of the world to take a key. */
+export interface World {
+  queue: Queue;
+  /** An open card by id. */
+  card(id: string): Card | null;
+  /** The card's live thread; null when it is gone or not known. */
+  threadOf(card: Card): Thread | null;
+  /** Whether the threads are known yet. */
+  known: boolean;
+  threads: Thread[];
+  /** Cards whose dispatcher call is running. */
+  looking(id: string): boolean;
+  presets: PresetFile;
+}
+
+export const DRAFT = "draft:";
+export const CARD = "card:";
+export const THREAD = "thread:";
+
+const VIEW_NAMES = ["all", "workspace", "thread"] as const;
+
+/** The threads an `@name` at the start of the bottom line points at: titles that contain the letters typed. */
+export function atMatches(text: string, threads: Thread[]): { name: string; rest: string; threads: Thread[] } | null {
+  const m = /^@(\S*)(?:\s+([\s\S]*))?$/.exec(text);
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const n = squash(name);
+  const hits = threads.filter(t => t.title && (!n || squash(t.title).includes(n)));
+  hits.sort((a, b) => Number(!squash(b.title).startsWith(n)) - Number(!squash(a.title).startsWith(n)) || a.title.localeCompare(b.title));
+  return { name: m[1], rest: m[2] ?? "", threads: hits };
+}
+
+export class Screen {
+  focus: Focus = { kind: "list", key: null };
+  /** The line at the bottom: typing with no card open goes here. */
+  bottom = new Editor();
+  /** The highlighted `@` match. */
+  match = 0;
+  view: CardView = { all: true };
+  sort: Sort = "thread";
+  folds = { shipped: false, working: false, quiet: false };
+  /** Threads with an unfiled card the owner is writing, by thread key. */
+  drafts: string[] = [];
+  note = "";
+  /** Lines the list is scrolled by; `follow` keeps the focus in view. */
+  scroll = 0;
+  follow = true;
+  private uis = new Map<string, CardUi>();
+
+  /** A card's screen state, by row key (`card:ID` or `draft:THREAD`). */
+  ui(key: string): CardUi {
+    let u = this.uis.get(key);
+    if (!u) {
+      u = { editor: new Editor(), pick: null, choicesSig: "", mode: { kind: "edit" }, proposal: 0, presets: new Map(), scroll: 0, note: "" };
+      this.uis.set(key, u);
+    }
+    return u;
+  }
+  hasUi(key: string) {
+    return this.uis.has(key);
+  }
+  dropUi(key: string) {
+    this.uis.delete(key);
+  }
+
+  get openKey(): string | null {
+    return this.focus.kind === "card" ? this.focus.key : null;
+  }
+  get selectedKey(): string | null {
+    return this.focus.kind === "list" ? this.focus.key : this.focus.key;
+  }
+
+  open(key: string) {
+    this.focus = { kind: "card", key };
+    this.follow = true;
+    this.note = "";
+  }
+  select(key: string | null) {
+    this.focus = { kind: "list", key };
+    this.follow = true;
+  }
+
+  /** After the cards change: forget drafts of cards that are gone, and leave a card that closed. */
+  reconcile(w: World) {
+    for (const k of [...this.uis.keys()]) {
+      if (k.startsWith(CARD)) {
+        const c = w.card(k.slice(CARD.length));
+        if (!c) {
+          // A send in flight keeps its state until its answer comes.
+          if (this.uis.get(k)!.mode.kind !== "sending") this.uis.delete(k);
+          continue;
+        }
+        const u = this.uis.get(k)!;
+        const sig = currentChoices(c).options.map(o => o.label).join("\u0000");
+        if (u.choicesSig && u.choicesSig !== sig) u.pick = null;
+        u.choicesSig = sig;
+        const n = activeProposals(c).length;
+        if (u.proposal >= n) u.proposal = Math.max(0, n - 1);
+      }
+    }
+    this.drafts = this.drafts.filter(k => w.threads.some(t => t.key === k) || !w.known);
+    const k = this.openKey;
+    if (k?.startsWith(CARD) && !w.card(k.slice(CARD.length)) && this.ui(k).mode.kind !== "sending") {
+      this.focus = { kind: "list", key: null };
+      this.note = "that card closed";
+      this.dropUi(k);
+    }
+    if (k?.startsWith(DRAFT) && !this.drafts.includes(k.slice(DRAFT.length))) this.focus = { kind: "list", key: null };
+    if (this.focus.kind === "list" && this.focus.key && !w.queue.order.includes(this.focus.key)) this.focus = { kind: "list", key: null };
+  }
+
+  // ---- keys ----
+
+  key(e: Key, w: World): Effect[] {
+    const k = this.openKey;
+    if (k) return this.cardKey(e, k, w);
+    return this.listKey(e, w);
+  }
+
+  /** A click: `hit` is what the screen drew at that place. */
+  click(hit: string, w: World): Effect[] {
+    if (hit === "head:view") return this.cycleView(w), [];
+    if (hit === "head:sort") return this.cycleSort(), [];
+    if (hit === "bottom") {
+      this.select(null);
+      return [];
+    }
+    if (hit.startsWith("picture:")) {
+      const [, key, i] = /^picture:(.+):(\d+)$/.exec(hit) ?? [];
+      const c = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
+      const path = c ? allPictures(c)[Number(i)] : undefined;
+      return path ? [{ type: "picture", path }] : [];
+    }
+    if (hit.startsWith("proposal:")) {
+      const k = this.openKey;
+      if (k) this.ui(k).proposal = Number(hit.slice(9));
+      return [];
+    }
+    if (hit.startsWith("option:")) {
+      const k = this.openKey;
+      if (k && this.ui(k).editor.empty) this.ui(k).pick = Number(hit.slice(7));
+      return [];
+    }
+    if (hit.startsWith("in:")) return []; // inside the open card
+    if (hit.startsWith(CARD) || hit.startsWith(DRAFT)) {
+      this.open(hit);
+      return [];
+    }
+    if (hit.startsWith(THREAD)) {
+      this.select(hit);
+      return [{ type: "goto", thread: hit.slice(THREAD.length) }];
+    }
+    if (hit.startsWith("fold:")) {
+      this.select(hit);
+      this.toggleFold(hit);
+      return [];
+    }
+    this.select(hit);
+    return [];
+  }
+
+  wheel(dir: -1 | 1, overCard: boolean) {
+    const k = this.openKey;
+    if (k && overCard) {
+      const u = this.ui(k);
+      u.scroll = Math.max(0, u.scroll - dir * 3);
+      return;
+    }
+    this.follow = false;
+    this.scroll = Math.max(0, this.scroll + dir * 3);
+  }
+
+  private toggleFold(key: string) {
+    if (key === FOLD_SHIPPED) this.folds.shipped = !this.folds.shipped;
+    if (key === FOLD_WORKING) this.folds.working = !this.folds.working;
+    if (key === FOLD_QUIET) this.folds.quiet = !this.folds.quiet;
+  }
+
+  /** The thread a row is about, for the view key and Tab. */
+  private threadOfKey(key: string | null, w: World): Thread | null {
+    if (!key) return null;
+    if (key.startsWith(THREAD)) return w.threads.find(t => t.key === key.slice(THREAD.length)) ?? null;
+    if (key.startsWith(DRAFT)) return w.threads.find(t => t.key === key.slice(DRAFT.length)) ?? null;
+    const c = key.startsWith(CARD) ? w.card(key.slice(CARD.length)) : key.startsWith("shipped:") ? w.card(key.slice(8)) : null;
+    return c ? w.threadOf(c) : null;
+  }
+
+  /** Everything → this workspace → this thread → everything. */
+  cycleView(w: World) {
+    const key = this.selectedKey;
+    const t = this.threadOfKey(key, w);
+    const card = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
+    const ws = t?.workspace.id ?? card?.from?.workspace?.id ?? null;
+    const thread = t?.key ?? (card ? w.queue.keyOf(card) : null);
+    if ("all" in this.view) this.view = ws !== null ? { workspace: ws } : thread ? { thread } : { all: true };
+    else if ("workspace" in this.view) this.view = thread ? { thread } : { all: true };
+    else this.view = { all: true };
+    if ("all" in this.view && key === null) this.note = "select a card or a thread to narrow the view to it";
+  }
+  cycleSort() {
+    this.sort = SORTS[(SORTS.indexOf(this.sort) + 1) % SORTS.length];
+  }
+  viewName(): (typeof VIEW_NAMES)[number] {
+    return "all" in this.view ? "all" : "workspace" in this.view ? "workspace" : "thread";
+  }
+
+  private retag(id: string, w: World): Effect[] {
+    const c = w.card(id);
+    if (!c) return [];
+    const next = PRIORITIES[(PRIORITIES.indexOf(c.priority) + 1) % PRIORITIES.length];
+    return [{ type: "retag", id, priority: next }];
+  }
+
+  private move(dir: -1 | 1, w: World) {
+    const order = w.queue.order;
+    if (!order.length) return;
+    const cur = this.focus.kind === "list" ? this.focus.key : null;
+    const i = cur ? order.indexOf(cur) : -1;
+    const next = i < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, i + dir));
+    this.select(order[next]);
+  }
+
+  private listKey(e: Key, w: World): Effect[] {
+    const sel = this.focus.kind === "list" ? this.focus.key : null;
+    const b = this.bottom;
+    const at = atMatches(b.text, w.threads);
+    if ("text" in e) {
+      // Typing on a thread's line that has no card opens a card to that thread.
+      if (b.empty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w)) {
+        const tk = sel.slice(THREAD.length);
+        if (!this.drafts.includes(tk)) this.drafts.push(tk);
+        const key = DRAFT + tk;
+        this.ui(key).editor.insert(e.text);
+        this.open(key);
+        return [];
+      }
+      b.insert(e.text);
+      this.match = 0;
+      this.note = "";
+      return [];
+    }
+    switch (e.name) {
+      case "enter":
+        if (b.text.trim()) {
+          if (at) return this.addressed(at, w);
+          const text = b.text;
+          b.clear();
+          return [{ type: "ask", text }];
+        }
+        if (!sel) return [];
+        if (sel.startsWith(CARD) || sel.startsWith(DRAFT)) this.open(sel);
+        else if (sel.startsWith(THREAD)) return [{ type: "goto", thread: sel.slice(THREAD.length) }];
+        else if (sel.startsWith("fold:")) this.toggleFold(sel);
+        else if (sel.startsWith("shipped:")) return [{ type: "object", id: sel.slice(8) }];
+        return [];
+      case "tab": {
+        const t = this.threadOfKey(sel, w);
+        return t ? [{ type: "goto", thread: t.key }] : [];
+      }
+      case "up":
+      case "down": {
+        const dir = e.name === "up" ? -1 : 1;
+        if (at && at.threads.length && !at.rest) {
+          this.match = Math.max(0, Math.min(at.threads.length - 1, this.match + dir));
+          return [];
+        }
+        if (!b.empty && b.vertical(dir)) return [];
+        this.move(dir, w);
+        return [];
+      }
+      case "esc":
+        if (!b.empty) return [];
+        this.select(null);
+        this.note = "";
+        return [];
+      case "ctrl-c":
+        if (!b.empty) {
+          b.clear();
+          return [];
+        }
+        return [{ type: "quit" }];
+      case "ctrl-v":
+        this.cycleView(w);
+        return [];
+      case "ctrl-r":
+        this.cycleSort();
+        return [];
+      case "ctrl-p":
+        return sel?.startsWith(CARD) ? this.retag(sel.slice(CARD.length), w) : [];
+      case "ctrl-d":
+        if (sel?.startsWith(CARD)) return this.close(sel.slice(CARD.length), w, null);
+        return [];
+      case "pgup":
+      case "pgdn":
+        this.follow = false;
+        this.scroll = Math.max(0, this.scroll + (e.name === "pgup" ? -10 : 10));
+        return [];
+      default:
+        if (!b.empty) b.key(e);
+        return [];
+    }
+  }
+
+  private threadHasCard(tk: string, w: World): boolean {
+    return w.queue.entries.some(x => x.t === "card" && x.thread?.key === tk);
+  }
+
+  /** `@name words` on the bottom line: a card to that thread, its words in the input; nothing is sent yet. */
+  private addressed(at: NonNullable<ReturnType<typeof atMatches>>, w: World): Effect[] {
+    const t = at.threads[Math.min(this.match, at.threads.length - 1)];
+    if (!t) {
+      this.note = `no live thread's title matches "${at.name}"`;
+      return [];
+    }
+    if (!this.drafts.includes(t.key)) this.drafts.push(t.key);
+    const key = DRAFT + t.key;
+    const ed = this.ui(key).editor;
+    if (at.rest) ed.set(ed.empty ? at.rest : `${ed.text}\n${at.rest}`);
+    this.bottom.clear();
+    this.match = 0;
+    this.open(key);
+    return [];
+  }
+
+  private close(id: string, w: World, u: CardUi | null): Effect[] {
+    const c = w.card(id);
+    if (!c) return [];
+    // A thread's question is answered, not closed: the agent would never hear of it. Its thread being gone is the exception.
+    const own = c.origin === "owner" || c.party === "dispatcher";
+    if (!own && w.known && w.threadOf(c)) {
+      const msg = "Ctrl+D closes your own cards and cards whose thread is gone; answer this one instead";
+      if (u) u.note = msg;
+      else this.note = msg;
+      return [];
+    }
+    return [{ type: "close", id }];
+  }
+
+  private cardKey(e: Key, key: string, w: World): Effect[] {
+    const u = this.ui(key);
+    const isDraft = key.startsWith(DRAFT);
+    const card = isDraft ? null : w.card(key.slice(CARD.length));
+    if (!isDraft && !card && u.mode.kind !== "sending") {
+      this.select(null);
+      return [];
+    }
+    const id = card?.id ?? "";
+    const m = u.mode;
+    const name = "name" in e ? e.name : null;
+    // Keys that work in every mode.
+    if (name === "pgup" || name === "pgdn") {
+      u.scroll = Math.max(0, u.scroll + (name === "pgup" ? 10 : -10));
+      return [];
+    }
+    if (name === "ctrl-p" && card) return this.retag(id, w);
+    if (name === "ctrl-v") return this.cycleView(w), [];
+    if (name === "ctrl-r") return this.cycleSort(), [];
+    if (m.kind === "sending") {
+      if (name === "esc") this.leave(key, u);
+      return [];
+    }
+    if (m.kind === "failed") {
+      if (name === "esc") {
+        u.mode = { kind: "edit" };
+        u.note = "nothing was resent; your text is kept";
+      } else if (name === "tab" && card) {
+        const t = w.threadOf(card);
+        if (t) return [{ type: "goto", thread: t.key }];
+      } else if (name === "ctrl-c") u.mode = { kind: "edit" };
+      return [];
+    }
+    if (m.kind === "confirm") {
+      if (name === "esc") u.mode = { kind: "edit" };
+      else if (name === "enter" && card) return this.carry(card, u, m.index, w, true);
+      return [];
+    }
+    if (card && w.looking(id) && name === "esc") return [{ type: "cancel", id }];
+    if (isDraft) return this.draftKey(e, key, u, w);
+    const proposals = activeProposals(card!);
+    const withDispatcher = card!.party === "dispatcher" || proposals.length > 0;
+    if (withDispatcher) return this.ownerKey(e, card!, u, proposals, w);
+    return this.agentKey(e, card!, u, w);
+  }
+
+  /** Esc out of a card: back to the list, its row selected. An empty unfiled card goes away. */
+  private leave(key: string, u: CardUi) {
+    if (key.startsWith(DRAFT) && u.editor.empty && u.mode.kind === "edit") {
+      this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
+      this.dropUi(key);
+      this.select(null);
+      return;
+    }
+    this.select(key);
+  }
+
+  /** Keys every card's input shares. Returns null when the key is not one of them. */
+  private common(e: Key, key: string, u: CardUi, card: Card | null, w: World): Effect[] | null {
+    if ("text" in e) {
+      u.editor.insert(e.text);
+      u.note = "";
+      return [];
+    }
+    switch (e.name) {
+      case "esc":
+        this.leave(key, u);
+        return [];
+      case "ctrl-c":
+        if (!u.editor.empty) {
+          u.editor.clear();
+          return [];
+        }
+        if (u.pick !== null) {
+          u.pick = null;
+          return [];
+        }
+        return [{ type: "quit" }];
+      case "tab": {
+        const t = card ? w.threadOf(card) : this.threadOfKey(key, w);
+        if (t) return [{ type: "goto", thread: t.key }];
+        u.note = card?.party === "dispatcher" ? "this card is with the dispatcher, not a thread" : "its thread is gone";
+        return [];
+      }
+      case "ctrl-d":
+        if (!card) return [];
+        return this.close(card.id, w, u);
+    }
+    return null;
+  }
+
+  private draftKey(e: Key, key: string, u: CardUi, w: World): Effect[] {
+    const c = this.common(e, key, u, null, w);
+    if (c) return c;
+    if (!("name" in e)) return [];
+    const tk = key.slice(DRAFT.length);
+    if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
+      const words = u.editor.text.trim();
+      if (!words) {
+        u.note = "type what to send";
+        return [];
+      }
+      if (!w.threads.some(t => t.key === tk)) {
+        u.note = "that thread is gone; nothing was sent";
+        return [];
+      }
+      u.mode = { kind: "sending" };
+      u.note = "";
+      const keep = e.name !== "enter";
+      return [{ type: "send-new", thread: tk, words: u.editor.text, wantsReply: keep, resolve: !keep }];
+    }
+    u.editor.key(e);
+    return [];
+  }
+
+  private agentKey(e: Key, card: Card, u: CardUi, w: World): Effect[] {
+    const key = CARD + card.id;
+    const choices = currentChoices(card);
+    if ("text" in e) {
+      const digit = /^[1-9]$/.test(e.text) ? Number(e.text) : 0;
+      if (digit && u.editor.empty && choices.options.length) {
+        if (digit > choices.options.length) u.note = `there is no option ${digit}`;
+        else {
+          u.pick = digit - 1;
+          u.note = "";
+        }
+        return [];
+      }
+    }
+    const c = this.common(e, key, u, card, w);
+    if (c) return c;
+    if (!("name" in e)) return [];
+    switch (e.name) {
+      case "enter":
+      case "alt-enter":
+      case "ctrl-s": {
+        const words = composeAnswer(card, u.pick, u.editor.text);
+        if (!words) {
+          u.note = choices.options.length ? `pick an option (1–${choices.options.length}) or type an answer` : "type an answer";
+          return [];
+        }
+        if (!w.known) {
+          u.note = "the threads are not known yet; nothing was sent";
+          return [];
+        }
+        const t = w.threadOf(card);
+        if (!t) {
+          // The thread is gone: the dispatcher proposes somewhere else to send it. Nothing is sent.
+          if (w.looking(card.id)) {
+            u.note = "the dispatcher is still looking; Esc cancels";
+            return [];
+          }
+          u.editor.clear();
+          u.pick = null;
+          return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: false, before: card }];
+        }
+        u.mode = { kind: "sending" };
+        u.note = "";
+        const keep = e.name !== "enter";
+        return [{ type: "send", id: card.id, words, wantsReply: keep, resolve: !keep }];
+      }
+      case "backspace":
+        if (u.editor.empty && u.pick !== null) u.pick = null;
+        else u.editor.key(e);
+        return [];
+      case "ctrl-o":
+        u.note = "Ctrl+O asks the dispatcher again; this card is with its thread";
+        return [];
+      default:
+        u.editor.key(e);
+        return [];
+    }
+  }
+
+  private ownerKey(e: Key, card: Card, u: CardUi, proposals: Shown[], w: World): Effect[] {
+    const key = CARD + card.id;
+    const c = this.common(e, key, u, card, w);
+    if (c) return c;
+    if (!("name" in e)) return [];
+    const p = proposals[u.proposal];
+    switch (e.name) {
+      case "enter":
+      case "alt-enter":
+      case "ctrl-s": {
+        if (!u.editor.empty) {
+          if (w.looking(card.id)) {
+            u.note = "the dispatcher is still looking; Esc cancels it";
+            return [];
+          }
+          const text = u.editor.text;
+          u.editor.clear();
+          u.note = "";
+          // A card whose thread is gone: the words are its answer, not a message to store.
+          if (card.party === "thread") return [{ type: "dispatch", id: card.id, text, record: false, escalate: false, before: card }];
+          return [{ type: "dispatch", id: card.id, text, record: true, escalate: false, before: card }];
+        }
+        if (w.looking(card.id)) {
+          u.note = "the dispatcher is still looking; Esc cancels it";
+          return [];
+        }
+        if (p) return this.carry(card, u, u.proposal, w, false);
+        // No proposal: the newest words were never answered (a failed or cancelled call): ask again.
+        const words = lastOwnerWords(card);
+        if (words && card.turn !== "owner") return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: false, before: beforeLastOwner(card) }];
+        u.note = "type to talk to the dispatcher";
+        return [];
+      }
+      case "ctrl-o": {
+        if (w.looking(card.id)) {
+          u.note = "the dispatcher is still looking; Esc cancels it";
+          return [];
+        }
+        const words = lastOwnerWords(card) ?? proposals[0]?.text ?? null;
+        if (!words) {
+          u.note = "nothing to ask again yet";
+          return [];
+        }
+        const before = card.party === "thread" ? card : beforeLastOwner(card);
+        return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: true, before }];
+      }
+      case "up":
+      case "down":
+        if (u.editor.empty && proposals.length) {
+          u.proposal = (u.proposal + (e.name === "up" ? -1 : 1) + proposals.length) % proposals.length;
+          return [];
+        }
+        u.editor.key(e);
+        return [];
+      case "left":
+      case "right":
+        if (u.editor.empty && p?.kind === "new_thread") {
+          const list = w.presets.presets;
+          const cur = u.presets.get(u.proposal) ?? Math.max(0, list.findIndex(x => x.name === p.preset.name));
+          u.presets.set(u.proposal, (cur + (e.name === "left" ? -1 : 1) + list.length) % list.length);
+          return [];
+        }
+        u.editor.key(e);
+        return [];
+      default:
+        u.editor.key(e);
+        return [];
+    }
+  }
+
+  /** The preset a new-thread proposal starts on: the owner's ← → choice, else the dispatcher's. */
+  presetFor(u: CardUi, index: number, p: Shown, pf: PresetFile): Preset | null {
+    if (p.kind !== "new_thread") return null;
+    const i = u.presets.get(index);
+    return i !== undefined ? (pf.presets[i] ?? p.preset) : (pf.presets.find(x => x.name === p.preset.name) ?? p.preset);
+  }
+
+  private carry(card: Card, u: CardUi, index: number, w: World, confirmed: boolean): Effect[] {
+    const p = activeProposals(card)[index];
+    if (!p) {
+      u.mode = { kind: "edit" };
+      return [];
+    }
+    if (!p.verbatim && !confirmed) {
+      u.mode = { kind: "confirm", index };
+      return [];
+    }
+    u.mode = { kind: "sending" };
+    u.note = "";
+    return [{ type: "carry", id: card.id, proposal: p, preset: this.presetFor(u, index, p, w.presets) }];
+  }
+
+  // ---- outcomes ----
+
+  /** A send or a carried proposal came back. On success the screen moves to `next` (opened) or the list. */
+  done(key: string, outcome: Outcome, next: string | null, note?: string) {
+    const u = this.ui(key);
+    if (outcome.ok) {
+      this.dropUi(key);
+      if (key.startsWith(DRAFT)) this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
+      if (this.openKey === key || (this.focus.kind === "list" && this.focus.key === key)) {
+        if (next) this.open(next);
+        else this.select(null);
+      }
+      this.note = note ?? outcome.reply;
+    } else {
+      u.mode = { kind: "failed", outcome };
+      u.note = "";
+    }
+  }
+
+  /** A card filed from an unfiled one whose send failed: its screen state moves to the card. */
+  rekey(from: string, to: string) {
+    const u = this.uis.get(from);
+    if (u) {
+      this.uis.delete(from);
+      this.uis.set(to, u);
+    }
+    if (from.startsWith(DRAFT)) this.drafts = this.drafts.filter(k => k !== from.slice(DRAFT.length));
+    if (this.openKey === from) this.focus = { kind: "card", key: to };
+  }
+
+  /** A card opened at start, after a send, or by the program (a reopened card). */
+  openCard(id: string) {
+    this.open(CARD + id);
+  }
+}
+
+/** Every picture on a card, the question's first, then each message's. */
+export function allPictures(c: Card): string[] {
+  return [...c.pictures, ...c.messages.flatMap(m => m.pictures ?? [])];
+}

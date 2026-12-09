@@ -1,0 +1,68 @@
+//! The dispatcher's proposals as a card stores them, read back for the
+//! screen. A proposal names its target by plain keys and ids, never by a live
+//! object, so a restart shows it again; carrying one out looks the target up
+//! fresh. Reads the shape `toStored` (dispatch.ts) writes and the one
+//! `StoredProposal` in cards.ts describes.
+import type { Card, Message } from "./cards";
+import type { Preset } from "./presets";
+
+export type Shown =
+  | { kind: "forward"; thread: string; title: string; text: string; verbatim: boolean; reason: string }
+  | { kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; text: string; verbatim: boolean; reason: string }
+  | { kind: "reopen"; card: string; question: string; text: string; verbatim: boolean; reason: string };
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+export function readStored(v: any): Shown | null {
+  if (!v || typeof v !== "object" || typeof v.text !== "string") return null;
+  const base = { text: v.text, verbatim: v.verbatim === true, reason: str(v.reason) };
+  if (v.kind === "forward" && typeof v.thread === "string") return { kind: "forward", thread: v.thread, title: str(v.title) || v.thread, ...base };
+  if (v.kind === "reopen" && typeof v.card === "string") return { kind: "reopen", card: v.card, question: str(v.question), ...base };
+  if (v.kind === "new_thread") {
+    const p = v.preset;
+    if (!p || typeof p.name !== "string" || typeof p.model !== "string" || typeof p.effort !== "string") return null;
+    if (p.agent !== "claude" && p.agent !== "codex") return null;
+    const preset: Preset = { name: p.name, agent: p.agent, model: p.model, effort: p.effort };
+    const w = v.workspace;
+    if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...base };
+    if (w && typeof w.id === "number") return { kind: "new_thread", workspace: { id: w.id, name: str(w.name), cwd: str(w.cwd) || str(v.cwd) }, preset, ...base };
+  }
+  return null;
+}
+
+/** The newest dispatcher message, if nothing but notes came after it. */
+export function standingDispatcher(card: Card): Message | null {
+  for (let i = card.messages.length - 1; i >= 0; i--) {
+    const m = card.messages[i];
+    if (m.from === "note") continue;
+    return m.from === "dispatcher" ? m : null;
+  }
+  return null;
+}
+
+/** The proposals the owner can still take: the newest dispatcher message's,
+ * while nothing but notes came after it. */
+export function activeProposals(card: Card): Shown[] {
+  const m = standingDispatcher(card);
+  return (m?.proposals ?? []).map(readStored).filter((p): p is Shown => p !== null);
+}
+
+/** The owner's newest words on a card: the last owner message, else the question of a card the owner opened. */
+export function lastOwnerWords(card: Card): string | null {
+  for (let i = card.messages.length - 1; i >= 0; i--) if (card.messages[i].from === "owner") return card.messages[i].text;
+  return card.origin === "owner" ? card.question : null;
+}
+
+/** The card as it was before the owner's newest message, for asking the dispatcher about that message again. */
+export function beforeLastOwner(card: Card): Card | null {
+  for (let i = card.messages.length - 1; i >= 0; i--)
+    if (card.messages[i].from === "owner") return { ...card, messages: card.messages.slice(0, i) };
+  return card.origin === "owner" ? null : card;
+}
+
+/** What a proposal does, in a few words, for the screen. */
+export function proposalLabel(p: Shown, preset?: Preset): string {
+  if (p.kind === "forward") return `Send to ${p.title}`;
+  if (p.kind === "reopen") return `Reopen "${p.question || p.card}" and send it there`;
+  return `Start a thread in ${p.workspace.name}`;
+}

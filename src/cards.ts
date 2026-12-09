@@ -12,7 +12,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync,
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Thread } from "./threads";
-import { rankCompare, waitsOnOwner } from "./order";
+import { waitsOnOwner } from "./order";
 
 /** The kinds, in the order the tab brings them. */
 export const KINDS = ["approval", "chore", "direction", "look"] as const;
@@ -125,7 +125,7 @@ export const MAX_OPTIONS = 9;
 /** The longest agent reply `whistle reply` takes. */
 export const MAX_REPLY = 4000;
 
-/** Wrysk, 2026-12-08: a shipped card with no objection leaves the list after 3 days. */
+/** Decided 2026-12-08: a shipped card with no objection leaves the list after 3 days. */
 export const SHIPPED_DAYS = 3;
 export const NO_OBJECTION = `no objection: left the shipped list after ${SHIPPED_DAYS} days`;
 
@@ -205,7 +205,7 @@ export function buildCard(
   const shipsUnless = !!input.shipsUnless;
   if (shipsUnless && kind === "approval") return { ok: false, error: "--ships-unless is not allowed on an approval: an approval waits for the owner" };
   if (shipsUnless && kind === "chore") return { ok: false, error: "--ships-unless is not allowed on a chore: only the owner can do it" };
-  // Wrysk, 2026-12-08: only a look call may ship without Wrysk; every other question waits.
+  // Decided 2026-12-08: only a look call may ship without the user; every other question waits.
   if (shipsUnless && kind !== "look") return { ok: false, error: `--ships-unless is only for a look call: a ${kind} waits for the owner` };
   if (shipsUnless && !pick) return { ok: false, error: "--ships-unless needs --pick: what you went ahead with" };
   const blocks = oneLine(input.blocks);
@@ -375,8 +375,6 @@ export type Where = "open" | "resolved" | "withdrawn";
 export type Why = "missing" | "open" | "resolved" | "withdrawn" | "not-yours" | "dispatcher" | "busy";
 
 export type ChangeResult = { ok: true; card: Card; was: Where } | { ok: false; why: Why };
-/** @deprecated: removed by SCREEN (use ChangeResult). */
-export type CloseResult = ChangeResult;
 
 type Step = { card: Card; to: Where } | { refuse: Why };
 
@@ -759,12 +757,13 @@ export class CardStore {
     return out;
   }
 
-  /** @deprecated: removed by SCREEN (use `say` with `resolve`). */
+  /** @deprecated: use `say` with `resolve`. Kept because src/decisions_cli.indep.test.ts calls it. */
   answer(id: string, fields: { answer: string; reached: boolean; sent_to: string }, now = new Date()): ChangeResult {
     return this.say(id, fields.answer, { resolve: true, reached: fields.reached, sentTo: fields.sent_to }, now);
   }
 
-  /** @deprecated: removed by SCREEN. Changes an open card in place. */
+  /** Changes an open card in place. The screen uses it for an objection to a
+   * shipped pick (`ships_unless` off, `objected_at` set), which has no method of its own. */
   update(id: string, fn: (it: Card) => Card): Card | null {
     const r = this.changeOpen(id, c => ({ card: fn(c), to: "open" }));
     return r.ok ? r.card : null;
@@ -848,25 +847,6 @@ export function cardMessage(card: Card, words: string, o: { wantsReply: boolean 
   return `[whistle card ${card.id}] ${head}${words}\n${replyLine(card.id, o.wantsReply)}`;
 }
 
-// ---- for today's tab; SCREEN replaces these ----
-
-/** @deprecated: removed by SCREEN (use order.ts). The cards a thread asked
- * that wait on the owner, in rank order; cards put to the back come after
- * all others, in the order they were put there. */
-export function decisionOrder(cards: Card[], later: string[] = []): Card[] {
-  const laterAt = new Map(later.map((id, i) => [id, i]));
-  return cards
-    .filter(c => c.from !== null && waitsOnOwner(c))
-    .sort((a, b) => (laterAt.get(a.id) ?? -1) - (laterAt.get(b.id) ?? -1) || rankCompare(a, b));
-}
-
-/** @deprecated: removed by SCREEN. The ships-unless digest, newest first. */
-export function shippedCards(cards: Card[]): Card[] {
-  return cards
-    .filter(i => i.ships_unless && i.from !== null)
-    .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
-}
-
 /** The live thread a card is with, or null when it no longer exists (or the
  * card is with the dispatcher). The conversation (provider and session)
  * decides when the card knows it; a pane whose session is not known (asleep,
@@ -900,18 +880,13 @@ export function sameAsker(a: Asker, b: Asker): boolean {
   return false;
 }
 
-/** @deprecated: removed by SCREEN. The owner's answer: the picked option, a typed note after it, or the typed text alone. */
+/** The owner's answer: the picked option, a typed note after it, or the typed text alone. */
 export function composeAnswer(card: Card, pick: number | null, text: string): string {
   const note = text.trim();
   const o = pick !== null ? currentChoices(card).options[pick] : undefined;
   const chosen = o ? (o.line ? `${o.label}: ${o.line}` : o.label) : "";
   if (chosen && note) return `${chosen} — ${note}`;
   return chosen || note;
-}
-
-/** @deprecated: removed by SCREEN (use cardMessage). What the asking thread receives for a resolving answer. */
-export function messageFor(card: Card, answer: string): string {
-  return cardMessage(card, answer, { wantsReply: false });
 }
 
 /** Where a card came from, for the screen. */

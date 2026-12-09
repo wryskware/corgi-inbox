@@ -1,11 +1,40 @@
 //! Terminal input to keys and mouse events: SGR mouse reports (1006),
 //! bracketed paste, arrows, and the control keys on the main block.
-import type { Key } from "../router_box";
+//! Enter is `\r`; Ctrl+J (`\n`) is a new line in a text; Alt+Enter arrives
+//! as Escape then Enter in one read.
 
+export type KeyName =
+  | "enter"
+  | "alt-enter"
+  | "newline"
+  | "tab"
+  | "shift-tab"
+  | "esc"
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "home"
+  | "end"
+  | "pgup"
+  | "pgdn"
+  | "backspace"
+  | "delete"
+  | "ctrl-u"
+  | "ctrl-w"
+  | "ctrl-c"
+  | "ctrl-d"
+  | "ctrl-o"
+  | "ctrl-s"
+  | "ctrl-p"
+  | "ctrl-r"
+  | "ctrl-v";
+
+export type Key = { text: string } | { name: KeyName };
 export type Mouse = { mouse: "press" | "wheel-up" | "wheel-down"; x: number; y: number; button: number };
 export type Event = Key | Mouse;
 
-const csi: Record<string, Exclude<Key, { text: string }>["name"]> = {
+const csi: Record<string, KeyName> = {
   "\x1b[A": "up",
   "\x1b[B": "down",
   "\x1b[C": "right",
@@ -21,6 +50,33 @@ const csi: Record<string, Exclude<Key, { text: string }>["name"]> = {
   "\x1b[1~": "home",
   "\x1b[4~": "end",
   "\x1b[3~": "delete",
+  "\x1b[5~": "pgup",
+  "\x1b[6~": "pgdn",
+  "\x1b[Z": "shift-tab",
+  // Alt+Enter, and the kitty / xterm modifyOtherKeys forms of it.
+  "\x1b\r": "alt-enter",
+  "\x1b[13;3u": "alt-enter",
+  "\x1b[27;3;13~": "alt-enter",
+};
+
+/** Control characters that are keys of their own. */
+const ctrl: Record<string, KeyName> = {
+  "\r": "enter",
+  "\n": "newline",
+  "\t": "tab",
+  "\x7f": "backspace",
+  "\b": "backspace",
+  "\x03": "ctrl-c",
+  "\x04": "ctrl-d",
+  "\x0f": "ctrl-o",
+  "\x10": "ctrl-p",
+  "\x12": "ctrl-r",
+  "\x13": "ctrl-s",
+  "\x15": "ctrl-u",
+  "\x16": "ctrl-v",
+  "\x17": "ctrl-w",
+  "\x01": "home",
+  "\x05": "end",
 };
 
 export class InputParser {
@@ -46,7 +102,8 @@ export class InputParser {
         }
         this.paste += s.slice(0, end);
         s = s.slice(end + 6);
-        out.push({ text: this.paste.replace(/\r\n?/g, "\n") });
+        // A paste is text, new lines and all: it never presses Enter.
+        out.push({ text: this.paste.replace(/\r\n?/g, "\n").replace(/\t/g, "  ") });
         this.paste = null;
         continue;
       }
@@ -92,38 +149,17 @@ export class InputParser {
         }
         flush();
         out.push({ name: "esc" });
-        s = s.slice(s[1] === "\x1b" ? 1 : 1);
+        s = s.slice(1);
         continue;
       }
       const c = s[0];
       s = s.slice(1);
-      if (c === "\r" || c === "\n") {
+      const name = ctrl[c];
+      if (name) {
         flush();
-        out.push({ name: "enter" });
-      } else if (c === "\t") {
-        flush();
-        out.push({ name: "tab" });
-      } else if (c === "\x7f" || c === "\b") {
-        flush();
-        out.push({ name: "backspace" });
-      } else if (c === "\x03") {
-        flush();
-        out.push({ name: "ctrl-c" });
-      } else if (c === "\x15") {
-        flush();
-        out.push({ name: "ctrl-u" });
-      } else if (c === "\x17") {
-        flush();
-        out.push({ name: "ctrl-w" });
-      } else if (c === "\x01") {
-        flush();
-        out.push({ name: "home" });
-      } else if (c === "\x05") {
-        flush();
-        out.push({ name: "end" });
-      } else if (c < " ") {
-        flush();
-      } else text += c;
+        out.push({ name });
+      } else if (c < " ") flush();
+      else text += c;
     }
     flush();
     return out;

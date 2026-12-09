@@ -1,38 +1,24 @@
-//! The terminal program: follows `corgi watch`, keeps summaries fresh, draws the
-//! inbox, and runs the router box's effects.
+//! The terminal program: follows `corgi watch`, keeps summaries fresh, draws
+//! the queue, and runs the screen's effects. Every send here comes from an
+//! effect the screen returned for the owner's key, and nothing is retried.
 import { statSync, watch as watchDir } from "node:fs";
 import { list as listCorgi, watch, type CorgiRunner, type ListSnapshot, type WatchSummary } from "./corgi";
 import { Summaries, type Summary, type SummaryJob } from "./summaries";
 import type { ModelFn } from "./model";
-import { choicesFor, initialChoice, route, type WorkspaceInfo } from "./router";
-import { RouterBox, type Effect } from "./router_box";
+import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, type WorkspaceInfo } from "./dispatch";
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
-import {
-  ago,
-  summaryKey,
-  isActive,
-  isWaiting,
-  mergeThreads,
-  otherThreads,
-  tagFor,
-  updateSince,
-  waitingThreads,
-  type Thread,
-} from "./threads";
-import { parserFor, transcriptExcerpt } from "./transcript";
-import { DecisionBox, type DecisionEffect } from "./decision_box";
-import {
-  askerPlace,
-  decisionOrder,
-  messageFor,
-  shippedCards,
-  threadFor,
-  type DailyCount,
-  type Card,
-  type CardStore,
-} from "./cards";
+import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
+import { parserFor, transcriptExcerpt, transcriptModel } from "./transcript";
+import { askerOf, cardMessage, threadFor, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { nextCard } from "./order";
+import { loadPresets, type Preset, type PresetFile } from "./presets";
+import { activeProposals, type Shown } from "./proposals";
+import { buildQueue, type Queue } from "./queue";
+import { CARD, DRAFT, atMatches, Screen, type Effect, type World } from "./screen";
+import { endedTurnWithoutReply, noReplyNote } from "./turn_end";
+import { readLaunched, type Launched } from "./launched";
 import { InputParser, type Event } from "./tui/input";
-import { diff, listOrder, QUIET_KEY, render, type Frame, type View } from "./tui/render";
+import { diff, render, shortModel, type Frame, type OpenCard, type View } from "./tui/render";
 
 export interface AppDeps {
   corgi: CorgiRunner;
@@ -44,9 +30,21 @@ export interface AppDeps {
   outbox: string;
   stdin: NodeJS.ReadStream;
   stdout: NodeJS.WriteStream;
-  /** The declared decisions; without it the tab shows no Decisions section. */
-  cards?: CardStore | null;
+  cards: CardStore;
+  /** The presets; read from the presets file when not given. */
+  presets?: PresetFile;
+  /** The state folder, for what Whistle started each pane on; none when not given. */
+  state?: string;
+  now?: () => number;
 }
+
+const fail = (error: string, message: string, mayHaveArrived = false): Extract<Outcome, { ok: false }> => ({ ok: false, error, message, mayHaveArrived });
+
+export function threadLabel(t: Thread): string {
+  return `${t.workspace.name} · ${t.title || t.key} (${t.key})`;
+}
+
+const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
 
 export class App {
   private watchSummary: WatchSummary | null = null;
@@ -56,9 +54,8 @@ export class App {
   private prev = new Map<string, { ready: boolean; needs: boolean }>();
   private firstSummary = true;
   private wantSummary = new Set<string>();
-  box = new RouterBox();
-  private selected: string | null = null;
-  private scroll = 0;
+  /** When each thread was last seen working, for telling that a turn ended. */
+  private lastWorking = new Map<string, number>();
   private status = "starting…";
   private connected = false;
   private frame: Frame | null = null;
@@ -68,31 +65,35 @@ export class App {
   private listTimer: ReturnType<typeof setTimeout> | null = null;
   private listBusy = false;
   private listAgain = false;
-  private routeId = 0;
   private tick: ReturnType<typeof setInterval> | null = null;
   private closed = false;
-  // ---- decisions ----
   /** Every open card, ships-unless ones included. */
   cards: Card[] = [];
-  /** Cards put to the back, in the order they were put there. */
-  private later: string[] = [];
-  /** The card on screen. It stays until it is answered, closed or put back,
-   * so a new card never takes a key meant for the one being read. */
-  private shownId: string | null = null;
-  /** Which part takes typing. */
-  focus: "decision" | "router" = "router";
-  /** The owner left the Decisions section with Esc; it is not taken back by itself. */
-  private left = false;
-  /** Whether the quiet threads (idle, done, asleep) are listed under their fold line. */
-  private quietOpen = false;
-  decision = new DecisionBox();
-  /** A gone thread's answer handed to the router box: closed when that send succeeds. */
-  private routed: { id: string; answer: string } | null = null;
+  private seen: Map<string, number> | null = null;
   private count: DailyCount | null = null;
   private stopCardsWatch: (() => void) | null = null;
   private cardsTimer: ReturnType<typeof setTimeout> | null = null;
+  screen = new Screen();
+  /** Dispatcher calls running, by card id. */
+  private looking = new Map<string, { started: number; ac: AbortController; n: number }>();
+  private lookSeq = 0;
+  readonly presets: PresetFile;
+  private presetsError: string | null = null;
+  private launched = new Map<number, Launched>();
+  private models = new Map<string, { size: number; model: string | null }>();
 
-  constructor(readonly d: AppDeps) {}
+  constructor(readonly d: AppDeps) {
+    if (d.presets) this.presets = d.presets;
+    else {
+      const l = loadPresets();
+      this.presets = l.presets;
+      this.presetsError = l.error ? `presets: ${l.error}; using the built-in list` : null;
+    }
+  }
+
+  private now() {
+    return this.d.now?.() ?? Date.now();
+  }
 
   start() {
     const out = this.d.stdout;
@@ -114,10 +115,12 @@ export class App {
       },
     );
     this.watchCards();
+    // Once a second while the dispatcher looks (its clock is on screen); every 15 s otherwise.
+    let n = 0;
     this.tick = setInterval(() => {
-      this.loadCards();
-      this.draw();
-    }, 15_000);
+      if (++n % 15 === 0) this.loadCards();
+      if (this.looking.size || n % 15 === 0) this.draw();
+    }, 1000);
     this.draw();
   }
 
@@ -127,6 +130,7 @@ export class App {
     this.stopWatch?.();
     this.stopCardsWatch?.();
     if (this.tick) clearInterval(this.tick);
+    for (const l of this.looking.values()) l.ac.abort();
     this.d.stdout.write("\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     if (this.d.stdin.isTTY) this.d.stdin.setRawMode(false);
     if (code === 0) process.exit(0);
@@ -150,6 +154,7 @@ export class App {
     }
     this.prev = new Map(this.threads.map(t => [t.key, { ready: t.section === "ready", needs: t.needsInput }]));
     this.firstSummary = false;
+    this.checkTurns();
     this.scheduleList();
     this.draw();
   }
@@ -157,7 +162,9 @@ export class App {
   private rebuild() {
     if (!this.watchSummary) return;
     this.threads = mergeThreads(this.watchSummary, this.list);
-    this.since = updateSince(this.since, this.threads, Date.now());
+    const now = this.now();
+    this.since = updateSince(this.since, this.threads, now);
+    for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
   }
 
   private scheduleList() {
@@ -184,7 +191,10 @@ export class App {
           if (k && !this.d.summaries.get(k)) this.wantSummary.add(t.key);
         }
       this.runSummaries();
+      if (this.d.state) this.launched = readLaunched(this.d.state);
+      void this.readModels();
       if (this.status === "starting…") this.status = "";
+      this.checkTurns();
     } catch (e) {
       this.status = `corgi list failed: ${(e as Error).message}`;
     } finally {
@@ -195,6 +205,38 @@ export class App {
         this.scheduleList();
       }
     }
+  }
+
+  /** The model each Claude thread's transcript names, read again when the transcript grows. */
+  private async readModels() {
+    for (const t of this.threads) {
+      if (!t.transcript || t.provider !== "claude") continue;
+      let size: number;
+      try {
+        size = statSync(t.transcript).size;
+      } catch {
+        continue;
+      }
+      const old = this.models.get(t.transcript);
+      if (old && old.size === size) continue;
+      this.models.set(t.transcript, { size, model: old?.model ?? null });
+      try {
+        const model = await transcriptModel(t.provider, t.transcript);
+        this.models.set(t.transcript, { size, model: model ?? old?.model ?? null });
+      } catch {}
+    }
+    this.draw();
+  }
+
+  /** What is known of a thread's model and effort: the preset Whistle started it on, else its transcript's model. Never a guess. */
+  modelOf(t: Thread): string | null {
+    const fromTranscript = t.transcript ? (this.models.get(t.transcript)?.model ?? null) : null;
+    const l = t.pane !== null ? this.launched.get(t.pane) : undefined;
+    if (l && (!fromTranscript || fromTranscript === l.model) && (!t.provider || t.provider === l.agent)) {
+      const p = this.presets.presets.find(x => x.model === l.model && x.effort === l.effort);
+      return p ? p.name : shortModel(l.model, l.effort);
+    }
+    return fromTranscript ? shortModel(fromTranscript) : null;
   }
 
   private runSummaries() {
@@ -251,12 +293,11 @@ export class App {
     return this.list?.workspaces ?? [];
   }
 
-  // ---- decisions ----
+  // ---- cards ----
 
   /** Re-reads the cards when the folder changes (and on the tick, in case a change was missed). */
   private watchCards() {
     const store = this.d.cards;
-    if (!store) return;
     try {
       store.ensure();
       const w = watchDir(store.openDir, () => {
@@ -276,7 +317,6 @@ export class App {
 
   loadCards() {
     const store = this.d.cards;
-    if (!store) return;
     try {
       store.expireShipped();
     } catch {}
@@ -284,217 +324,197 @@ export class App {
     try {
       this.count = store.count();
     } catch {}
-    const ids = new Set(this.cards.map(i => i.id));
-    this.later = this.later.filter(id => ids.has(id));
-    this.decision.keepOnly(ids);
-    const cur = this.current();
-    this.decision.showing(cur?.id ?? null);
-    if (!cur && this.focus === "decision") this.focus = "router";
-    if (cur && this.focus === "router" && !this.left && this.box.mode.kind === "edit" && !this.box.text && this.selected === null)
-      this.focus = "decision";
+    const first = this.seen === null;
+    const before = this.seen ?? new Map<string, number>();
+    this.seen = new Map(this.cards.map(c => [c.id, c.messages.length]));
+    const w = this.world();
+    this.screen.reconcile(w);
+    if (first) {
+      // At start the best card is open.
+      const best = nextCard(w.queue.waiting, null, w.queue.keyOf);
+      if (best) this.screen.openCard(best.id);
+    } else {
+      // A new card, or a reply on a card that is not open, is a line in the list and a word in the status line.
+      const open = this.screen.openKey;
+      for (const c of this.cards) {
+        if (c.ships_unless || CARD + c.id === open) continue;
+        const was = before.get(c.id);
+        const last = c.messages[c.messages.length - 1];
+        if (was === undefined && c.origin === "agent" && c.turn === "owner") this.status = `new card from ${c.from?.title || "a thread"}: ${c.question}`;
+        else if (was !== undefined && c.messages.length > was && last?.from === "agent") this.status = `a reply on "${c.question}"`;
+      }
+    }
+    this.checkTurns();
   }
 
-  /** The normal open cards, in the order the tab brings them. */
-  private ordered(): Card[] {
-    return decisionOrder(this.cards, this.later);
-  }
-
-  /** The card on screen: the one already shown while it is open and still
-   * waits on the owner, else the first in order. */
-  current(): Card | null {
-    const shown = this.shownId ? this.cards.find(i => i.id === this.shownId && !i.ships_unless) : undefined;
-    if (shown) return shown;
-    const next = this.ordered()[0] ?? null;
-    this.shownId = next?.id ?? null;
-    return next;
-  }
-
-  private applyDecision(e: DecisionEffect) {
-    switch (e.type) {
-      case "send":
-        void this.answer(e.id, e.answer);
-        return;
-      case "later":
-        this.later = [...this.later.filter(x => x !== e.id), e.id];
-        if (this.shownId === e.id) this.shownId = null;
-        this.decision.clear(e.id);
-        this.decision.showing(this.current()?.id ?? null);
-        this.decision.note = this.current()?.id === e.id ? "it is the only one" : "put to the back of the list";
-        return;
-      case "leave":
-        this.focus = "router";
-        this.left = true;
-        return;
+  /** A card that waited on its thread, whose thread ended its turn without replying, comes back to the owner. */
+  private checkTurns() {
+    if (!this.list) return;
+    let changed = false;
+    for (const c of this.cards) {
+      if (c.turn !== "agent" || c.party !== "thread") continue;
+      const t = threadFor(c, this.threads);
+      if (!t || !endedTurnWithoutReply(c, t, this.lastWorking.get(t.key) ?? null)) continue;
+      const s = this.summary(t);
+      const r = this.d.cards.note(c.id, noReplyNote(s ? s.needs.line || s.inflight : null));
+      if (r.ok) changed = true;
+    }
+    if (changed) {
+      this.cards = this.d.cards.open();
+      this.screen.reconcile(this.world());
     }
   }
 
-  /** Sends the owner's answer to the asking thread, once. A gone thread's
-   * answer goes to the router box instead, to be sent elsewhere. */
-  private async answer(id: string, answer: string) {
-    const card = this.cards.find(i => i.id === id) ?? this.d.cards?.get(id) ?? null;
-    const fail = (error: string, message: string): Outcome => ({ ok: false, error, message, mayHaveArrived: false });
-    if (!card || !this.d.cards) {
-      this.decision.sent(id, fail("NotOpen", "that card is no longer open"));
-      this.draw();
-      return;
-    }
-    if (!this.list) {
-      this.decision.sent(id, fail("NotReady", "the threads are not known yet; nothing was sent"));
-      this.draw();
-      return;
-    }
-    const t = threadFor(card, this.threads);
-    if (!t) {
-      this.handOff(card, answer);
-      this.draw();
-      return;
-    }
-    let outcome: Outcome;
-    try {
-      outcome = await deliver(this.d.corgi, t, messageFor(card, answer));
-    } catch (err) {
-      outcome = { ok: false, error: "SendFailed", message: String((err as Error).message), mayHaveArrived: true };
-    }
-    if (outcome.ok) {
-      const r = this.d.cards.answer(id, { answer, reached: true, sent_to: threadLabel(t) });
-      outcome = {
-        ok: true,
-        reply: r.ok ? `answered · ${outcome.reply}` : `${outcome.reply} · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`,
-      };
-      this.later = this.later.filter(x => x !== id);
-      if (this.shownId === id) this.shownId = null;
-    }
-    this.decision.sent(id, outcome);
-    this.loadCards();
-    this.draw();
+  // ---- what the screen sees ----
+
+  private queueCache: Queue | null = null;
+
+  queue(): Queue {
+    return buildQueue({
+      cards: this.cards,
+      threads: this.threads,
+      known: this.list !== null,
+      since: this.since,
+      summary: t => this.summary(t),
+      view: this.screen.view,
+      sort: this.screen.sort,
+      drafts: this.screen.drafts,
+      open: this.screen.folds,
+    });
   }
 
-  /** The asking thread is gone: the answer goes into the router box, which
-   * proposes threads and sends only on the owner's Enter. */
-  private handOff(card: Card, answer: string) {
-    if (this.box.mode.kind !== "edit" || this.box.text) {
-      this.decision.handedOff(card.id, "the thread is gone and the router box holds a message: send or clear it first");
-      return;
-    }
-    this.decision.handedOff(card.id, "the thread is gone: the router box has the answer");
-    this.routed = { id: card.id, answer };
-    this.box.text = messageFor(card, answer);
-    this.box.cursor = this.box.text.length;
-    this.focus = "router";
-    this.left = true;
-    this.apply(this.box.key({ name: "enter" }));
+  world(): World {
+    const queue = this.queue();
+    this.queueCache = queue;
+    return {
+      queue,
+      card: id => this.cards.find(c => c.id === id) ?? null,
+      threadOf: c => (this.list ? threadFor(c, this.threads) : null),
+      known: this.list !== null,
+      threads: this.threads,
+      looking: id => this.looking.has(id),
+      presets: this.presets,
+    };
   }
-
-  /** The owner objects to a shipped pick: the card becomes a normal one and
-   * comes on screen, for the objection to be written and sent. */
-  private object(id: string) {
-    const it = this.d.cards?.update(id, x => ({ ...x, ships_unless: false, objected_at: new Date().toISOString() }));
-    this.selected = null;
-    if (!it) {
-      this.status = "that card is no longer open";
-      this.loadCards();
-      return;
-    }
-    if (this.shownId) this.decision.clear(this.shownId);
-    this.loadCards();
-    this.shownId = id;
-    this.decision.showing(id);
-    this.focus = "decision";
-    this.left = false;
-    this.decision.note = "write what you want instead; Enter sends it as an objection";
-  }
-
-  /** A click on a picture: Corgi's image view shows it. */
-  private async openPicture(path: string) {
-    let r: Outcome;
-    try {
-      r = await openImage(this.d.corgi, path, this.d.ownPane);
-    } catch (e) {
-      r = { ok: false, error: "OpenFailed", message: String((e as Error).message), mayHaveArrived: false };
-    }
-    this.status = r.ok ? r.reply : `could not open the picture: ${r.message}`;
-    this.draw();
-  }
-
-  // ---- view ----
 
   view(): View {
-    const now = Date.now();
-    const waiting = waitingThreads(this.threads, this.since);
-    // Threads that filed cards are shown by them; the summary is the fallback.
-    const filed = new Map<string, number>();
-    for (const it of this.cards) {
-      if (it.ships_unless) continue;
-      const t = threadFor(it, this.threads);
-      if (t) filed.set(t.key, (filed.get(t.key) ?? 0) + 1);
+    const now = this.now();
+    const w = this.world();
+    const q = w.queue;
+    const s = this.screen;
+    const key = s.openKey;
+    let open: OpenCard | null = null;
+    if (key) {
+      const ui = s.ui(key);
+      if (key.startsWith(DRAFT)) {
+        const t = this.threads.find(x => x.key === key.slice(DRAFT.length)) ?? null;
+        open = this.openCard(key, null, t, t ? "live" : "gone", ui, now, t?.title ?? key.slice(DRAFT.length));
+      } else {
+        const c = w.card(key.slice(CARD.length));
+        if (c) {
+          const t = w.threadOf(c);
+          const state = c.party === "dispatcher" || !c.from ? "dispatcher" : !this.list ? "unknown" : t ? "live" : "gone";
+          open = this.openCard(key, c, t, state, ui, now, "");
+        }
+      }
     }
-    const needs = waiting.map(t => {
-      const c = this.summary(t);
-      const n = filed.get(t.key) ?? 0;
-      return {
-        thread: t,
-        tag: tagFor(t, c?.needs.kind),
-        waited: ago(now - (this.since.get(t.key) ?? now)),
-        summary: n ? `${n} decision${n === 1 ? "" : "s"} filed` : c ? c.needs.line || c.inflight : "",
-      };
-    });
-    const rest = otherThreads(this.threads).map(t => ({ thread: t, about: this.summary(t)?.about ?? "" }));
-    const others = rest.filter(o => isActive(o.thread)),
-      quiet = rest.filter(o => !isActive(o.thread));
-    const shipped = shippedCards(this.cards).map(it => ({
-      key: `card:${it.id}`,
-      card: it,
-      waited: ago(now - Date.parse(it.created)),
-      from: askerPlace(it.from),
-    }));
+    // The selected row, for the list; the open card is drawn in its place.
+    const selected = s.focus.kind === "list" ? s.focus.key : null;
+    const drafted = new Set<string>();
+    for (const e of q.entries) if ((e.t === "card" || e.t === "draft") && s.hasUi(e.key) && !s.ui(e.key).editor.empty) drafted.add(e.key);
+    const at = !key ? atMatches(s.bottom.text, this.threads) : null;
+    if (at && s.match >= at.threads.length) s.match = Math.max(0, at.threads.length - 1);
+    const high = q.waiting.filter(c => c.priority === "high").length;
+    const oldest = q.waiting.reduce<number | null>((m, c) => {
+      const t = Date.parse(c.created);
+      return Number.isFinite(t) && (m === null || t < m) ? t : m;
+    }, null);
     const busy = this.d.summaries.busy;
-    const status = [this.status, busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
-    const base: View = {
-      box: this.box,
-      needs,
-      others,
-      quiet,
-      quietOpen: this.quietOpen,
-      shipped,
-      selected: this.selected,
-      scroll: this.scroll,
+    const status = [s.note || this.status, this.presetsError ?? "", busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
+    return {
+      entries: q.entries,
+      selected,
+      open,
+      now,
+      looking: new Map([...this.looking].map(([id, l]) => [id, l.started])),
+      drafted,
+      modelOf: t => this.modelOf(t),
+      viewLabel: this.viewLabel(),
+      sortLabel: SORT_LABEL[s.sort] ?? s.sort,
+      counts: { open: q.waiting.length, high, oldest },
+      bottom: { editor: s.bottom, focused: !key, matches: at && !at.rest ? at.threads : [], match: s.match, addressed: !!at },
+      hint: this.hint(),
       status,
       connected: this.connected,
-    };
-    if (this.selected && !listOrder(base).includes(this.selected)) this.selected = base.selected = null;
-    if (!this.d.cards) return base;
-    const cur = this.current();
-    const open = this.cards.filter(i => !i.ships_unless).length;
-    return {
-      ...base,
-      focus: this.focus,
-      decisionsOpen: open,
-      count: this.count ? countLine(this.count, now) : "",
-      decision: cur
-        ? {
-            card: cur,
-            waited: ago(now - Date.parse(cur.created)),
-            from: askerPlace(cur.from),
-            thread: !this.list ? "unknown" : threadFor(cur, this.threads) ? "live" : "gone",
-            focused: this.focus === "decision",
-            draft: this.decision.draft(cur.id),
-            mode: this.decision.mode,
-            note: this.decision.note,
-          }
-        : null,
+      scroll: s.scroll,
+      follow: s.follow,
     };
   }
 
-  private order(): string[] {
-    return listOrder(this.view());
+  private openCard(key: string, card: Card | null, thread: Thread | null, state: OpenCard["threadState"], ui: ReturnType<Screen["ui"]>, now: number, toTitle: string): OpenCard {
+    const l = card ? this.looking.get(card.id) : undefined;
+    return {
+      key,
+      card,
+      thread,
+      threadState: state,
+      toTitle,
+      ui,
+      proposals: card ? activeProposals(card) : [],
+      presets: this.presets,
+      presetFor: (i, p) => this.screen.presetFor(ui, i, p, this.presets),
+      looking: l ? now - l.started : null,
+      escalate: shortModel(this.presets.escalate.model),
+      showPlace: this.screen.sort !== "thread" && this.screen.sort !== "workspace",
+    };
+  }
+
+  private viewLabel(): string {
+    const v = this.screen.view;
+    if ("all" in v) return "everything";
+    if ("workspace" in v) return this.workspaces().find(w => w.id === v.workspace)?.name ?? this.threads.find(t => t.workspace.id === v.workspace)?.workspace.name ?? `workspace ${v.workspace}`;
+    const t = this.threads.find(x => x.key === v.thread);
+    return t?.title || this.cards.find(c => this.queueCache?.keyOf(c) === v.thread)?.from?.title || "one thread";
+  }
+
+  private hint(): string {
+    const s = this.screen;
+    const keys = "Ctrl+V view · Ctrl+R sort";
+    if (s.openKey) {
+      const c = s.openKey.startsWith(CARD) ? this.cards.find(x => CARD + x.id === s.openKey) : null;
+      return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll the card · Esc back to the list`;
+    }
+    if (!s.bottom.empty) {
+      const at = atMatches(s.bottom.text, this.threads);
+      if (at) return "Enter open a card to the highlighted thread · ↑ ↓ choose · nothing is sent yet · Ctrl+C clear";
+      return "Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear";
+    }
+    const sel = s.focus.kind === "list" ? s.focus.key : null;
+    const what = !sel
+      ? "↑ ↓ move"
+      : sel.startsWith(CARD) || sel.startsWith(DRAFT)
+        ? "Enter open · Tab go to its thread · Ctrl+P priority"
+        : sel.startsWith("thread:")
+          ? "Enter go to the thread · type to open a card to it"
+          : sel.startsWith("fold:")
+            ? "Enter list them or fold them"
+            : sel.startsWith("shipped:")
+              ? "Enter object to what it shipped"
+              : "";
+    return `${what}${sel ? " · ↑ ↓ move" : ""} · ${keys} · type to start a card · Ctrl+C quit`;
   }
 
   draw() {
     if (this.closed) return;
+    // The newest word wins the status line: the screen's own, or the program's.
+    if (this.screen.note) {
+      this.status = this.screen.note;
+      this.screen.note = "";
+    }
     const w = this.d.stdout.columns || 100,
       h = this.d.stdout.rows || 30;
     this.frame = render(this.view(), w, h);
-    this.scroll = this.frame.scroll;
+    this.screen.scroll = this.frame.scroll;
     this.d.stdout.write(diff(this.shown, this.frame.lines, this.frame.cursor));
     this.shown = this.frame.lines;
   }
@@ -507,160 +527,330 @@ export class App {
   }
 
   onEvent(e: Event) {
-    this.handle(e);
-    // A gone thread's answer stays tied to its card only while the box holds it.
-    if (this.routed && this.box.mode.kind === "edit" && !this.box.text) this.routed = null;
-  }
-
-  private handle(e: Event) {
     if ("mouse" in e) {
-      if (e.mouse === "wheel-up") this.scroll = Math.max(0, this.scroll - 3);
-      else if (e.mouse === "wheel-down") this.scroll += 3;
-      else {
-        const key = this.frame?.rows.get(e.y);
-        if (key?.startsWith("picture:")) {
-          const path = this.current()?.pictures[Number(key.slice(8))];
-          if (path) void this.openPicture(path);
-        } else if (key === "decision") {
-          if (this.current() && this.box.mode.kind === "edit" && !this.box.text) {
-            this.focus = "decision";
-            this.left = false;
-          }
-        } else if (key?.startsWith("card:")) this.selected = key;
-        else if (key === QUIET_KEY) {
-          this.selected = key;
-          this.quietOpen = !this.quietOpen;
-        } else if (key) {
-          this.selected = key;
-          if (this.box.mode.kind === "edit") void this.goto(key);
-        }
-      }
-      return;
-    }
-    const card = this.focus === "decision" && this.box.mode.kind === "edit" ? this.current() : null;
-    if (card) {
-      if ("name" in e && e.name === "ctrl-c") {
-        const m = this.decision.mode.kind;
-        if (m === "failed") this.decision.key({ name: "esc" }, card);
-        else if (m === "edit" && this.decision.hasDraft(card.id)) this.decision.clear(card.id);
-        else if (m === "edit") this.quit(0);
+      if (e.mouse === "wheel-up" || e.mouse === "wheel-down") {
+        const c = this.frame?.card;
+        this.screen.wheel(e.mouse === "wheel-up" ? -1 : 1, !!c && e.y >= c.y0 && e.y <= c.y1);
         return;
       }
-      this.applyDecision(this.decision.key(e, card));
+      const hit = this.frame?.hits.get(e.y)?.find(h => e.x >= h.x0 && e.x < h.x1);
+      if (hit) this.run(this.screen.click(hit.key, this.world()));
       return;
     }
-    if ("name" in e && e.name === "ctrl-c") {
-      if (this.box.mode.kind !== "edit") {
-        this.apply(this.box.key({ name: "esc" }));
-        return;
-      }
-      if (this.box.text) {
-        this.box.text = "";
-        this.box.cursor = 0;
-        return;
-      }
-      this.quit(0);
-      return;
-    }
-    const effect = this.box.key(e);
-    if (effect.type === "pass" && "name" in e) this.listKey(e.name);
-    else this.apply(effect);
+    this.run(this.screen.key(e, this.world()));
   }
 
-  private listKey(name: string) {
-    if (name === "tab" && this.current() && !this.box.text) {
-      this.focus = "decision";
-      this.left = false;
-      this.selected = null;
-      return;
-    }
-    const order = this.order();
-    if (!order.length) return;
-    const i = this.selected ? order.indexOf(this.selected) : -1;
-    if (name === "down") this.selected = order[Math.min(order.length - 1, i + 1)];
-    else if (name === "up") this.selected = order[Math.max(0, i < 0 ? 0 : i - 1)];
-    else if (name === "enter" && this.selected?.startsWith("card:")) this.object(this.selected.slice(5));
-    else if (name === "enter" && this.selected === QUIET_KEY) this.quietOpen = !this.quietOpen;
-    else if (name === "enter" && this.selected) void this.goto(this.selected);
-    else if (name === "esc") this.selected = null;
+  private run(effects: Effect[]) {
+    for (const e of effects) void this.apply(e);
   }
 
-  private apply(e: Effect) {
+  private async apply(e: Effect): Promise<void> {
     switch (e.type) {
-      case "route":
-        void this.route(e.text);
-        return;
-      case "cancel-route":
-        this.routeId++;
-        return;
       case "send":
-        void this.send(e);
-        return;
+        return this.send(e.id, e.words, e.wantsReply, e.resolve);
+      case "send-new":
+        return this.sendNew(e.thread, e.words, e.wantsReply, e.resolve);
+      case "ask":
+        return this.ask(e.text);
+      case "dispatch":
+        return this.runDispatch(e.id, e.text, e.record, e.escalate, e.before);
+      case "cancel":
+        return this.cancel(e.id);
+      case "carry":
+        return this.carry(e.id, e.proposal, e.preset);
+      case "close":
+        return this.close(e.id);
+      case "retag": {
+        const r = this.d.cards.retag(e.id, e.priority);
+        this.status = r.ok ? `priority ${e.priority}` : "that card is no longer open";
+        this.loadCards();
+        return this.draw();
+      }
+      case "object":
+        return this.object(e.id);
       case "goto":
-        if (e.choice.kind === "thread") void this.goto(e.choice.thread.key);
-        return;
+        return this.goto(e.thread);
+      case "picture":
+        return this.openPicture(e.path);
+      case "quit":
+        return this.quit(0);
     }
   }
 
-  private async route(text: string) {
-    const id = ++this.routeId;
-    const threads = [...this.threads];
-    const summaries = new Map(threads.map(t => [t.key, this.summary(t)]));
+  /** The card to open after one is done with: the same thread's next, unless a high card cuts in. */
+  private nextAfter(card: Card | null): string | null {
+    const q = this.world().queue;
+    const n = nextCard(q.waiting, card ? q.keyOf(card) : null, q.keyOf);
+    return n ? CARD + n.id : null;
+  }
+
+  private async deliverTo(t: Thread, text: string): Promise<Outcome> {
     try {
-      const r = await route(this.d.model, text, threads, summaries, this.workspaces());
-      if (id !== this.routeId) return;
-      const own = this.list?.panes.find(p => p.id === this.d.ownPane)?.workspace ?? null;
-      const choices = choicesFor(r, this.workspaces(), own);
-      this.box.routed(choices, initialChoice(choices));
-    } catch (e) {
-      if (id === this.routeId) this.box.routeFailed((e as Error).message);
+      return await deliver(this.d.corgi, t, text);
+    } catch (err) {
+      return fail("SendFailed", String((err as Error).message), true);
     }
+  }
+
+  /** The owner's words to a card's live thread, once. */
+  private async send(id: string, words: string, wantsReply: boolean, resolve: boolean) {
+    const key = CARD + id;
+    const card = this.d.cards.get(id);
+    if (!card) return this.finish(key, fail("NotOpen", "that card is no longer open; nothing was sent"), null);
+    if (!this.list) return this.finish(key, fail("NotReady", "the threads are not known yet; nothing was sent"), null);
+    const t = threadFor(card, this.threads);
+    if (!t) return this.finish(key, fail("Gone", "its thread is gone; nothing was sent"), null);
+    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply }));
+    if (!outcome.ok) return this.finish(key, outcome, null);
+    const r = this.d.cards.say(id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
+    this.loadCards();
+    const note = r.ok
+      ? `${resolve ? "sent and resolved" : "sent; waiting for its reply"} · ${outcome.reply}`
+      : `sent · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`;
+    this.finish(key, { ok: true, reply: note }, this.nextAfter(card) ?? (resolve ? null : key));
+  }
+
+  /** A card the owner opened to a thread: filed, then its first words sent. */
+  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean) {
+    const key = DRAFT + threadKey;
+    const t = this.threads.find(x => x.key === threadKey);
+    if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
+    let card: Card;
+    try {
+      card = this.d.cards.file({
+        created: new Date(this.now()).toISOString(),
+        origin: "owner",
+        party: "thread",
+        from: askerOf(t),
+        kind: null,
+        question: words,
+        options: [],
+        pick: null,
+        blocks: "",
+        pictures: [],
+        ships_unless: false,
+        turn: "owner",
+      });
+    } catch (e) {
+      return this.finish(key, fail("FileFailed", `could not file the card: ${(e as Error).message}; nothing was sent`), null);
+    }
+    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply }));
+    this.loadCards();
+    if (!outcome.ok) {
+      // The card stays, with the words kept in its input; nothing is sent again by itself.
+      this.screen.rekey(key, CARD + card.id);
+      return this.finish(CARD + card.id, outcome, null);
+    }
+    this.d.cards.say(card.id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
+    this.loadCards();
+    this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}` }, this.nextAfter(null) ?? (resolve ? null : CARD + card.id));
+  }
+
+  private finish(key: string, outcome: Outcome, next: string | null) {
+    this.screen.done(key, outcome, next);
+    this.screen.reconcile(this.world());
     this.draw();
   }
 
-  private async send(e: Extract<Effect, { type: "send" }>) {
-    let outcome: Outcome;
+  /** The bottom line: an owner's card, with the dispatcher. */
+  private async ask(text: string) {
+    let card: Card;
     try {
-      if (e.choice.kind === "thread") {
-        const fresh = this.threads.find(t => t.key === (e.choice as any).thread.key) ?? e.choice.thread;
-        outcome = await deliver(this.d.corgi, fresh, e.text);
-      } else {
-        // The old router box has no preset choice: it starts on the presets file's default (DISPATCH).
-        const { defaultPreset } = await import("./presets");
-        outcome = await startNewThread(this.d.corgi, e.choice.workspace, e.text, defaultPreset(), { exe: this.d.exe, outbox: this.d.outbox });
+      card = this.d.cards.file({
+        created: new Date(this.now()).toISOString(),
+        origin: "owner",
+        party: "dispatcher",
+        from: null,
+        kind: null,
+        question: text,
+        options: [],
+        pick: null,
+        blocks: "",
+        pictures: [],
+        ships_unless: false,
+        turn: "dispatcher",
+      });
+    } catch (e) {
+      this.screen.bottom.set(text);
+      this.status = `could not file the card: ${(e as Error).message}`;
+      return this.draw();
+    }
+    this.loadCards();
+    this.screen.openCard(card.id);
+    await this.runDispatch(card.id, text, false, false, null);
+  }
+
+  /** The cards and threads the dispatcher is shown, from what the tab already holds. */
+  context(): DispatchContext {
+    const now = this.now();
+    let resolved: Card[] = [];
+    try {
+      resolved = this.d.cards.resolved({ sinceMs: now - RESOLVED_DAYS * 86_400_000, limit: MAX_RESOLVED });
+    } catch {}
+    return {
+      threads: [...this.threads],
+      summaries: new Map(this.threads.map(t => [t.key, this.summary(t)])),
+      workspaces: this.workspaces(),
+      presets: this.presets,
+      open: this.cards.filter(c => !c.ships_unless),
+      resolved,
+    };
+  }
+
+  /** One dispatcher call on a card; the keys stay free while it runs. Its answer is stored on the card. */
+  private async runDispatch(id: string, text: string, record: boolean, escalate: boolean, before: Card | null) {
+    if (this.looking.has(id)) return;
+    if (record) {
+      const r = this.d.cards.say(id, text);
+      if (!r.ok) {
+        this.status = "that card is no longer open";
+        return this.draw();
       }
-    } catch (err) {
-      outcome = { ok: false, error: "SendFailed", message: String((err as Error).message), mayHaveArrived: true };
     }
-    const routed = this.routed;
-    if (outcome.ok && routed && this.d.cards) {
-      const to = e.choice.kind === "thread" ? threadLabel(e.choice.thread) : `a new thread in ${e.choice.workspace.name}`;
-      const r = this.d.cards.answer(routed.id, { answer: routed.answer, reached: true, sent_to: to });
-      this.routed = null;
-      if (r.ok) outcome = { ok: true, reply: `answered · ${outcome.reply}` };
-      if (this.shownId === routed.id) this.shownId = null;
-      this.left = false;
-      this.decision.note = "";
+    const ac = new AbortController();
+    const n = ++this.lookSeq;
+    this.looking.set(id, { started: this.now(), ac, n });
+    this.loadCards();
+    this.draw();
+    const m = escalate ? this.presets.escalate : this.presets.dispatcher;
+    try {
+      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal });
+      if (this.looking.get(id)?.n !== n) return;
+      this.looking.delete(id);
+      const r = this.d.cards.dispatcherSaid(id, {
+        text: reply.say || (reply.proposals.length ? "" : "(the dispatcher said nothing)"),
+        model: reply.model,
+        effort: reply.effort,
+        // dispatch.ts stores a proposal's workspace as its id; proposals.ts reads either shape.
+        proposals: reply.proposals.map(toStored) as unknown as StoredProposal[],
+      });
+      if (!r.ok) this.status = "the dispatcher answered on a card that has since closed";
+      if (this.screen.hasUi(CARD + id)) this.screen.ui(CARD + id).proposal = 0;
+    } catch (e) {
+      if (this.looking.get(id)?.n !== n) return;
+      this.looking.delete(id);
+      this.d.cards.note(id, `the dispatcher failed: ${(e as Error).message}. Enter asks again; Ctrl+O asks on ${shortModel(this.presets.escalate.model)}`);
     }
-    this.box.sent(outcome);
-    if (routed && outcome.ok) this.loadCards();
+    this.loadCards();
+    this.draw();
+  }
+
+  private cancel(id: string) {
+    const l = this.looking.get(id);
+    if (!l) return;
+    this.looking.delete(id);
+    l.ac.abort();
+    this.d.cards.note(id, "you cancelled the dispatcher; Enter asks again");
+    this.loadCards();
+    this.draw();
+  }
+
+  /** A dispatcher proposal, on the owner's Enter. Nothing about it is guessed: the target is looked up now. */
+  private async carry(id: string, p: Shown, preset: Preset | null) {
+    const key = CARD + id;
+    const card = this.d.cards.get(id);
+    if (!card) return this.finish(key, fail("NotOpen", "that card is no longer open; nothing was sent"), null);
+    if (!this.list) return this.finish(key, fail("NotReady", "the threads are not known yet; nothing was sent"), null);
+    if (p.kind === "forward") {
+      const t = this.threads.find(x => x.key === p.thread);
+      if (!t) return this.finish(key, fail("Gone", `${p.title} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
+      const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true }));
+      if (!outcome.ok) return this.finish(key, outcome, null);
+      this.d.cards.handTo(id, askerOf(t));
+      this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t) });
+      this.loadCards();
+      return this.finish(key, { ok: true, reply: `sent to ${t.title || t.key}; the card waits for its reply under it · ${outcome.reply}` }, this.nextAfter(null) ?? key);
+    }
+    if (p.kind === "new_thread") {
+      if (!preset) return this.finish(key, fail("NoPreset", "a new thread needs a preset; nothing was started"), null);
+      const ws = this.workspaces().find(w => w.id === p.workspace.id);
+      const where: WorkspaceInfo = { id: p.workspace.id, name: ws?.name ?? p.workspace.name, cwd: p.workspace.cwd || ws?.cwd || "" };
+      if (!where.cwd) return this.finish(key, fail("NoFolder", `workspace ${where.name} is not known now; nothing was started`), null);
+      let outcome: Outcome;
+      try {
+        outcome = await startNewThread(this.d.corgi, where, p.text, preset, { exe: this.d.exe, outbox: this.d.outbox });
+      } catch (err) {
+        outcome = fail("StartFailed", String((err as Error).message), true);
+      }
+      if (!outcome.ok) return this.finish(key, outcome, null);
+      this.d.cards.note(id, `started a new thread in ${where.name} (${where.cwd}) on ${preset.name}: ${preset.model}, effort ${preset.effort}`);
+      this.d.cards.resolve(id);
+      this.loadCards();
+      return this.finish(key, { ok: true, reply: `started a thread in ${where.name} on ${preset.name}` }, this.nextAfter(null));
+    }
+    // reopen: the words go to the resolved card's thread, and the card opens again with them on it.
+    const found = this.d.cards.find(p.card);
+    if (!found || found.where === "withdrawn") return this.finish(key, fail("NotFound", "that card is gone; nothing was sent"), null);
+    const t = threadFor(found.card, this.threads);
+    if (!t) return this.finish(key, fail("Gone", `the thread that asked "${found.card.question}" is gone; nothing was sent`), null);
+    const outcome = await this.deliverTo(t, cardMessage(found.card, p.text, { wantsReply: true }));
+    if (!outcome.ok) return this.finish(key, outcome, null);
+    this.d.cards.reopen(p.card);
+    this.d.cards.say(p.card, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t) });
+    this.d.cards.note(id, `reopened "${found.card.question}" and sent your words to ${t.title || t.key}`);
+    this.d.cards.resolve(id);
+    this.loadCards();
+    this.finish(key, { ok: true, reply: `reopened the card and sent it to ${t.title || t.key}` }, CARD + p.card);
+  }
+
+  private close(id: string) {
+    const card = this.cards.find(c => c.id === id);
+    this.d.cards.note(id, "closed by you; nothing was sent");
+    const r = this.d.cards.resolve(id);
+    this.loadCards();
+    const next = this.screen.openKey === CARD + id ? this.nextAfter(card ?? null) : null;
+    this.screen.dropUi(CARD + id);
+    if (this.screen.openKey === CARD + id || this.screen.focus.kind === "list") {
+      if (next) this.screen.open(next);
+      else this.screen.select(null);
+    }
+    this.status = r.ok ? "closed" : "that card is no longer open";
+    this.draw();
+  }
+
+  /** The owner objects to a shipped pick: it becomes a normal card, opened, for the objection to be written and sent. */
+  private object(id: string) {
+    const c = this.d.cards.update(id, x => ({ ...x, ships_unless: false, objected_at: new Date(this.now()).toISOString() }));
+    this.loadCards();
+    if (!c) {
+      this.status = "that card is no longer open";
+      return this.draw();
+    }
+    this.screen.openCard(id);
+    this.screen.ui(CARD + id).note = "write what you want instead; Enter sends it as an objection";
+    this.draw();
+  }
+
+  /** A click on a picture: Corgi's image view shows it. */
+  private async openPicture(path: string) {
+    let r: Outcome;
+    try {
+      r = await openImage(this.d.corgi, path, this.d.ownPane);
+    } catch (e) {
+      r = fail("OpenFailed", String((e as Error).message));
+    }
+    this.status = r.ok ? r.reply : `could not open the picture: ${r.message}`;
     this.draw();
   }
 
   private async goto(key: string) {
     const t = this.threads.find(x => x.key === key);
-    if (!t) return;
-    const r = await goTo(this.d.corgi, t, this.d.ownPane);
+    if (!t) {
+      this.status = "that thread is gone";
+      return this.draw();
+    }
+    let r: Outcome;
+    try {
+      r = await goTo(this.d.corgi, t, this.d.ownPane);
+    } catch (e) {
+      r = fail("FocusFailed", String((e as Error).message));
+    }
     this.status = r.ok ? r.reply : r.message;
     this.draw();
   }
 }
 
-function threadLabel(t: Thread): string {
-  return `${t.workspace.name} · ${t.title || t.key} (${t.key})`;
-}
-
-/** The daily count for the status line. */
+/** The daily count, for the status line. */
 export function countLine(c: DailyCount, now: number): string {
   const oldest = c.oldest !== null ? `, oldest ${ago(now - c.oldest)}` : "";
   return `today ${c.filed} in · ${c.closed} closed · ${c.open} open${oldest}`;

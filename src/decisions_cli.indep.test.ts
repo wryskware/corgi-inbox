@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FAKE_CORGI, cleanup, listJson, tmpDir } from "../test/helpers";
-import { CardStore, type Card } from "./cards";
+import { CardStore, type Card, type NewCard } from "./cards";
 
 const EXE = resolve(import.meta.dir, "..", "whistle");
 const made: string[] = [];
@@ -243,7 +243,7 @@ const local = (dayOffset: number, h: number, m = 0) => {
   return d;
 };
 
-function card(created: Date, over: Partial<Card> = {}): Omit<Card, "id"> {
+function card(created: Date, over: Partial<Card> = {}): NewCard {
   return {
     created: created.toISOString(),
     from: { pane: 7, headless: null, provider: "claude", session: "s-7", workspace: { id: 1, name: "main" }, cwd: "/w", title: "t" },
