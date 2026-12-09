@@ -205,7 +205,7 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
             : "yours";
     // While the dispatcher looks, the spinner takes the separator's place, so the columns stay put.
     const sep = lookingSince !== undefined ? `${spinFrame(v.now)} ` : "· ";
-    left.push(["you    ", { fg: palette.dim, bg }], [sep, { fg: lookingSince !== undefined ? palette.cyan : palette.dim, bg }], [pad(state, 11), { fg: lookingSince !== undefined ? palette.cyan : palette.violet, bg }]);
+    left.push(["you    ", { fg: palette.dim, bg }], [sep, { fg: lookingSince !== undefined ? palette.cyan : palette.dim, bg }], [pad(state, 10) + " ", { fg: lookingSince !== undefined ? palette.cyan : palette.violet, bg }]);
   } else {
     left.push([pad(c.priority, 6), { fg: theirs ? palette.faint : prioColor(c.priority), bold: c.priority === "high" && !theirs, bg }]);
     left.push([" · ", { fg: palette.faint, bg }]);
