@@ -2,7 +2,9 @@
 //! indigo / violet / cyan / magenta accents, one warm accent for what waits
 //! on an answer. The queue is the screen: threads are the groups, cards the
 //! lines, and the open card shows everything, wrapped and never cut.
+import { homedir } from "node:os";
 import { closable, currentChoices, headline, seenCloses, withPictures, type Card, type Message } from "../cards";
+import type { Activity } from "../model";
 import type { Preset, PresetFile } from "../presets";
 import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
@@ -73,6 +75,10 @@ export interface OpenCard {
   presetFor: (index: number, p: Shown) => Preset | null;
   /** How long the dispatcher has been looking, in ms, or null. */
   looking: number | null;
+  /** What the dispatcher's model last said it was doing, while it looks; none yet when null or missing. */
+  activity?: Activity | null;
+  /** The model and effort the dispatcher's call runs on, short ("Sonnet med"), while it looks. */
+  lookingModel?: string;
   /** The escalate model's short name, for the hint. */
   escalate: string;
   /** Name the thread in the card's head (the list is not grouped by thread, so no header above says it). */
@@ -89,6 +95,8 @@ export interface View {
   now: number;
   /** Card id → when its dispatcher call started (ms). */
   looking: Map<string, number>;
+  /** Card id → what its dispatcher call's model last said it was doing, once it has said. */
+  activity?: Map<string, Activity>;
   /** Row keys with an unsent draft. */
   drafted: Set<string>;
   /** A thread's model and effort, when known. */
@@ -135,6 +143,50 @@ export function shortModel(model: string | undefined, effort?: string): string {
   const name = fam ? fam[0].toUpperCase() + fam.slice(1).toLowerCase() : model;
   const e = effort === "medium" ? "med" : effort;
   return e ? `${name} ${e}` : name;
+}
+
+/** A tool's input as one safe line: no control characters or escape sequences
+ * (it is the model's text, and they would reach the terminal), line breaks as spaces. */
+function oneSafeLine(s: string): string {
+  return s
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b./g, "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, "")
+    .trim();
+}
+
+const WHAT_CELLS = 48;
+
+/** A path for the open card's line: `~` for the home folder, and a long one keeps its end, where the file's name is. */
+function shownPath(p: string, home: string): string {
+  if (home && home !== "/" && (p === home || p.startsWith(home + "/"))) p = "~" + p.slice(home.length);
+  if (width(p) <= WHAT_CELLS) return p;
+  let tail = "";
+  for (const ch of [...p].reverse()) {
+    if (width(ch + tail) > WHAT_CELLS - 1) break;
+    tail = ch + tail;
+  }
+  // Start the kept end at a folder's edge when one is there.
+  const slash = tail.indexOf("/");
+  return "…" + (slash > 0 ? tail.slice(slash) : tail);
+}
+
+/** What the dispatcher's model is doing, in words for the open card ("looking" before it says). */
+export function activityWords(a: Activity | null | undefined, home = homedir()): string {
+  if (!a) return "looking";
+  const what = "what" in a ? oneSafeLine(a.what) : "";
+  switch (a.kind) {
+    case "thinking":
+      return "thinking";
+    case "reading":
+      return what ? `reading ${shownPath(what, home)}` : "reading a file";
+    case "searching":
+      return what ? `searching for "${truncate(what, WHAT_CELLS)}"` : "searching";
+    case "listing":
+      return what ? `listing ${truncate(what, WHAT_CELLS)}` : "listing files";
+    case "writing":
+      return "writing the answer";
+  }
 }
 
 export function threadState(t: Thread): string {
@@ -193,11 +245,14 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
   const theirs = c.turn === "agent" && c.party === "thread";
   const own = c.party === "dispatcher" || !c.from;
   const lookingSince = v.looking.get(c.id);
+  const activity = v.activity?.get(c.id);
   const left: Seg[] = [[sel ? " ▌ " : "   ", { fg: palette.magenta, bg }]];
   if (own) {
     const state =
       lookingSince !== undefined
-        ? `looking ${Math.max(0, Math.round((v.now - lookingSince) / 1000))} s`
+        ? activity
+          ? activity.kind
+          : `looking ${Math.max(0, Math.round((v.now - lookingSince) / 1000))} s`
         : c.turn === "dispatcher"
           ? "no answer"
           : c.messages.some(m => m.from === "dispatcher")
@@ -487,7 +542,8 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
 
   if (o.looking !== null) {
     blank();
-    para([[`${spinFrame(now)} looking… ${Math.round(o.looking / 1000)} s`, { fg: palette.cyan, bold: true }], ["  Esc cancels", { fg: palette.dim }]]);
+    const tail = o.lookingModel ? `  ${o.lookingModel} · Esc cancels` : "  Esc cancels";
+    para([[`${spinFrame(now)} ${activityWords(o.activity)}… ${Math.round(o.looking / 1000)} s`, { fg: palette.cyan, bold: true }], [tail, { fg: palette.dim }]]);
   }
 
   // The input.

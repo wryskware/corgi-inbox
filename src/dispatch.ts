@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { ownerPictures, type Card, type StoredProposal } from "./cards";
-import { READ_TOOLS, type ModelFn, type ModelMeta } from "./model";
+import { READ_TOOLS, type Activity, type ModelFn, type ModelMeta } from "./model";
 import type { Preset, PresetFile } from "./presets";
 import type { Summary } from "./summaries";
 import type { Thread } from "./threads";
@@ -56,6 +56,8 @@ export interface DispatchOptions {
   dirs?: string[];
   /** Pictures the owner pasted with the new message. */
   pictures?: readonly string[];
+  /** What the model is doing as it goes; handed to the model call unchanged. */
+  onActivity?: (a: Activity) => void;
 }
 
 /** A proposal as stored on the dispatcher's message, so a restart shows it again. */
@@ -453,6 +455,7 @@ export async function dispatch(
     dirs: opts.dirs ?? b.dirs,
     signal: opts.signal,
     onMeta: x => (meta = x),
+    ...(opts.onActivity ? { onActivity: opts.onActivity } : {}),
   });
   const ms = Math.round(performance.now() - t0);
   const resolvedIds = new Set(ctx.resolved.map(c => c.id));

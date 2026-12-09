@@ -4,7 +4,7 @@
 import { statSync, watch as watchDir } from "node:fs";
 import { list as listCorgi, watch, type CorgiRunner, type ListSnapshot, type WatchSummary } from "./corgi";
 import { Summaries, type Summary, type SummaryJob } from "./summaries";
-import type { ModelFn } from "./model";
+import type { Activity, ModelFn } from "./model";
 import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, type WorkspaceInfo } from "./dispatch";
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
@@ -86,8 +86,8 @@ export class App {
   private stopCardsWatch: (() => void) | null = null;
   private cardsTimer: ReturnType<typeof setTimeout> | null = null;
   screen = new Screen();
-  /** Dispatcher calls running, by card id. */
-  private looking = new Map<string, { started: number; ac: AbortController; n: number }>();
+  /** Dispatcher calls running, by card id: when each started, the model it runs on, and what that model last said it was doing. */
+  private looking = new Map<string, { started: number; ac: AbortController; n: number; model: string; activity: Activity | null }>();
   private lookSeq = 0;
   readonly presets: PresetFile;
   private presetsError: string | null = null;
@@ -519,6 +519,7 @@ export class App {
       open,
       now,
       looking: new Map([...this.looking].map(([id, l]) => [id, l.started])),
+      activity: new Map([...this.looking].flatMap(([id, l]) => (l.activity ? [[id, l.activity] as const] : []))),
       drafted,
       modelOf: t => this.modelOf(t),
       viewLabel: this.viewLabel(),
@@ -547,6 +548,8 @@ export class App {
       presets: this.presets,
       presetFor: (i, p) => this.screen.presetFor(ui, i, p, this.presets),
       looking: l ? now - l.started : null,
+      activity: l?.activity ?? null,
+      lookingModel: l?.model ?? "",
       escalate: shortModel(this.presets.escalate.model),
       showPlace: this.screen.sort !== "thread" && this.screen.sort !== "workspace",
       wait: card && state !== "unknown" ? this.waitOf(card, thread) : null,
@@ -902,12 +905,19 @@ export class App {
     }
     const ac = new AbortController();
     const n = ++this.lookSeq;
-    this.looking.set(id, { started: this.now(), ac, n });
+    const m = escalate ? this.presets.escalate : this.presets.dispatcher;
+    this.looking.set(id, { started: this.now(), ac, n, model: shortModel(m.model, m.effort), activity: null });
     this.loadCards();
     this.draw();
-    const m = escalate ? this.presets.escalate : this.presets.dispatcher;
+    // Only this call's activity counts: not after it ended, was cancelled, or a later call replaced it.
+    const onActivity = (a: Activity) => {
+      const l = this.looking.get(id);
+      if (l?.n !== n || JSON.stringify(l.activity) === JSON.stringify(a)) return;
+      l.activity = a;
+      this.draw();
+    };
     try {
-      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal, pictures });
+      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal, pictures, onActivity });
       if (this.looking.get(id)?.n !== n) return;
       this.looking.delete(id);
       const r = this.d.cards.dispatcherSaid(id, {

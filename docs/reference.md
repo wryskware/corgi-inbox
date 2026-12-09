@@ -135,7 +135,9 @@ place.
   when the thread is gone, or after a minute if it was never seen working. A send that fails leaves no
   trace, and a restart forgets them.
 - **The spinner** (`⠋⠙⠹…`) shows wherever something is in flight: the dispatcher looking, a send, and a
-  thread working on words you sent it.
+  thread working on words you sent it. While the dispatcher works, its card says what its model is doing
+  (thinking, reading a file and which, searching and for what, writing the answer), the seconds so far
+  and the model it runs on; the card's row in the list says the one word (`reading`).
 - **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter
   goes to it; typing opens a card to it.
 - **You asked**: the cards you opened that are still with the dispatcher.
@@ -281,7 +283,8 @@ own paste key.
 ## The dispatcher
 
 Typing with no card open files a card and asks the dispatcher: one model call per message, with no saved
-session.
+session. While it runs, the card shows what the model is doing (thinking, reading a file, searching,
+writing the answer), how long it has taken, and the model it runs on; Esc cancels it.
 
 - **What it is shown**: the workspaces and their folders, the presets, the live threads with their
   summaries and transcript files, the open cards, the cards resolved in the last 14 days (at most 60),
@@ -413,7 +416,9 @@ whistle migrate --from ~/.local/state/corgi-inbox
 
 All model calls go through `ModelFn` in `src/model.ts`, so another CLI can replace `claude`. Each call:
 
-- runs `claude --print --output-format json --json-schema … --system-prompt …`;
+- runs `claude --print --output-format json --json-schema … --system-prompt …`; the dispatcher's call
+  uses `--output-format stream-json --verbose --include-partial-messages` instead and reads the lines
+  as they come, to show what its model is doing, and takes its answer from the `result` line;
 - turns off MCP, settings, slash commands and saved sessions (`--safe-mode --setting-sources ""
   --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --no-session-persistence`);
 - has no tools (`--tools ""`), except the dispatcher's Read, Grep and Glob, which run with

@@ -22,7 +22,17 @@ export interface ModelRequest {
   signal?: AbortSignal;
   /** What the run reported about itself, when it ends with a result. */
   onMeta?: (m: ModelMeta) => void;
+  /** What the model is doing, as it goes. With it the call asks Claude Code for its line-by-line output. */
+  onActivity?: (a: Activity) => void;
 }
+
+/** What the model is doing at the moment, as far as its output shows. */
+export type Activity =
+  | { kind: "thinking" }
+  | { kind: "reading"; what: string } // a file path, "" when not known yet
+  | { kind: "searching"; what: string } // a pattern, "" when not known yet
+  | { kind: "listing"; what: string } // a glob pattern, "" when not known yet
+  | { kind: "writing" }; // the answer
 export interface ModelMeta {
   turns: number | null;
   costUsd: number | null;
@@ -79,10 +89,13 @@ export function scrubEnv(env: Record<string, string | undefined>): Record<string
  * and `dontAsk` refuses anything not allowed instead of asking. */
 export function claudeArgs(r: ModelRequest): string[] {
   const tools = (r.tools ?? []).filter(t => (READ_TOOLS as readonly string[]).includes(t));
+  // With a listener the run prints one JSON line per step (`--verbose` is required
+  // for that in print mode); without one the arguments are as they always were.
+  const format = r.onActivity ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"];
   const args = [
     "--print",
     "--output-format",
-    "json",
+    ...format,
     "--model",
     r.model,
     "--system-prompt",
@@ -107,6 +120,105 @@ export function claudeArgs(r: ModelRequest): string[] {
     for (const d of r.dirs ?? []) args.push("--add-dir", d);
   }
   return args;
+}
+
+/** One step of activity, with the tool call it belongs to (when it is one). */
+export interface Step {
+  a: Activity;
+  call: string | null;
+}
+
+const isThought = (t: unknown) => t === "thinking" || t === "redacted_thinking" || t === "text";
+
+/** A tool call as an activity. `input` is null where the call's input is not known yet. */
+function toolActivity(name: unknown, input: any): Activity {
+  const s = (k: string) => (typeof input?.[k] === "string" ? input[k] : "");
+  if (name === "Read") return { kind: "reading", what: s("file_path") };
+  if (name === "Grep") return { kind: "searching", what: s("pattern") };
+  if (name === "Glob") return { kind: "listing", what: s("pattern") };
+  if (name === "StructuredOutput") return { kind: "writing" };
+  return { kind: "thinking" };
+}
+
+/** What one parsed line of `--output-format stream-json` says the main run is
+ * doing, in order (an `assistant` line can hold several blocks). `answers`
+ * keeps the ids of the StructuredOutput calls: their results mean the answer is
+ * given, not that the model goes on thinking. Lines of a sub-run, and kinds not
+ * named here, give nothing. */
+export function lineSteps(v: any, answers: Set<string>): Step[] {
+  if (!v || typeof v !== "object" || v.parent_tool_use_id != null) return [];
+  const id = (b: any) => (typeof b?.id === "string" ? b.id : null);
+  if (v.type === "stream_event") {
+    const e = v.event;
+    if (e?.type !== "content_block_start") return [];
+    const b = e.content_block;
+    if (isThought(b?.type)) return [{ a: { kind: "thinking" }, call: null }];
+    if (b?.type !== "tool_use") return [];
+    if (b.name === "StructuredOutput" && id(b)) answers.add(id(b)!);
+    return [{ a: toolActivity(b.name, null), call: id(b) }];
+  }
+  const content = v.message?.content;
+  if (!Array.isArray(content)) return [];
+  if (v.type === "assistant") {
+    const out: Step[] = [];
+    for (const b of content) {
+      if (isThought(b?.type)) out.push({ a: { kind: "thinking" }, call: null });
+      else if (b?.type === "tool_use") {
+        if (b.name === "StructuredOutput" && id(b)) answers.add(id(b)!);
+        out.push({ a: toolActivity(b.name, b.input), call: id(b) });
+      }
+    }
+    return out;
+  }
+  if (v.type === "user" && content.some((b: any) => b?.type === "tool_result" && !answers.has(b.tool_use_id))) return [{ a: { kind: "thinking" }, call: null }];
+  return [];
+}
+
+/** Reports activity from parsed lines: the same twice in a row once, and never
+ * an unknown `what` for a tool call whose `what` was already given. A listener
+ * that throws is ignored; nothing is reported once `live()` says the call is over. */
+function reporter(on: (a: Activity) => void, live: () => boolean): (v: unknown) => void {
+  const answers = new Set<string>();
+  const known = new Set<string>();
+  let last = "";
+  return v => {
+    for (const { a, call } of lineSteps(v, answers)) {
+      const what = "what" in a ? a.what : "";
+      if (call && known.has(call) && !what) continue;
+      if (call && what) known.add(call);
+      const key = `${a.kind}\u0000${what}`;
+      if (key === last || !live()) continue;
+      last = key;
+      try {
+        on(a);
+      } catch {}
+    }
+  };
+}
+
+/** Reads a stream to its end, calling `f` with each line as it completes (the
+ * last one also without a final new line), and returns the whole text. A line or
+ * a character split across reads is put back together. */
+async function eachLine(stream: ReadableStream<Uint8Array>, f: (line: string) => void): Promise<string> {
+  const dec = new TextDecoder();
+  const reader = stream.getReader();
+  let all = "",
+    rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    const s = done ? dec.decode() : dec.decode(value, { stream: true });
+    all += s;
+    let start = 0;
+    for (let i = s.indexOf("\n"); i >= 0; i = s.indexOf("\n", start)) {
+      f(rest + s.slice(start, i));
+      rest = "";
+      start = i + 1;
+    }
+    rest += s.slice(start);
+    if (done) break;
+  }
+  if (rest) f(rest);
+  return all;
 }
 
 /** Runs `claude` from an empty folder, in its own session (`setsid`): no
@@ -144,19 +256,36 @@ export function claudeCli(bin = setting("CLAUDE") || "claude"): ModelFn {
       kill();
     };
     r.signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-      const [out, err, code] = await Promise.all([
-        new Response(p.stdout).text(),
-        new Response(p.stderr).text(),
-        p.exited,
-      ]);
-      if (cancelled) throw Error("ModelCancelled");
-      if (timedOut) throw Error("ModelTimeout");
+    let over = false;
+    const report = r.onActivity ? reporter(r.onActivity, () => !over && !cancelled && !timedOut) : null;
+    // The run's result is its `result` line (the last, if more than one); every
+    // other line is activity or nothing. Lines that are not JSON are skipped.
+    let result: any = null;
+    const onLine = (line: string) => {
+      const t = line.trim();
+      if (!t.startsWith("{")) return;
       let v: any;
       try {
-        v = JSON.parse(out);
+        v = JSON.parse(t);
       } catch {
-        throw Error(`ModelFailed: exit ${code}: ${(err || out).trim().slice(0, 200)}`);
+        return;
+      }
+      if (v?.type === "result") result = v;
+      else report?.(v);
+    };
+    try {
+      const [out, err, code] = await Promise.all([eachLine(p.stdout, onLine), new Response(p.stderr).text(), p.exited]);
+      over = true;
+      if (cancelled) throw Error("ModelCancelled");
+      if (timedOut) throw Error("ModelTimeout");
+      // No result line: the plain `json` format, which may span lines.
+      let v: any = result;
+      if (v === null) {
+        try {
+          v = JSON.parse(out);
+        } catch {
+          throw Error(`ModelFailed: exit ${code}: ${(err || out).trim().slice(0, 200)}`);
+        }
       }
       r.onMeta?.({
         turns: typeof v.num_turns === "number" ? v.num_turns : null,
@@ -167,6 +296,7 @@ export function claudeCli(bin = setting("CLAUDE") || "claude"): ModelFn {
       if (v.structured_output == null) throw Error("ModelFailed: no structured output");
       return v.structured_output;
     } finally {
+      over = true;
       clearTimeout(timer);
       r.signal?.removeEventListener("abort", onAbort);
     }

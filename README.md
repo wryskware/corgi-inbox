@@ -45,7 +45,8 @@ Typing with no card open asks the **dispatcher**: a small, read-only model call 
 threads, a summary of each, and your open and recent cards. It answers when it can. When your words
 belong somewhere, it proposes where: send them to a live thread, start a new thread, or reopen a card
 you already answered. Enter takes the highlighted proposal. Nothing is sent, and no thread is started,
-without your key.
+without your key. While it works, the card shows what its model is doing (thinking, reading a file,
+searching, writing the answer), how long it has taken, and the model it runs on.
 
 ![The dispatcher answering, then proposing a new thread](docs/img/dispatcher.png)
 
