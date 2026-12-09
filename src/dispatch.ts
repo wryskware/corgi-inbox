@@ -241,9 +241,10 @@ Reply with:
   - new_topic (title, workspace: W id, folder: F id, preset: P id): new work that no topic owns, or the owner asks
     for a new topic ("start that as a new topic"). It starts a new thread as a topic of that title. title: a few
     plain words naming the work, under 60 characters, no ids, no quotes. With an <about_card>, the new topic starts
-    from that card: Whistle links them, gives the new thread the card in full with the owner's words, and takes the
-    card's offer if it has one (then use the offer's title unless the owner names the topic otherwise). Choose the
-    folder, workspace and preset as for new_thread.
+    from that card: Whistle links them, starts it in that card's folder, gives the new thread the card in full with
+    the owner's words, and takes the card's offer if it has one (then use the offer's title unless the owner names
+    the topic otherwise). Choose the folder, workspace and preset as for new_thread; with an <about_card> only the
+    preset is yours to choose.
   - new_thread (workspace: W id, folder: F id, preset: P id): a new thread with the owner's words and no title of
     its own, only when the owner asks for a plain thread; for new work, prefer new_topic. Choose the
     folder the work belongs in and the workspace that holds that folder's threads. Choose the preset by the
@@ -679,9 +680,11 @@ export function parseDispatch(
       // your words as typed, taking its offer when it has one not started yet.
       const about = b.about;
       const session = about ? sessionOfCard(about, b.threads) : null;
+      // A topic from a card starts where that card's session is, as `/new` and Ctrl+T start it: the doc its agent
+      // wrote is there. The model's workspace and folder stand in only when the session's are not known.
       let where: WorkspaceInfo | null = null;
-      if (w !== null) where = { ...b.workspaces[w], cwd: f !== null ? b.folders[f] : b.workspaces[w].cwd };
-      else if (session?.workspace && session.cwd) where = { id: session.workspace.id, name: session.workspace.name, cwd: session.cwd };
+      if (session?.workspace && session.cwd) where = { id: session.workspace.id, name: session.workspace.name, cwd: session.cwd };
+      else if (w !== null) where = { ...b.workspaces[w], cwd: f !== null ? b.folders[f] : b.workspaces[w].cwd };
       if (!where) continue;
       seen.add("new");
       const modelTitle = typeof r.title === "string" ? r.title : "";

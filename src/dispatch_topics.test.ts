@@ -234,6 +234,17 @@ describe("Ctrl+O in an agent's card", () => {
     expect(h.corgi.messages()).toEqual([]);
   });
 
+  test("a new topic from a card starts where that card's session is, whatever folder the model names", async () => {
+    const h = harness();
+    await world(h);
+    const card = h.file(7, { kind: "report", question: "Survey done.", options: [], pick: null });
+    await h.ready();
+    const { b, parse } = build(h, "start that as a new topic", h.store.get(card.id));
+    const second = idFor(b.prompt, "W", "second");
+    const [p] = parse({ say: "", proposals: [row({ kind: "new_topic", workspace: second, folder: "F2", preset: "P1", title: "Weir" })] }).proposals;
+    expect(p).toMatchObject({ kind: "new_thread", workspace: { id: 1, name: "main", cwd: "/w/main" }, topic: { title: "Weir", from: { card: card.id } } });
+  });
+
   test("a follow-up typed on that card of yours still shows the dispatcher the card it is about", async () => {
     const h = harness();
     const card = await openAgentCard(h);

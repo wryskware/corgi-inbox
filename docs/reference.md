@@ -606,7 +606,8 @@ writing the answer), how long it has taken, and the model it runs on; Esc cancel
   dispatcher's answer and proposals land on that card of yours, which remembers the card it is about (its
   `about` field), so a follow-up typed there, and a restart, show the dispatcher the same card. This first ask
   runs on the dispatcher's usual model; Ctrl+O on your card asks again on the escalation model. A new topic it
-  proposes there starts from that card, as `/new` in it would: linked to it and its topic, with Whistle's brief
+  proposes there starts from that card, as `/new` in it would: in that card's session's folder and workspace
+  (whatever folder the dispatcher names), linked to it and its topic, with Whistle's brief
   (the card in full, your words as typed, and the card's offer when it has one not taken yet), and titled by the
   dispatcher. Taking it marks the card's offer started, as Ctrl+T does. With nothing typed, Ctrl+O says what to
   do and asks nothing.
