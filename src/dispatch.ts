@@ -155,7 +155,7 @@ export const dispatchSchema = {
   required: ["say", "proposals"],
 };
 
-export const dispatchSystem = `You are the dispatcher in Whistle, the inbox where the owner, Wrysk, talks to their many AI agent threads.
+export const dispatchSystem = `You are the dispatcher in Whistle, the inbox where the owner talks to their many AI agent threads.
 The owner typed a message. Either answer it on the card, or propose where the owner's words should go. You never do
 the work the message asks about, and nothing you propose happens until the owner presses a key.
 

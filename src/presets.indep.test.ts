@@ -1,5 +1,5 @@
 // Independent tests of the presets list (PLAN-redesign.md, "Presets and starting a thread",
-// and Wrysk's decisions: "New threads never start on default", the starting list, the
+// and the owner's decisions: "New threads never start on default", the starting list, the
 // dispatcher on Sonnet 5.5 at medium). Expectations come from the contract, not the code.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";

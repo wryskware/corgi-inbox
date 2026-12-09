@@ -1,5 +1,5 @@
 // Independent tests of starting a new thread on a preset (PLAN-redesign.md, "Presets and
-// starting a thread", the outbox row of "State folder", and Wrysk's "New threads never start
+// starting a thread", the outbox row of "State folder", and the owner's "New threads never start
 // on default"). Replaces the old send_rule test of how a new thread starts.
 // startNewThread runs against the fake Corgi; launchNew runs in its own process (it becomes
 // `corgi agent …` and never returns), also against the fake Corgi. No real Corgi, no model.

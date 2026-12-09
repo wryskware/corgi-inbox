@@ -75,20 +75,20 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
 
 export const askUsage = `whistle ask --kind KIND --question "…" --option "A: …" --option "B: …" --pick A --why "…"
             [--priority low|normal|high] [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
-    Files a question for Wrysk and prints its id. KIND is one of:
+    Files a question for the user and prints its id. KIND is one of:
       look       a taste call: how something looks, sounds or reads
       direction  what to build, scope, a design choice
       approval   a go for something that cannot easily be undone (always high)
-      chore      something only Wrysk's hands can do (options optional)
+      chore      something only the user's hands can do (options optional)
     --question     one plain sentence, readable with no other context
-    --option       "LABEL: what Wrysk would see or get", at most 9
+    --option       "LABEL: what the user would see or get", at most 9
     --pick, --why  your own recommendation (an option's label) and one line of why
     --priority     low or normal (the default); high only with --blocks
     --blocks       what cannot go on until this is answered, in a few words
     --picture      an absolute path to an image; may be repeated
-    --ships-unless you already went ahead with your pick and Wrysk only needs to
+    --ships-unless you already went ahead with your pick and the user only needs to
                    object. Only for a look call that one revert undoes, that nothing
-                   else will be built on before Wrysk looks, and that is not a first
+                   else will be built on before the user looks, and that is not a first
                    impression (title screen, logo, store page) or a style other work
                    will copy. Never an approval or a chore. Every other question waits.
 whistle reply ID TEXT|--stdin   answer on a card you filed (see reply --help)
@@ -100,9 +100,9 @@ export const replyUsage = `whistle reply ID "TEXT" [--option "LABEL: line"]… [
 whistle reply ID --stdin …      the text from standard input
     Puts your words on card ID, which this thread filed or was handed, and
     prints the id and whose turn it is. A resolved card opens again with its
-    history. Reply here, not in your own output: Wrysk reads the card.
+    history. Reply here, not in your own output: the user reads the card.
     TEXT           at most ${MAX_REPLY} characters; line breaks are kept
-    --option       a new set of choices, "LABEL: what Wrysk would see or get", at most 9
+    --option       a new set of choices, "LABEL: what the user would see or get", at most 9
     --pick, --why  with --option: your recommendation and one line of why
     --picture      an absolute path to an image; may be repeated`;
 
@@ -242,7 +242,7 @@ async function reply(argv: string[], io: CliIO, now: () => Date): Promise<number
     missing: `no card ${id}: \`whistle mine\` lists this thread's open cards; to raise something new, use whistle ask`,
     withdrawn: `${id} was withdrawn: to raise it again, file a new question with whistle ask`,
     "not-yours": `${id} is another thread's card: only the thread it is with can reply; to raise something yourself, use whistle ask`,
-    dispatcher: `${id} is Wrysk's card with the dispatcher, not with a thread: to raise something, use whistle ask`,
+    dispatcher: `${id} is the user's card with the dispatcher, not with a thread: to raise something, use whistle ask`,
     busy: `${id} is being changed right now: run the same reply again`,
   };
   io.err(`whistle reply: ${why[r.why] ?? `${id} cannot take a reply (${r.why})`}\n`);
@@ -250,12 +250,12 @@ async function reply(argv: string[], io: CliIO, now: () => Date): Promise<number
 }
 
 function turnWords(c: Card): string {
-  return c.turn === "owner" ? "Wrysk's turn" : c.turn === "agent" ? "your turn" : "with the dispatcher";
+  return c.turn === "owner" ? "the user's turn" : c.turn === "agent" ? "your turn" : "with the dispatcher";
 }
 
 function mineLine(i: Card, now: number): string {
   const age = ago(now - Date.parse(i.created));
-  const shipped = i.ships_unless ? "  (shipped unless Wrysk objects)" : "";
+  const shipped = i.ships_unless ? "  (shipped unless the user objects)" : "";
   return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${i.question}${shipped}`;
 }
 
@@ -271,13 +271,13 @@ function showText(c: Card, where: Where, now: number): string {
   const out: string[] = [];
   const state = where === "open" ? `open, ${turnWords(c)}` : where;
   out.push(`${c.id}  ${[c.priority, c.kind].filter(Boolean).join(" · ")}  ${state}`);
-  out.push(`from ${askerPlace(c.from)} · ${ago(now - Date.parse(c.created))} ago${c.ships_unless ? " · shipped unless Wrysk objects" : ""}`);
+  out.push(`from ${askerPlace(c.from)} · ${ago(now - Date.parse(c.created))} ago${c.ships_unless ? " · shipped unless the user objects" : ""}`);
   if (c.blocks) out.push(`blocks: ${c.blocks}`);
-  out.push("", `${c.origin === "owner" ? "Wrysk" : "question"}: ${indent(c.question, "  ")}`);
+  out.push("", `${c.origin === "owner" ? "user" : "question"}: ${indent(c.question, "  ")}`);
   for (const o of c.options) out.push(`  ${c.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);
   if (c.pick) out.push(`    why: ${c.pick.why}`);
   for (const p of c.pictures) out.push(`  picture: ${p}`);
-  const who = { owner: "Wrysk", agent: "agent", dispatcher: "dispatcher", note: "note" } as const;
+  const who = { owner: "user", agent: "agent", dispatcher: "dispatcher", note: "note" } as const;
   for (const m of c.messages) {
     out.push("", `${who[m.from] ?? m.from} (${m.at}): ${indent(m.text, "  ")}`);
     for (const o of m.options ?? []) out.push(`  ${m.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);

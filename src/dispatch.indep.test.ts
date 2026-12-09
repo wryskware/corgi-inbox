@@ -1,5 +1,5 @@
 // Independent tests of the dispatcher (PLAN-redesign.md, "The dispatcher", "Presets and
-// starting a thread", and Wrysk's decision that it has read-only tools and never writes).
+// starting a thread", and the owner's decision that it has read-only tools and never writes).
 // The model is a function of our own that records what it was given and returns what we choose.
 // Short ids (T1, C1, W1, F1, P1) are looked up in the prompt by the line that names the thing,
 // so the tests do not depend on the order ids are handed out in.
@@ -193,7 +193,7 @@ describe("the text a proposal would send", () => {
   });
 
   test("words the model wrote are sent as written and are not verbatim, whatever the model claims", async () => {
-    const written = "Wrysk asks: can the marsh come back by itself?";
+    const written = "The owner asks: can the marsh come back by itself?";
     const m = model(p => ({ say: "", proposals: [raw({ kind: "forward", target: idFor(p, "T", "Lake"), text: written, verbatim: true })] }));
     const r = await dispatch(m.fn, null, "write lake a note asking if the marsh comes back by itself", ctx());
     expect(r.proposals[0].text).toBe(written);

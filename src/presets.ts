@@ -1,5 +1,5 @@
 //! Presets: a named agent, model and effort for a new thread, plus the models
-//! the dispatcher runs on. The list is a small file Wrysk can edit
+//! the dispatcher runs on. The list is a small file the owner can edit
 //! (`$XDG_CONFIG_HOME/whistle/presets.json`); without it, or with a bad one,
 //! the built-in list is used. No thread ever starts without a preset.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

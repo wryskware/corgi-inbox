@@ -55,6 +55,11 @@ and an end (resolved, or handed to a thread).
   from anywhere cuts in.
   - Within a thread's run: priority, then kind (approval, chore, direction, look), then the oldest.
   - Kind stays as a label on every card and every line of the queue, and is one of the sorts.
+- **Generic wording, no name, no gender** (2026-12-08: "whys is say my name specifically? then i cant
+  share this. it should have generic wording and also not gender the user"). Everything the program, its
+  help, its messages to threads, the dispatcher's prompt, the mod and the README say is about "the user"
+  (to an agent) or "you" (on the screen). No text names a person or uses he or she for the user. The plan
+  files keep Wrysk's own words as the record of the decisions.
 - **The name is Whistle** (2026-12-08: "whistle"). A herding dog works to its handler's whistle. The
   rename lands with the mod's native tools, so agents' rules change once, and `corgi-inbox` stays as an
   alias for a while.
