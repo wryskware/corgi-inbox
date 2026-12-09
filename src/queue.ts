@@ -4,14 +4,14 @@
 //! cards, the threads and the owner's view and sort; nothing here reads a
 //! file or the clock.
 import { threadFor, type Card } from "./cards";
-import { groupKey, groups, inView, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
+import { groupKey, groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
 import type { Summary } from "./summaries";
 import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 
 export type Entry =
   | {
       t: "group";
-      /** `thread:KEY` for a live thread (Enter goes to it), else null: not selectable. */
+      /** `thread:KEY` for a live thread (Enter opens its card), else null: not selectable. */
       key: string | null;
       group: string;
       title: string;
@@ -58,6 +58,8 @@ export interface QueueInput {
   sort: Sort;
   /** Threads with an unfiled card the owner is writing, by thread key. */
   drafts: string[];
+  /** The card being read, including one opened from a thread row outside its filed workspace or fold. */
+  openCardId?: string;
   open: { shipped: boolean; working: boolean; quiet: boolean };
   /** Sends in flight whose card closed: each shows as a "sent" trace. */
   traces?: QueueTrace[];
@@ -75,6 +77,7 @@ export interface QueueTrace {
 }
 
 export interface Queue {
+  bestForThread(key: string): Card | undefined;
   entries: Entry[];
   /** The selectable keys, top to bottom. */
   order: string[];
@@ -111,7 +114,12 @@ export function buildQueue(q: QueueInput): Queue {
   const byKey = new Map(q.threads.map(t => [t.key, t]));
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
   const inV = (c: Card) => inView(c, q.view, keyOf);
-  const visible = q.cards.filter(c => !c.ships_unless && inV(c));
+  const visible = q.cards.filter(c => {
+    if (inV(c)) return !c.ships_unless || c.id === q.openCardId;
+    if (c.id !== q.openCardId) return false;
+    const thread = live(c);
+    return thread !== null && threadInView(thread, q.view);
+  });
   const waiting = visible.filter(waitsOnOwner);
   const entries: Entry[] = [];
   const order: string[] = [];
@@ -221,7 +229,7 @@ export function buildQueue(q: QueueInput): Queue {
 
   // The folds.
   const shipped = q.cards
-    .filter(c => c.ships_unless && c.from !== null && inV(c))
+    .filter(c => c.ships_unless && c.id !== q.openCardId && c.from !== null && inV(c))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
   const about = (t: Thread) => q.summary(t)?.about ?? "";
   // Pinned threads that would be folded away get a block of their own above the folds, which do not count them.
@@ -250,5 +258,9 @@ export function buildQueue(q: QueueInput): Queue {
     if (q.open.working) for (const t of working) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
     if (q.open.quiet) for (const t of quiet) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
   }
-  return { entries, order, waiting, groupOf, keyOf };
+  function bestForThread(key: string) {
+    const cards = q.cards.filter(c => keyOf(c) === key).sort(rankCompare);
+    return cards.find(waitsOnOwner) ?? cards.find(c => !c.ships_unless) ?? cards[0];
+  }
+  return { entries, order, waiting, groupOf, keyOf, bestForThread };
 }

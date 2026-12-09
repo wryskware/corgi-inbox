@@ -135,7 +135,7 @@ place.
   opened to a thread) leaves the thread in the list as a trace: its header with its live state, as
   above, and one line under it, "you sent" and the first words. It shows even while the thread works
   (a working thread is otherwise folded), and the working fold does not count it. The trace is the
-  thread's row: Enter goes to it, typing opens a card to it. It ends when a card of that thread becomes
+  thread's row. Enter or a click opens its card, and Tab goes to the thread. It ends when a card of that thread becomes
   your turn (a reply, or a new card), when the thread stops working after having been seen working,
   when the thread is gone, or after a minute if it was never seen working. A send that fails leaves no
   trace, and a restart forgets them.
@@ -143,8 +143,8 @@ place.
   thread working on words you sent it. While the dispatcher works, its card says what its model is doing
   (thinking, reading a file and which, searching and for what, writing the answer), the seconds so far
   and the model it runs on; the card's row in the list says the one word (`reading`).
-- **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter
-  goes to it; typing opens a card to it.
+- **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter or
+  a click opens a card to it. Typing starts a message there. Tab goes to the thread.
 - **You asked**: the cards you opened that are still with the dispatcher.
 - **Pinned**: Ctrl+P on any row that stands for a thread pins it, and again unpins it. A pinned thread
   that would otherwise be folded away (working, idle or asleep, with no card and not waiting) is listed
@@ -179,7 +179,7 @@ In the list:
 | Key | What it does |
 | --- | --- |
 | ↑ ↓ | move |
-| Enter | open the card; go to the thread; open or close a fold; object to a shipped pick |
+| Enter | open the card or the selected thread’s most pressing card (a new one if it has none); open or close a fold; object to a shipped pick |
 | typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
 | Tab | go to the selected row's thread |
 | Ctrl+F | change the view: everything, the selected row's workspace, its thread |
@@ -234,7 +234,7 @@ has put new choices to you since your last answer. Answer that one instead; the 
 a silent close. The hints name Ctrl+D only where it works; **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
 card; **Ctrl+C** clears the input, then the pick, then quits.
 
-With the mouse: click a row to open it or go to its thread; click an option to pick it; click a picture
+Click a card or thread row to open its card. Tab goes to the thread. Click an option to pick it; click a picture
 path to open it in Corgi's own image view, in the viewer showing this tab
 (`corgi action open-image PATH --viewer ID`); click the view or the sort in the header to change it; the
 wheel scrolls the list, or the card under the pointer. A click acts when the button comes up.

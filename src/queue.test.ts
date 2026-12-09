@@ -27,11 +27,21 @@ describe("the queue", () => {
     expect(q.waiting.map(c => c.id).sort()).toEqual([a.id, high.id].sort());
   });
 
-  test("a thread that waits with no card has its own group with its last message; Enter goes to it", () => {
+  test("a thread that waits with no card has its own group with its last message", () => {
     const q = buildQueue(input({ summary: t => (t.key === "pane:9" ? { about: "rigs", inflight: "", needs: { kind: "question", line: "start walk cycles?" } } : null) }));
     const last = q.entries.find(e => e.t === "lastmsg");
     expect(last).toMatchObject({ key: "thread:pane:9", text: "start walk cycles?" });
     expect(q.order).toContain("thread:pane:9");
+  });
+
+  test("a thread row can show its card after moving workspaces, even a folded shipped pick", () => {
+    const card = agentCard(t9, { ships_unless: true });
+    const moved = { ...t9, workspace: t8.workspace };
+    const q = input({ threads: [moved], view: { workspace: moved.workspace.id }, cards: [card] });
+    expect(buildQueue(q).order).toContain(`thread:${moved.key}`);
+    expect(buildQueue(q).bestForThread(moved.key)?.id).toBe(card.id);
+    expect(buildQueue({ ...q, openCardId: card.id }).order).toContain(`card:${card.id}`);
+    expect(card.ships_unless).toBe(true);
   });
 
   test("cards the owner opened sit under You asked; ships-unless cards only under the fold", () => {

@@ -457,6 +457,7 @@ export class App {
       view: this.screen.view,
       sort: this.screen.sort,
       drafts: this.screen.drafts,
+      openCardId: this.screen.openKey?.startsWith(CARD) ? this.screen.openKey.slice(CARD.length) : undefined,
       open: this.screen.folds,
       traces: this.liveTraces().map(tr => ({ thread: tr.thread, words: traceWords(tr), at: tr.at, seen: tr.seen })),
       pinned: t => this.pins.has(t),
@@ -586,7 +587,7 @@ export class App {
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
         : sel.startsWith("thread:")
-          ? `Enter go to the thread · type to open a card to it · ${this.pinHint(sel.slice("thread:".length))}`
+          ? `Enter open its card · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))}`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"
             : sel.startsWith("shipped:")

@@ -12,7 +12,7 @@
 // - the trace ends when a card of the thread becomes your turn, when the
 //   thread stops after being seen working, when it is gone, or 60 s after the
 //   send if never seen working; a failed send leaves none; a restart forgets;
-// - the trace line is the thread's row (Enter focuses it, typing opens a card);
+// - the trace line is the thread's row (Enter opens its card, Tab focuses its thread);
 // - a card kept open on its thread shows the thread's live state;
 // - the dispatcher looking shows the spinner beside "looking";
 // - `inFlight()` follows all of these; nothing here sends anything.
@@ -225,16 +225,20 @@ describe("the sent trace", () => {
     expect(again.app.inFlight()).toBe(false);
   });
 
-  test("the trace line stands for its thread: Enter goes to it and sends nothing; typing opens a card to it", async () => {
+  test("the trace line stands for its thread: Enter opens its card and sends nothing; Tab goes to the thread", async () => {
     const { h } = clocked();
     await answerOnLake(h, "Use the north gauge");
     await walkTo(h, "thread:pane:7");
     expect(traceLine(h, "Use the north gauge")).toContain("▌"); // the selection is drawn on the trace line
     await h.keys(ENTER);
+    expect(h.app.screen.openKey).toBe("draft:pane:7");
+    expect(h.corgi.writes()).toHaveLength(1);
+    await h.keys("\t");
     await until("the focus", () => h.corgi.writes().length === 2);
     expect(h.corgi.writes()[1].args).toEqual(["focus", "7", "--viewer", "42"]);
     expect(h.corgi.messages()).toHaveLength(1);
 
+    await h.keys(ESC);
     await walkTo(h, "thread:pane:7");
     await h.keys("and the south one too");
     expect(h.app.view().open).not.toBeNull();

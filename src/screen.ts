@@ -250,8 +250,8 @@ export class Screen {
       return [];
     }
     if (hit.startsWith(THREAD)) {
-      this.select(hit);
-      return [{ type: "goto", thread: hit.slice(THREAD.length) }];
+      this.openThread(hit.slice(THREAD.length), w);
+      return [];
     }
     if (hit.startsWith("fold:")) {
       this.select(hit);
@@ -347,6 +347,11 @@ export class Screen {
     return DRAFT + tk;
   }
 
+  private openThread(thread: string, w: World) {
+    const card = w.queue.bestForThread(thread);
+    this.open(card ? CARD + card.id : this.draftTo(thread));
+  }
+
   private listKey(e: Key, w: World): Effect[] {
     const sel = this.focus.kind === "list" ? this.focus.key : null;
     const b = this.bottom;
@@ -380,7 +385,7 @@ export class Screen {
         }
         if (!sel) return [];
         if (sel.startsWith(CARD) || sel.startsWith(DRAFT)) this.open(sel);
-        else if (sel.startsWith(THREAD)) return [{ type: "goto", thread: sel.slice(THREAD.length) }];
+        else if (sel.startsWith(THREAD)) this.openThread(sel.slice(THREAD.length), w);
         else if (sel.startsWith("fold:")) this.toggleFold(sel);
         else if (sel.startsWith("shipped:")) return [{ type: "object", id: sel.slice(8) }];
         return [];

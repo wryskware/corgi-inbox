@@ -595,7 +595,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
 function hintFor(o: OpenCard, options: number): string {
   const u = o.ui;
   const p = o.proposals[u.proposal];
-  if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Ctrl+J new line · Esc back to the list";
+  if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
     const presets = p?.kind === "new_thread" ? ` · ← → preset: ${o.presets.presets.map(x => x.name).join(", ")}` : "";
