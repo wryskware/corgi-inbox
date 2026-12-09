@@ -53,6 +53,11 @@ function membership(topics: Topic[], asker: Asker, includeLeft = false) {
   return match;
 }
 
+/** Where a filing by `asker` lands: its open topic first, else a closed one, which the filing reopens. */
+function filingMatch(topics: Topic[], asker: Asker) {
+  return membership(topics.filter(t => !t.closed_at), asker) ?? membership(topics.filter(t => t.closed_at), asker);
+}
+
 /** A stored title is one clean line, whatever a session called itself: `mine` and `show` print it to agents,
  * and a session's own title is the session's text. */
 export const cleanTitle = (s: string) => printable(s).replace(/\s+/g, " ").trim();
@@ -192,6 +197,12 @@ export class TopicStore {
     return membership(this.all().filter(t => !t.closed_at), asker)?.topic ?? null;
   }
 
+  /** The topic a filing by `asker` would land on (an open one first, else a closed one it would reopen),
+   * found as `ensureFor` finds it but without making, changing or locking anything; null when it would make one. */
+  filingTopic(asker: Asker): Topic | null {
+    return filingMatch(this.all(), asker)?.topic ?? null;
+  }
+
   private locked<T>(work: () => T, waitMs = 1500): T {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const path = join(this.dir, ".lock");
@@ -264,7 +275,7 @@ export class TopicStore {
   ensureFor(asker: Asker, title: string, now = new Date()): Topic {
     return this.locked(() => {
       const topics = this.list();
-      const match = membership(topics.filter(t => !t.closed_at), asker) ?? membership(topics.filter(t => t.closed_at), asker);
+      const match = filingMatch(topics, asker);
       if (match) {
         const { topic, session } = match;
         const before = JSON.stringify(topic);
@@ -376,7 +387,7 @@ export class TopicStore {
   private editFor(asker: Asker, title: string, edit: (topic: Topic) => void, now: Date): Topic {
     return this.locked(() => {
       const topics = this.list();
-      const match = membership(topics.filter(t => !t.closed_at), asker) ?? membership(topics.filter(t => t.closed_at), asker);
+      const match = filingMatch(topics, asker);
       let topic: Topic;
       if (match) topic = match.topic;
       else {

@@ -684,6 +684,12 @@ export class CardStore {
     return this.list(this.openDir);
   }
 
+  /** Every open card as it is on disk, for a reader that must write nothing (`whistle topic`): unlike
+   * `open()`, a stale claim is not put back. */
+  openAsIs(): Card[] {
+    return this.list(this.openDir);
+  }
+
   /** Closed cards still record when a topic's sessions filed or received words. */
   archived(): Card[] {
     return [...this.list(this.resolvedDir), ...this.list(this.withdrawnDir)];

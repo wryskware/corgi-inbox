@@ -107,14 +107,14 @@ const reminders = (w: World) =>
   w.prompts.filter(p => (p.origin as { kind?: string; name?: string }).name === 'whistle').map(p => p.text)
 const shows = (w: World) => w.runs.filter(r => r.argv[1] === 'show')
 
-test('the five tools are registered, ask, report and reply in the prompt from the start, with the rules in them', async ($, on) => {
+test('the six tools are registered, ask, report and reply in the prompt from the start, with the rules in them', async ($, on) => {
   const { w } = world(on)
   await start($)
   const ask = w.tools.whistle_ask?.description ?? ''
   const reply = w.tools.whistle_reply?.description ?? ''
   const report = w.tools.whistle_report?.description ?? ''
 
-  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_report', 'whistle_withdraw'])
+  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_report', 'whistle_topic', 'whistle_withdraw'])
   expect(w.tools.whistle_ask?.isDeferred).toBe(false)
   expect(w.tools.whistle_reply?.isDeferred).toBe(false)
   expect(w.tools.whistle_report?.isDeferred).toBe(false)
@@ -350,4 +350,18 @@ test('whistle_ask and whistle_report pass an offered topic on as flags; an empty
     expect(text).toContain('never start it yourself')
     expect(text).toContain('a doc you wrote for whoever picks it up')
   }
+})
+
+test('whistle_topic runs `whistle topic`, with the id when one is given, and refuses an id that is a flag', async ($, on) => {
+  const { w } = world(on)
+  await start($)
+  expect(w.tools.whistle_topic?.description).toContain('existed before you')
+  expect(w.tools.whistle_topic?.description).toContain('what the user already answered')
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic' })
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: OTHER })
+  await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: '' })
+  const bad = await $.tool.call({ tool: 'mcp__whistle__whistle_topic', id: '--json' })
+  expect(bad.deny).toContain('not a topic id')
+  expect(w.runs.map(r => r.argv.slice(1))).toEqual([['topic'], ['topic', OTHER], ['topic']])
+  expect(w.runs[0]?.env).toMatchObject(SESSION_ENV)
 })

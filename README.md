@@ -136,7 +136,8 @@ There is nothing to build and no service to run. The tab is the program.
 ## Teach your agents
 
 **Claude Code** threads get native tools from the mod in [`mod/`](mod): `whistle_ask`, `whistle_report`,
-`whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules for when to ask, report and reply are
+`whistle_reply`, `whistle_mine` and `whistle_withdraw`, and `whistle_topic`, which prints the thread's topic
+(its sessions, open cards and your recent answers) to a thread started on it. The rules for when to ask, report and reply are
 in the tools' descriptions, so no project needs them in its agent rules, and the mod reminds a thread
 once if it ends a turn without the reply a card asked for.
 

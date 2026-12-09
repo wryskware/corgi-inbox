@@ -153,7 +153,7 @@ describe("the handshake", () => {
     expect((await again.call(1, "initialize", init(offered))).result.protocolVersion).toBe(offered);
   }, 30_000);
 
-  test("a notification gets no reply, and tools/list then gives exactly the mod's five tools", async () => {
+  test("a notification gets no reply, and tools/list then gives exactly the mod's six tools", async () => {
     const s = new Server();
     await s.call(1, "initialize", init("2025-06-18"));
     s.send({ method: "notifications/initialized" });
@@ -166,6 +166,7 @@ describe("the handshake", () => {
         { name: "whistle_reply", description: mod.REPLY_DESCRIPTION, inputSchema: mod.REPLY_SCHEMA },
         { name: "whistle_mine", description: mod.MINE_DESCRIPTION, inputSchema: mod.MINE_SCHEMA },
         { name: "whistle_withdraw", description: mod.WITHDRAW_DESCRIPTION, inputSchema: mod.WITHDRAW_SCHEMA },
+        { name: "whistle_topic", description: mod.TOPIC_DESCRIPTION, inputSchema: mod.TOPIC_SCHEMA },
       ].sort(byName),
     );
     await s.close();
