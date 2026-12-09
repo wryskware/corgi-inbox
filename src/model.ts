@@ -278,14 +278,17 @@ export function claudeCli(bin = setting("CLAUDE") || "claude"): ModelFn {
       over = true;
       if (cancelled) throw Error("ModelCancelled");
       if (timedOut) throw Error("ModelTimeout");
-      // No result line: the plain `json` format, which may span lines.
+      // No result line: the plain `json` format, which may span lines. A run that ended on one
+      // line of another kind (its start, say) gave no result at all.
       let v: any = result;
       if (v === null) {
         try {
           v = JSON.parse(out);
         } catch {
-          throw Error(`ModelFailed: exit ${code}: ${(err || out).trim().slice(0, 200)}`);
+          v = null;
         }
+        const other = v && typeof v === "object" && typeof v.type === "string" && v.type !== "result";
+        if (!v || typeof v !== "object" || other) throw Error(`ModelFailed: exit ${code}: ${(err || out).trim().slice(0, 200)}`);
       }
       r.onMeta?.({
         turns: typeof v.num_turns === "number" ? v.num_turns : null,

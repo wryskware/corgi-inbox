@@ -106,6 +106,11 @@ describe("the call reads Claude Code's lines as they come", () => {
     await expect(withClaude(signedOut, call => call(base))).rejects.toThrow("ModelFailed: Not logged in");
   });
 
+  test("a run that ends after one line that is not a result fails with what the program said", async () => {
+    const started = `${out('{"type":"system","subtype":"init","tools":[]}')}\necho "the program stopped" >&2\nexit 1`;
+    await expect(withClaude(started, call => call({ ...base, onActivity: () => {} }))).rejects.toThrow("ModelFailed: exit 1: the program stopped");
+  });
+
   test("a cancel in mid-stream stops the call and everything it started, and nothing is reported after", async () => {
     const seen: Activity[] = [];
     await withClaude("", async (_, d) => {
