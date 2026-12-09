@@ -128,7 +128,8 @@ changed; a label line and a last line are added around them. The first answer on
 
 A topic holds a title, the sessions working on it and a history drawn from its cards. Each question
 or report still closes on its own. The first card a session files creates its topic. Further cards
-from that session, cards you open to it and cards the dispatcher hands to it carry the topic's id.
+from that session, the cards that record words you send it from its topic, and cards the dispatcher hands to
+it carry the topic's id.
 An automatic title follows the live session that most recently filed a card or received your words.
 The topic keeps its last title when that session is gone. A title you set stays yours. The text output of `mine` and `show` includes the stored topic title.
 
@@ -217,7 +218,7 @@ as it does for older cards. A session without a topic file keeps its usual heade
 The queue is the screen. Topics are the groups, cards are the lines, and the focused card opens in
 place.
 
-- **The header** shows the view (everything, a workspace, or a thread), the sort, and the counts: open
+- **The header** shows the view (everything, a workspace, or a topic), the sort, and the counts: open
   cards, how many are high, and the oldest one's age.
 - **A topic's line** shows its title and its lead thread's state. The model and effort come from the preset
   for a thread Whistle started, or from a Claude or Antigravity transcript when available.
@@ -245,7 +246,14 @@ place.
   PgUp, the wheel or a click on that line shows the message whole.
 - The input names the session your words will reach. With no live session the topic says so and has
   no input. Opening a topic or leaving it files nothing. Words you leave in the input are kept, and
-  the session's header in the list says "words not sent" until you send or clear them.
+  the session's header in the list says "✎ words not sent" until you send or clear them. A session
+  that would otherwise be folded away (working, idle or asleep) keeps that header in the list while
+  its topic holds such words.
+- **Two ways in with words.** Typing on a session's row, or on its topic's line, when that session has
+  no card in the list opens its topic with what you typed in its input, and so does `@name` on the
+  bottom line (see [Keys](#keys)). The cursor is at the end of your words, and words already kept in
+  that input stay, yours added after them on a line of their own. Nothing is sent until Enter,
+  Alt+Enter or Ctrl+S in the topic.
 - A header above a row that stands for the same session (its last message, what you sent) is not a
   stop of its own for ↑ and ↓; a click on it opens the topic all the same.
 - **A closed topic** leaves the list: its header, its waiting session's line, its "you sent" line, its
@@ -259,8 +267,8 @@ place.
   its own); blocked; or thread gone. The open card says the same after "waiting for its reply". When
   the thread ends its turn after your message reached it, with no reply on the card, the card gets a
   note saying so, with the thread's one-line summary, and comes back to you.
-- **Sent**: Enter that sends your words and closes the card (an answer that resolves, or a card you
-  opened to a thread) leaves the thread in the list as a trace: its header with its live state, as
+- **Sent**: Enter that sends your words and closes the card (an answer that resolves, or words sent
+  from a topic's input) leaves the thread in the list as a trace: its header with its live state, as
   above, and one line under it, "you sent" and the first words. It shows even while the thread works
   (a working thread is otherwise folded), and the working fold does not count it. The trace is the
   thread's row. Enter or a click opens its topic, and Tab goes to the thread. It ends when a card of that thread becomes
@@ -272,14 +280,15 @@ place.
   (thinking, reading a file and which, searching and for what, writing the answer), the seconds so far
   and the model it runs on; the card's row in the list says the one word (`reading`).
 - **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter or
-  a click opens its topic. Type there to write to its lead session. Tab goes to the thread.
+  a click opens its topic. Typing on the line opens its topic with your words in its input. Tab goes to
+  the thread.
 - **You asked**: the cards you opened that are still with the dispatcher.
 - **Pinned**: Ctrl+P on any row that stands for a thread pins it, and again unpins it. A pinned thread
   that would otherwise be folded away (working, idle or asleep, with no card and not waiting) is listed
   in a "pinned" block above the folds, one row each with its state, title, model and what it is about,
   and the folds do not count it. A pinned thread that already shows (it has cards, waits, or has a sent
-  trace) stays where it is with "pinned" on its header. Typing on a pinned thread's row opens a card to
-  it. The view filters pinned threads like the rest. Pins are kept in `pins.json` in the state folder,
+  trace) stays where it is with "pinned" on its header. Typing on a pinned thread's row opens its
+  topic with your words in its input. The view filters pinned threads like the rest. Pins are kept in `pins.json` in the state folder,
   by the thread's provider and session when Corgi gives them (so a thread that comes back in another
   pane is still pinned), else by its pane (or headless id). A pin whose thread is not there is kept, and shows again when
   the thread does; one not seen for 30 days is dropped. A pins file that cannot be read means no pins
@@ -289,12 +298,13 @@ place.
 - **Shipped without you**: ships-unless cards. They wait on nobody. Enter on one objects: the card
   becomes a normal one and opens, and what you write goes as an objection. One with no objection is
   resolved after 3 days as "no objection", with nothing sent.
-- **The line at the bottom** opens a new card. Typing in the list goes there unless you are writing to a selected thread.
+- **The line at the bottom** opens a new card. Typing in the list goes there, except on a selected session's row
+  whose session has no card: there it opens that session's topic, your words in its input.
 - **The status line** shows the last thing that happened (a send, a new card, a reply, an error).
-- **Order** (the default sort, by thread): groups by their best card, cards ranked within each by
+- **Order** (the default sort, by topic): groups by their best card, cards ranked within each by
   priority (high, normal, low), then kind (approval, chore, direction, look, report, none), then the
   oldest.
-  After you answer, the next card is the same thread's next one, unless a high card elsewhere outranks
+  After you answer, the next card is the same topic's next one, unless a high card elsewhere outranks
   it; with none left there, the best card of the best group. The other sorts are priority, kind, age and
   workspace.
 - The open card changes only on your key or after a send. A new card is a line in the list and a word
@@ -308,9 +318,9 @@ In the list:
 | --- | --- |
 | ↑ ↓ | move |
 | Enter | open the selected card, open a topic from its header or any session row, toggle a fold, or object to a shipped pick |
-| typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
+| typing | starts a new card on the bottom line; on a session's row, or its topic's line, when the session has no card: opens its topic with your words in its input (nothing is sent) |
 | Tab | go to the selected row's thread |
-| Ctrl+F | change the view: everything, the selected row's workspace, its thread |
+| Ctrl+F | change the view: everything, the selected row's workspace, its topic |
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
 | Ctrl+P | on a card: change its priority (your tag sticks; an agent never changes it); on a thread's row: pin or unpin the thread |
@@ -323,9 +333,12 @@ In the list:
 On the bottom line:
 
 - **Enter** files a card with the dispatcher and asks it. Ctrl+J is a new line.
-- **`@` and a few letters** of a thread's title at the start address that thread: the matching threads
-  show as you type, ↑ ↓ choose, and Enter opens a card to it with your words in its input. Nothing is
-  sent yet, and no model call is made.
+- **`@` and a few letters** of a topic's title at the start address that topic: a title you gave it, its
+  automatic title, or the title of a session that has no topic file. The matching topics show as you
+  type, those with a live session first, then those whose title starts with the letters, then by title;
+  ↑ ↓ choose. Enter opens the highlighted topic with your words, and the bottom line's pictures, in its
+  input, after any words kept there. Nothing is sent yet, and no model call is made. A topic no agent is
+  on opens too, but it has no input: your words stay on the bottom line, and the status line says why.
 
 In a topic, the view opens at the bottom with the input in sight.
 
@@ -334,7 +347,7 @@ In a topic, the view opens at the bottom with the input in sight.
 | ↑ ↓ | with the input empty, select a history line or waiting card |
 | Enter, input empty | expand or fold earlier history, open or collapse a closed card in place, open a waiting card, or object to a shipped pick |
 | typing | write to the lead session, with Ctrl+J for a new line |
-| Enter, with words or pictures | send a new card to the lead session and close it |
+| Enter, with words or pictures | send them to the lead session, on a new card of yours, and close it |
 | Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
 | Tab | go to the lead session's pane |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from the session's last message (see [Topics](#topics)); nothing is sent |
@@ -419,23 +432,24 @@ line, `//text` sends `/text` to the dispatcher. Local commands never call a mode
 | `/new [PRESET] WORDS` | In an agent's card or an open topic, `/new [PRESET] [WORDS]` proposes a new topic from it instead, words optional (see [Topics](#topics)). On the bottom line: open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
 | `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open, and so do reports that offer a new topic you have not taken; the status line says how many it left. |
 | `/reopen` | Undo the last close in this tab session: a card, an entire `/seen` batch, or a topic. Again, it undoes the close before that. An answer that reached a thread stays sent. A topic that came back by itself or was closed again since is left as it is. |
-| `/filter [WORKSPACE\|THREAD]` | Filter by a workspace name or thread title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything. |
-| `/sort [KEY]` | Set the sort to `thread`, `priority`, `kind`, `age` or `workspace`. Tab completes keys. With no argument, cycle as Ctrl+R does. |
+| `/filter [WORKSPACE\|TOPIC]` | Filter by a workspace name or topic title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything; `topic` narrows the view to the selected row's topic (`thread`, the older word, does the same). |
+| `/sort [KEY]` | Set the sort to `topic`, `priority`, `kind`, `age` or `workspace` (`thread`, the older word for `topic`, still works). Tab completes keys. With no argument, cycle as Ctrl+R does. |
 | `/presets` | Create the presets file from the built-ins if it is missing. Open it in `$VISUAL`, falling back to `$EDITOR`, or show the path if neither is set. On return, reload the list. An invalid file shows the reason and uses the built-ins. |
 | `/model [NAME [EFFORT]]` | Show the current dispatcher model and choices, or change it for this session. Use a Claude model ID or a short name (`sonnet`, `opus`, `haiku`, `fable`). Tab completes short names. Omitting effort keeps the current effort. Ctrl+O still uses the escalation model. |
-| `/restart` | Restore the terminal, cancel active dispatcher calls and replace this process with the current program and the same arguments. A send already in flight finishes first. Unsent text, picks and attached pictures carry over. |
+| `/restart` | Restore the terminal, cancel active dispatcher calls and replace this process with the current program and the same arguments. A send already in flight finishes first. Unsent text, picks and attached pictures carry over: words kept in a topic's input come back there, and an unsent card to a thread saved by an older tab comes back as words in that session's topic. Words for a session that is gone come back on the bottom line, and the status line says so. |
 
 ## Pictures
 
 A pasted image becomes a picture on the message you are writing, in any input: the bottom line, an
-agent's card, or a card to a thread. There are two ways to paste one: **Ctrl+V**, and your terminal's
+agent's card, or an open topic's input. There are two ways to paste one: **Ctrl+V**, and your terminal's
 own paste key.
 
 - **Ctrl+V** reads the clipboard itself, with `wl-paste` (so Wayland only for now, and the
   `wl-clipboard` package must be installed). A png, jpeg, webp or gif image on the clipboard is
   attached. So is a clipboard that names image files: a file copied in a file manager, or a copied
   path. Anything else attaches nothing and a note says why; text is pasted with the terminal's paste
-  key. On a thread's line that has no card, Ctrl+V opens a card to that thread, as typing does.
+  key. On a session's row whose session has no card, Ctrl+V opens its topic with the picture in its input, as
+  typing does.
 
 - **What counts from the terminal's paste key**: a paste whose whole text is the path of an image file, or several paths one per line.
   Each must be an absolute path to an existing png, jpg, jpeg, gif or webp file. Quotes around the path,
@@ -451,7 +465,7 @@ own paste key.
   opens it. Attachments stay with that input's draft. Backspace in an empty input removes the newest;
   Ctrl+C clears them with the words. A picture can be sent with no words.
 - **Where it goes**: the message is stored with its pictures, and every thread your words reach gets one
-  `Picture: PATH` line per picture: an answer on a card, a card to a thread, and a proposal you take
+  `Picture: PATH` line per picture: an answer on a card, words sent from a topic, and a proposal you take
   (forward, new thread, reopen). A proposal carries every picture you put on that card, each once.
 - **The dispatcher** is given the paths of the pictures on the card and on your new message, and may
   read them. The `pictures/` folder is among the folders it can read only when there is a picture.

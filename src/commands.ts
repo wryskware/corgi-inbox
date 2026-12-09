@@ -1,6 +1,6 @@
 //! Local commands for the list input. The menu, help and Enter share these definitions.
 import type { App } from "./app";
-import { SORTS } from "./order";
+import { SORTS, type Sort } from "./order";
 import { CLAUDE_MODELS, defaultPreset, type PresetFile } from "./presets";
 import type { World } from "./screen";
 
@@ -23,6 +23,17 @@ export interface Command {
 
 const names = (values: readonly string[], description: string) => values.map(label => ({ label, description }));
 
+/** The sorts by the words `/sort` takes and offers: the list's unit is the topic. The stored value stays `thread`. */
+const SORT_WORDS: string[] = SORTS.map(s => (s === "thread" ? "topic" : s));
+/** What `/sort` and `/filter` still take for "topic", from before topics. */
+const OLD_TOPIC_WORD = "thread";
+
+function sortFor(word: string): Sort | undefined {
+  const w = word === OLD_TOPIC_WORD ? "topic" : word;
+  const i = SORT_WORDS.indexOf(w);
+  return i < 0 ? undefined : SORTS[i];
+}
+
 export const commands: Command[] = [
   { name: "help", args: "", description: "Show keys and commands", run: app => { app.screen.helpScroll = 0; } },
   { name: "new", args: "[PRESET] WORDS", description: "Propose a new thread with your words; in a card or a topic, a new topic from it",
@@ -30,9 +41,9 @@ export const commands: Command[] = [
     run: (app, args, w) => app.proposeThread(args, w) },
   { name: "seen", args: "", description: "Close reports in this view as seen", run: app => app.markSeen() },
   { name: "reopen", args: "", description: "Undo your last close, including a batch", run: app => app.undoClose() },
-  { name: "filter", args: "[WORKSPACE|THREAD]", description: "Narrow the queue to a workspace or thread",
-    choices: w => [...names(["off", "all"], "Show everything"), ...(w.filters?.() ?? []).map(t => ({
-      label: t.name, description: "workspace" in t.view ? "Workspace " + t.view.workspace : "Thread " + t.view.thread,
+  { name: "filter", args: "[WORKSPACE|TOPIC]", description: "Narrow the queue to a workspace or topic",
+    choices: w => [...names(["off", "all"], "Show everything"), ...names(["topic"], "The selected row's topic"), ...(w.filters?.() ?? []).map(t => ({
+      label: t.name, description: "workspace" in t.view ? "Workspace " + t.view.workspace : "Topic " + t.view.thread,
     }))],
     run: (app, args, w) => {
       const value = args.trim().toLowerCase();
@@ -41,15 +52,19 @@ export const commands: Command[] = [
         app.screen.view = { all: true };
         return;
       }
+      if (value === "topic" || value === OLD_TOPIC_WORD) {
+        if (!app.screen.narrowToTopic(w)) throw Error("select a card or a topic to narrow the view to it");
+        return;
+      }
       const hits = w.filters?.().filter(t => t.name.toLowerCase() === value) ?? [];
-      if (hits.length !== 1) throw Error(hits.length ? "several filters have that name" : "unknown workspace or thread");
+      if (hits.length !== 1) throw Error(hits.length ? "several filters have that name" : "unknown workspace or topic");
       app.screen.view = hits[0].view;
     } },
-  { name: "sort", args: "[KEY]", description: "Change the order of the queue", choices: () => names(SORTS, "Sort key"),
+  { name: "sort", args: "[KEY]", description: "Change the order of the queue", choices: () => names(SORT_WORDS, "Sort key"),
     run: (app, args) => {
       if (!args.trim()) return app.screen.cycleSort();
-      const key = SORTS.find(k => k === args.trim().toLowerCase());
-      if (!key) throw Error("sort keys: " + SORTS.join(", "));
+      const key = sortFor(args.trim().toLowerCase());
+      if (!key) throw Error("sort keys: " + SORT_WORDS.join(", "));
       app.screen.sort = key;
     } },
   { name: "presets", args: "", description: "Edit your thread presets", run: app => app.editPresets() },
@@ -110,13 +125,13 @@ export function newThreadArgs(args: string, pf: PresetFile) {
 export const keyHelp = [
   "List",
   "↑ ↓ move · Enter open a card or a topic, toggle a fold, or object to a shipped pick",
-  "Type to start a card. On a thread with no card, typing opens its card.",
+  "Type to start a card. On a session's row with no card, typing opens its topic with your words in its input.",
   "Tab go to the thread · Ctrl+P change card priority or pin a thread",
   "Ctrl+F cycle the view · Ctrl+R cycle the sort · PgUp PgDn scroll",
   "On a topic's line or a session's row: Ctrl+N name the topic · Ctrl+D close it until it has something new",
   "Esc clear selection · Ctrl+C clear input, then quit",
   "Top input",
-  "Enter ask the dispatcher · @title address a thread (↑ ↓ choose, Enter open)",
+  "Enter ask the dispatcher · @title address a topic (↑ ↓ choose, Enter open it with your words in its input)",
   "/ show commands · ↑ ↓ choose · Tab complete · Enter run · Esc hide · // send a literal /",
   "Topic",
   "↑ ↓ choose a line · Enter open a closed card where it sits, or a card that waits",
@@ -124,7 +139,7 @@ export const keyHelp = [
   "PgUp PgDn scroll, and show a cut last message whole · Tab go to the thread",
   "With the input empty: Ctrl+N name the topic (Enter keeps it, Esc leaves it) · Ctrl+D close it",
   "/new [PRESET] [WORDS] start a new topic from the session's last message (you confirm it on a card of yours)",
-  "Esc return to the list, your words kept",
+  "Esc return to the list, your words kept; the list marks them \"words not sent\"",
   "Card",
   "1–9 pick an option · Enter send and resolve, or mark an empty report seen",
   "Alt+Enter or Ctrl+S send and ask for a reply on the card",
