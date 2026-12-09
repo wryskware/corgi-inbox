@@ -241,11 +241,12 @@ export function checkOffer(input: OfferInput | undefined, exists: (path: string)
     offer.doc = doc;
   }
   if (given.brief !== undefined) {
-    const brief = given.brief.replace(/\r\n/g, "\n").trim();
+    // As written, its indentation and line breaks included; only a brief of nothing but spaces is no brief.
+    const brief = given.brief.replace(/\r\n/g, "\n");
     const b = [...brief].length;
     if (b > MAX_OFFER_BRIEF)
       return { ok: false, error: `--offer-brief is ${b} characters, over ${MAX_OFFER_BRIEF}: put it in a doc and give its path with --offer-doc` };
-    if (brief) offer.brief = brief;
+    if (brief.trim()) offer.brief = brief;
   }
   return { ok: true, offer };
 }
