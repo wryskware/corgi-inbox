@@ -1,7 +1,8 @@
 # whistle
 
 A Claude Code mod for Whistle, an inbox for agent threads. An agent files a question for the user
-as a card, the user answers it in a terminal tab, and the card can hold a back-and-forth. This mod gives
+as a card, or a report of something the user should know, the user reads and answers it in a terminal
+tab, and the card can hold a back-and-forth. This mod gives
 Claude threads native tools for it, so no project needs a paragraph in its agent rules, and checks at
 the end of a turn that a card which asked for a reply got one.
 
@@ -10,6 +11,12 @@ the end of a turn that a card which asked for a reply got one.
   approval, chore); options written `"LABEL: what the user would see or get"`; the pick and its why;
   priority (high only with what it blocks, an approval always high); and the rule on when a look
   call may ship unless the user objects.
+- **`whistle_report`**: files a report, a card with no question in it, and answers its id. Its
+  description says when: the user reads the inbox, not each thread, so work the user waits on that is
+  finished or has failed, a stop to wait on something long (a build, a training run) and what comes
+  after it, and results worth a look (with pictures) are reported, once when it matters, not once per
+  step. Priority is normal or low, and high when the user asked to hear at once or something the user
+  relies on is broken. A question goes through `whistle_ask`.
 - **`whistle_reply`**: puts the agent's words on a card. A message beginning `[whistle card ID]`
   came from that card, and when its last line asks for a reply it is answered here, on that card. A
   follow-up on the same topic is a reply; a new subject is a new ask.
@@ -50,12 +57,13 @@ with an error that says so.
 | Tool | Runs | Input |
 | --- | --- | --- |
 | `whistle_ask` | `whistle ask` | `kind`, `question`; `options` (at most 9), `pick`, `why`, `priority`, `blocks`, `pictures`, `ships_unless` |
+| `whistle_report` | `whistle report --stdin` | `text` (sent on standard input); `priority`, `pictures` |
 | `whistle_reply` | `whistle reply ID --stdin` | `id`, `text` (sent on standard input); `options`, `pick`, `why`, `pictures` |
 | `whistle_mine` | `whistle mine` | none |
 | `whistle_withdraw` | `whistle withdraw ID` | `id` |
 
-`whistle_ask` and `whistle_reply` are in the model's tool list from the start, so their rules are
-read before the first question; the other two load through tool search. The tools are listed as
+`whistle_ask`, `whistle_report` and `whistle_reply` are in the model's tool list from the start, so
+their rules are read before the first question or report; the other two load through tool search. The tools are listed as
 `mcp__whistle__<name>`.
 
 ## Develop

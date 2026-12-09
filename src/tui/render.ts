@@ -2,7 +2,7 @@
 //! indigo / violet / cyan / magenta accents, one warm accent for what waits
 //! on an answer. The queue is the screen: threads are the groups, cards the
 //! lines, and the open card shows everything, wrapped and never cut.
-import { closable, currentChoices, withPictures, type Card, type Message } from "../cards";
+import { closable, currentChoices, headline, seenCloses, withPictures, type Card, type Message } from "../cards";
 import type { Preset, PresetFile } from "../presets";
 import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
@@ -49,6 +49,7 @@ export const kindColor: Record<string, Rgb> = {
   chore: palette.warm,
   direction: palette.violet,
   look: palette.cyan,
+  report: palette.indigo,
 };
 const prioColor = (p: string): Rgb => (p === "high" ? palette.magenta : p === "low" ? palette.faint : palette.dim);
 
@@ -193,7 +194,7 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
   if (theirs) left.push(["waiting for its reply · ", { fg: palette.faint, bg }]);
   if (v.drafted.has(e.key)) left.push(["✎ ", { fg: palette.warm, bg }]);
   // A card opened with pictures and no words is named by them.
-  const what = c.question || (c.pictures.length ? (c.pictures.length === 1 ? "a picture" : `${c.pictures.length} pictures`) : "");
+  const what = headline(c) || (c.pictures.length ? (c.pictures.length === 1 ? "a picture" : `${c.pictures.length} pictures`) : "");
   left.push([what, { fg: theirs ? palette.faint : palette.fg, bold: sel, bg }]);
   return row(left, [[ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]], w, bg);
 }
@@ -339,7 +340,12 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   // The question, its options and pictures.
   if (c && c.origin === "agent") {
     blank();
-    para([[c.question, { fg: palette.fg, bold: true }]]);
+    if (c.kind === "report") {
+      // A report shows all of its text: its first line as the title, the rest as written.
+      const [first, ...rest] = c.question.split("\n");
+      para([[first, { fg: palette.fg, bold: true }]]);
+      if (rest.length) para([[rest.join("\n"), { fg: palette.fg }]]);
+    } else para([[c.question, { fg: palette.fg, bold: true }]]);
     if (choicesFromCard && choices.options.length) {
       blank();
       optionRows();
@@ -460,7 +466,9 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
         ? "type your answer; the dispatcher proposes where it goes"
         : choices.options.length
           ? `1–${choices.options.length} picks · or type an answer`
-          : "type an answer";
+          : c && seenCloses(c)
+            ? "type to reply, or Enter to close it as seen"
+            : "type an answer";
   if (ed.empty) {
     if (m.kind === "edit") cursor = { row: rows.length, x: pw };
     para([[prompt, { fg: palette.warm, bold: true }], [placeholder, { fg: palette.faint }]], pw);
@@ -494,6 +502,9 @@ function hintFor(o: OpenCard, options: number): string {
   }
   if (o.threadState === "dispatcher")
     return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
+  // A report with nothing typed: Enter closes it as seen, and sends nothing.
+  if (seenCloses(o.card) && u.editor.empty && !u.pictures.length)
+    return `Enter seen, close · type to reply${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
   if (o.threadState === "gone") return "the thread is gone: Enter asks the dispatcher where your answer should go · Ctrl+D close · Esc back to the list";
   const pick = options ? "digit pick · " : "";
   // Ctrl+D is named only where it works: not on a question its thread still waits on.

@@ -37,7 +37,21 @@ pick and why: your own recommendation (one option's label) and one line of why; 
 priority: low, or normal (the default). high only with blocks, saying what cannot go on until the user answers. An approval is always high: leave priority out.
 ships_unless: A look call is shipped and filed with ships_unless only when one revert undoes it, nothing else will be built on it before the user looks, and it is not a first impression or a style other work will copy; every other question waits. With it you have already gone ahead with your pick, and the user only needs to object.
 
-One topic, one card: a follow-up on a topic that already has a card is a whistle_reply on that card; a new subject is a new ask. Who is asking is taken from this session; never type it.`
+One topic, one card: a follow-up on a topic that already has a card is a whistle_reply on that card; a new subject is a new ask. Something the user should know that asks nothing is a whistle_report. Who is asking is taken from this session; never type it.`
+
+export const REPORT_DESCRIPTION = `File a report for the user as a card in Whistle, the user's inbox, and get the card's id: something the user should know, with no question in it. The user reads the inbox, not each thread, so something the user needs to know that is only in your reply may never be seen.
+
+File a report:
+- when work the user is waiting on is finished, or has failed;
+- when you stop to wait on something long (a build, a training run), saying what you will do when it ends;
+- when there are results worth looking at: attach pictures.
+One report when it matters, not one per step; routine progress stays in the thread.
+
+text: at most 4000 characters, line breaks kept. The first line names the report in the user's list, so make it stand on its own; put long detail in a file and give its path.
+priority: normal (the default) or low. high when the user asked to be told at once ("get back to me asap"), or when something the user relies on is broken.
+pictures: absolute paths of images.
+
+A question goes through whistle_ask, not here; a follow-up on a topic that already has a card is a whistle_reply on that card. If the user replies on the report, it comes as a message beginning [whistle card ID]. Who is reporting is taken from this session; never type it.`
 
 export const REPLY_DESCRIPTION = `Put your words on a Whistle card: your answer to the user there, or a follow-up on the same topic. A message beginning [whistle card ID] came from that card. When its last line asks for a reply ("(Reply on the card, not here: ...)"), answer with this tool on that card, not in your reply text: the user reads the card, not this thread. When the message says no reply is needed, reply only to come back on it; that reopens the card with its history.
 
@@ -83,6 +97,20 @@ export const REPLY_SCHEMA = {
   required: ['id', 'text'],
 } as const
 
+export const REPORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    text: { type: 'string', description: 'What the user should know, at most 4000 characters; the first line names it.' },
+    priority: {
+      type: 'string',
+      enum: PRIORITIES,
+      description: 'normal (default) or low; high when the user asked to be told at once or something the user relies on is broken.',
+    },
+    pictures: { type: 'array', items: { type: 'string', description: 'An absolute path to an image.' } },
+  },
+  required: ['text'],
+} as const
+
 export const MINE_SCHEMA = { type: 'object', properties: {} } as const
 
 export const WITHDRAW_SCHEMA = {
@@ -104,6 +132,8 @@ export type AskInput = {
 }
 
 export type ReplyInput = { id?: unknown; text?: unknown; options?: unknown; pick?: unknown; why?: unknown; pictures?: unknown }
+
+export type ReportInput = { text?: unknown; priority?: unknown; pictures?: unknown }
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 const strs = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
@@ -139,6 +169,15 @@ export const isCardId = (id: unknown): id is string => typeof id === 'string' &&
 /** `whistle reply ID --stdin …`; the text goes on standard input, so its length and first character never matter. */
 export function replyArgs(input: ReplyInput): string[] {
   return ['reply', String(input.id), '--stdin', ...choiceArgs(input)]
+}
+
+/** `whistle report --stdin …`; the text goes on standard input, as a reply's does. */
+export function reportArgs(input: ReportInput): string[] {
+  const args = ['report', '--stdin']
+  const priority = str(input.priority)
+  if (priority !== undefined) args.push(flag('priority', priority))
+  for (const picture of strs(input.pictures)) args.push(flag('picture', picture))
+  return args
 }
 
 /** Runs `whistle ARGS` with the session's environment (CORGI_PANE, the session id), so the program knows who asks. */

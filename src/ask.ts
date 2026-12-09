@@ -1,4 +1,4 @@
-//! The writing side: `whistle ask`, `reply`, `show`, `mine` and `withdraw`,
+//! The writing side: `whistle ask`, `report`, `reply`, `show`, `mine` and `withdraw`,
 //! which any agent can run from its shell. Who is calling comes from the
 //! environment the command runs in (CORGI_PANE, Corgi's own list, the
 //! provider's session variable) and the working folder; the agent never types
@@ -17,7 +17,7 @@
 //!     the card had been resolved); it has no --json.
 import { parseArgs } from "node:util";
 import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
-import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, currentChoices, sameAsker, type Asker, type Card, type Where } from "./cards";
+import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, currentChoices, headline, sameAsker, type Asker, type Card, type Where } from "./cards";
 import { ago } from "./threads";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
@@ -91,6 +91,7 @@ export const askUsage = `whistle ask --kind KIND --question "…" --option "A: �
                    else will be built on before the user looks, and that is not a first
                    impression (title screen, logo, store page) or a style other work
                    will copy. Never an approval or a chore. Every other question waits.
+whistle report TEXT|--stdin     tell the user something, with no question in it (see report --help)
 whistle reply ID TEXT|--stdin   answer on a card you filed (see reply --help)
 whistle show ID [--json]        one card, open or closed, with its messages
 whistle withdraw ID             the question no longer matters
@@ -106,6 +107,26 @@ whistle reply ID --stdin …      the text from standard input
     --pick, --why  with --option: your recommendation and one line of why
     --picture      an absolute path to an image; may be repeated`;
 
+export const reportUsage = `whistle report "TEXT" [--priority low|normal|high] [--picture /abs/path]…
+whistle report --stdin …        the text from standard input
+    Files a report for the user and prints its id: something the user should know,
+    with no question in it. The user reads the inbox, not each thread, so something
+    the user needs to know that is only in your own output may never be seen. File one:
+      - when work the user is waiting on is finished, or has failed;
+      - when you stop to wait on something long (a build, a training run), saying
+        what you will do when it ends;
+      - when there are results worth looking at (attach pictures).
+    One report when it matters, not one per step; routine progress stays in the thread.
+    A question goes through whistle ask; a follow-up on a topic that already has a
+    card is a whistle reply on that card.
+    TEXT           at most ${MAX_REPLY} characters; line breaks are kept. The first line
+                   names the report in the user's list, so make it stand on its own.
+    --priority     normal (the default) or low; high when the user asked to be told at
+                   once ("get back to me asap") or something the user relies on is broken
+    --picture      an absolute path to an image; may be repeated
+    A report carries no options, pick, why, blocks or ships-unless: those belong to a
+    question, which goes through whistle ask.`;
+
 export interface CliIO {
   env: Record<string, string | undefined>;
   cwd: string;
@@ -114,13 +135,13 @@ export interface CliIO {
   out: (s: string) => void;
   err: (s: string) => void;
   now?: () => Date;
-  /** Standard input, for `reply --stdin`. */
+  /** Standard input, for `reply --stdin` and `report --stdin`. */
   stdin?: () => Promise<string>;
 }
 
-export const CARD_COMMANDS = ["ask", "reply", "show", "mine", "withdraw"] as const;
+export const CARD_COMMANDS = ["ask", "report", "reply", "show", "mine", "withdraw"] as const;
 
-/** Runs ask / reply / show / mine / withdraw; returns the exit code. */
+/** Runs ask / report / reply / show / mine / withdraw; returns the exit code. */
 export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Promise<number> {
   const now = io.now ?? (() => new Date());
   if (cmd === "ask") {
@@ -145,6 +166,7 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
     io.out(card.id + "\n");
     return 0;
   }
+  if (cmd === "report") return report(argv, io, now);
   if (cmd === "reply") return reply(argv, io, now);
   if (cmd === "show") {
     const json = argv.includes("--json");
@@ -202,6 +224,49 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
   throw Error(`not a card command: ${cmd}`);
 }
 
+/** A question's flags, which a report refuses by name. */
+const QUESTION_FLAGS = ["kind", "question", "option", "pick", "why", "blocks", "ships-unless"] as const;
+
+async function report(argv: string[], io: CliIO, now: () => Date): Promise<number> {
+  let v: ReturnType<typeof parseReport>;
+  try {
+    v = parseReport(argv);
+  } catch (e) {
+    io.err(`whistle report: ${(e as Error).message}\n\n${reportUsage}\n`);
+    return 2;
+  }
+  if (v.help) {
+    io.out(reportUsage + "\n");
+    return 0;
+  }
+  if (v.refused.length) {
+    const flags = v.refused.map(f => `--${f}`).join(", ");
+    io.err(`whistle report: a report carries no ${flags}: it asks nothing. A question goes through whistle ask (see whistle ask --help)\n`);
+    return 2;
+  }
+  let text = v.text;
+  if (v.stdin) {
+    if (text !== undefined) {
+      io.err("whistle report: give the text as an argument or with --stdin, not both\n");
+      return 2;
+    }
+    if (!io.stdin) {
+      io.err("whistle report: standard input cannot be read here: give the text as one quoted argument\n");
+      return 2;
+    }
+    text = await io.stdin();
+  }
+  const from = await whoAsked(io.env, io.cwd, io.corgi);
+  const built = buildReport({ text, priority: v.priority, pictures: v.pictures }, from, now());
+  if (!built.ok) {
+    io.err(`whistle report: ${built.error}\n`);
+    return 2;
+  }
+  const card = io.store.file(built.card, now());
+  io.out(card.id + "\n");
+  return 0;
+}
+
 async function reply(argv: string[], io: CliIO, now: () => Date): Promise<number> {
   let v: ReturnType<typeof parseReply>;
   try {
@@ -256,7 +321,7 @@ function turnWords(c: Card): string {
 function mineLine(i: Card, now: number): string {
   const age = ago(now - Date.parse(i.created));
   const shipped = i.ships_unless ? "  (shipped unless the user objects)" : "";
-  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${i.question}${shipped}`;
+  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${headline(i)}${shipped}`;
 }
 
 function indent(s: string, pad: string): string {
@@ -266,14 +331,14 @@ function indent(s: string, pad: string): string {
     .join("\n");
 }
 
-/** One card as text: what it is, the question and its choices, then every message. */
+/** One card as text: what it is, the question (or report) and its choices, then every message. */
 function showText(c: Card, where: Where, now: number): string {
   const out: string[] = [];
   const state = where === "open" ? `open, ${turnWords(c)}` : where;
   out.push(`${c.id}  ${[c.priority, c.kind].filter(Boolean).join(" · ")}  ${state}`);
   out.push(`from ${askerPlace(c.from)} · ${ago(now - Date.parse(c.created))} ago${c.ships_unless ? " · shipped unless the user objects" : ""}`);
   if (c.blocks) out.push(`blocks: ${c.blocks}`);
-  out.push("", `${c.origin === "owner" ? "user" : "question"}: ${indent(c.question, "  ")}`);
+  out.push("", `${c.origin === "owner" ? "user" : c.kind === "report" ? "report" : "question"}: ${indent(c.question, "  ")}`);
   for (const o of c.options) out.push(`  ${c.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);
   if (c.pick) out.push(`    why: ${c.pick.why}`);
   for (const p of c.pictures) out.push(`  picture: ${p}`);
@@ -321,6 +386,37 @@ function parseAsk(argv: string[]) {
       shipsUnless: !!values["ships-unless"],
       priority: values.priority,
     },
+  };
+}
+
+function parseReport(argv: string[]) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: true,
+    options: {
+      stdin: { type: "boolean" },
+      priority: { type: "string" },
+      picture: { type: "string", multiple: true },
+      help: { type: "boolean", short: "h" },
+      // A question's flags, taken only to be refused in plain words.
+      kind: { type: "string" },
+      question: { type: "string" },
+      option: { type: "string", multiple: true },
+      pick: { type: "string" },
+      why: { type: "string" },
+      blocks: { type: "string" },
+      "ships-unless": { type: "boolean" },
+    },
+  });
+  if (positionals.length > 1) throw Error(`unexpected argument "${positionals[1]}" (quote the whole text as one argument)`);
+  return {
+    help: !!values.help,
+    text: positionals[0] as string | undefined,
+    stdin: !!values.stdin,
+    priority: values.priority,
+    pictures: values.picture ?? [],
+    refused: QUESTION_FLAGS.filter(f => values[f] !== undefined),
   };
 }
 

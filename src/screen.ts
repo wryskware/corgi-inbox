@@ -10,7 +10,7 @@
 //!   is never sent again by itself.
 //! - The open card changes only on the owner's key or after a send: cards that
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
-import { closable, composeAnswer, currentChoices, PRIORITIES, type Card, type Priority } from "./cards";
+import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type Card, type Priority } from "./cards";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
@@ -638,6 +638,8 @@ export class Screen {
         if (u.pick !== null && u.choicesSig !== choicesSig(card)) u.pick = null;
         const words = composeAnswer(card, u.pick, u.editor.text);
         if (!words && !u.pictures.length) {
+          // A report with nothing typed: Enter closes it as seen, and nothing is sent.
+          if (e.name === "enter" && seenCloses(card)) return this.close(card.id, w, u);
           u.note = choices.options.length ? `pick an option (1–${choices.options.length}) or type an answer` : "type an answer";
           return [];
         }

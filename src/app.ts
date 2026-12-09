@@ -9,7 +9,7 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { parserFor, transcriptExcerpt, transcriptModel } from "./transcript";
-import { askerOf, cardMessage, closable, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, closable, headline, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
 import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
@@ -343,8 +343,9 @@ export class App {
         if (c.ships_unless || CARD + c.id === open) continue;
         const was = before.get(c.id);
         const last = c.messages[c.messages.length - 1];
-        if (was === undefined && c.origin === "agent" && c.turn === "owner") this.status = `new card from ${c.from?.title || "a thread"}: ${c.question}`;
-        else if (was !== undefined && c.messages.length > was && last?.from === "agent") this.status = `a reply on "${c.question}"`;
+        if (was === undefined && c.origin === "agent" && c.turn === "owner")
+          this.status = `${c.kind === "report" ? "a report" : "new card"} from ${c.from?.title || "a thread"}: ${headline(c)}`;
+        else if (was !== undefined && c.messages.length > was && last?.from === "agent") this.status = `a reply on "${headline(c)}"`;
       }
     }
     this.checkTurns();

@@ -1,8 +1,8 @@
 // whistle: Whistle's card commands as native tools for a Claude thread, and a
 // check at the end of a turn that a card which asked this thread for a reply got one.
 //
-// 1. `session.start` registers whistle_ask, whistle_reply, whistle_mine and
-//    whistle_withdraw; the rules for using them are in their descriptions. A
+// 1. `session.start` registers whistle_ask, whistle_report, whistle_reply, whistle_mine
+//    and whistle_withdraw; the rules for using them are in their descriptions. A
 //    `tool.call` hook on each runs the `whistle` program (WHISTLE_EXE, else the one
 //    on PATH) with the session's environment, so the program still tells who asks.
 // 2. `prompt.submit` (the main conversation's prompts) notes each `[whistle card ID]`
@@ -27,6 +27,8 @@ import {
   MINE_SCHEMA,
   REPLY_DESCRIPTION,
   REPLY_SCHEMA,
+  REPORT_DESCRIPTION,
+  REPORT_SCHEMA,
   WITHDRAW_DESCRIPTION,
   WITHDRAW_SCHEMA,
   askArgs,
@@ -34,10 +36,11 @@ import {
   isCardId,
   reminder,
   replyArgs,
+  reportArgs,
   runWhistle,
   unanswered,
 } from './whistle'
-import type { AskInput, ReplyInput } from './whistle'
+import type { AskInput, ReplyInput, ReportInput } from './whistle'
 
 const PLUGIN = 'whistle'
 const pendingRef = { plugin: 'whistle', key: 'pending' } as const
@@ -89,6 +92,13 @@ export const register: Register = on => {
       title: 'Whistle ask',
     })
     await $.tool.register({
+      name: 'whistle_report',
+      description: REPORT_DESCRIPTION,
+      inputSchema: REPORT_SCHEMA,
+      isDeferred: false,
+      title: 'Whistle report',
+    })
+    await $.tool.register({
       name: 'whistle_reply',
       description: REPLY_DESCRIPTION,
       inputSchema: REPLY_SCHEMA,
@@ -119,6 +129,16 @@ export const register: Register = on => {
     if (!filed.ok) return { deny: filed.error }
     return {
       result: `Filed card ${filed.out}. The user's answer comes as a message beginning [whistle card ${filed.out}]; don't wait for it.`,
+    }
+  }).catch(failed)
+
+  on('tool.call', { tool: 'mcp__whistle__whistle_report' }, async ($, e) => {
+    const input = e as unknown as ReportInput
+    const text = typeof input.text === 'string' ? input.text : ''
+    const filed = await runWhistle($, reportArgs(input), text)
+    if (!filed.ok) return { deny: filed.error }
+    return {
+      result: `Filed report ${filed.out}. Nothing waits on it; if the user replies, it comes as a message beginning [whistle card ${filed.out}].`,
     }
   }).catch(failed)
 

@@ -28,6 +28,7 @@ function corgi(): CorgiRunner {
 
 const usage = `whistle                               the inbox (run it in a Corgi tab)
 whistle ask --kind KIND --question "…" …   file a question for the user; prints its id (ask --help)
+whistle report TEXT|--stdin           tell the user something, no question in it; prints its id (report --help)
 whistle reply ID TEXT|--stdin         answer on a card this thread has (reply --help)
 whistle show ID [--json]              one card, open or closed, with its messages
 whistle withdraw ID                   the question no longer matters

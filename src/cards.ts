@@ -14,8 +14,10 @@ import { randomBytes } from "node:crypto";
 import type { Thread } from "./threads";
 import { waitsOnOwner } from "./order";
 
-/** The kinds, in the order the tab brings them. */
-export const KINDS = ["approval", "chore", "direction", "look"] as const;
+/** The kinds of question, in the order the tab brings them. */
+export const QUESTION_KINDS = ["approval", "chore", "direction", "look"] as const;
+/** Every kind: the questions, then a report (something the owner should know, which asks nothing). */
+export const KINDS = [...QUESTION_KINDS, "report"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export const PRIORITIES = ["high", "normal", "low"] as const;
@@ -89,7 +91,7 @@ export interface Card {
   priority: Priority;
   /** An owner's tag is never changed by an agent. */
   priority_by: "agent" | "owner";
-  /** The first message, kept at the top level for old readers. */
+  /** The first message, kept at the top level for old readers. On a report, its whole text (line breaks kept). */
   question: string;
   options: CardOption[];
   pick: { label: string; why: string } | null;
@@ -192,8 +194,9 @@ export function buildCard(
   exists: (path: string) => boolean = existsSync,
 ): { ok: true; card: NewCard } | { ok: false; error: string } {
   const kind = oneLine(input.kind);
-  if (!kind) return { ok: false, error: `--kind is required: one of ${KINDS.join(", ")}` };
-  if (!(KINDS as readonly string[]).includes(kind)) return { ok: false, error: `unknown kind "${kind}": use one of ${KINDS.join(", ")}` };
+  if (!kind) return { ok: false, error: `--kind is required: one of ${QUESTION_KINDS.join(", ")}` };
+  if (kind === "report") return { ok: false, error: 'a report is not a question: file it with whistle report "TEXT" (see whistle report --help)' };
+  if (!(QUESTION_KINDS as readonly string[]).includes(kind)) return { ok: false, error: `unknown kind "${kind}": use one of ${QUESTION_KINDS.join(", ")}` };
   const question = oneLine(input.question);
   if (!question) return { ok: false, error: "--question is required: one plain sentence, readable with no other context" };
   if (question.length > 500) return { ok: false, error: "the question is over 500 characters: keep it to one sentence" };
@@ -242,6 +245,56 @@ export function buildCard(
   };
 }
 
+export interface ReportInput {
+  text?: string;
+  priority?: string;
+  pictures?: string[];
+}
+
+/** Checks what an agent reported and builds the card, or says what is wrong. The whole text,
+ * line breaks kept, is the card's `question`, so every reader of cards shows it as the first message. */
+export function buildReport(
+  input: ReportInput,
+  from: Asker,
+  now: Date,
+  exists: (path: string) => boolean = existsSync,
+): { ok: true; card: NewCard } | { ok: false; error: string } {
+  const text = (input.text ?? "").replace(/\r\n/g, "\n").trim();
+  if (!text) return { ok: false, error: 'the report is empty: give the text as one quoted argument, or pipe it in with --stdin' };
+  if (text.length > MAX_REPLY)
+    return { ok: false, error: `the report is ${text.length} characters, over ${MAX_REPLY}: say it shorter, and put long detail in a file and give its path` };
+  const asked = oneLine(input.priority);
+  if (asked && !(PRIORITIES as readonly string[]).includes(asked)) return { ok: false, error: `unknown priority "${asked}": use low, normal or high` };
+  const pics = checkPictures(input.pictures, exists);
+  if (!pics.ok) return pics;
+  return {
+    ok: true,
+    card: {
+      created: now.toISOString(),
+      origin: "agent",
+      party: "thread",
+      from,
+      kind: "report",
+      priority: (asked || "normal") as Priority,
+      priority_by: "agent",
+      question: text,
+      options: [],
+      pick: null,
+      blocks: "",
+      pictures: pics.pictures,
+      ships_unless: false,
+      messages: [],
+      turn: "owner",
+    },
+  };
+}
+
+/** What names a card in one line: a report's first line, else its question. */
+export function headline(card: Pick<Card, "kind" | "question">): string {
+  if (card.kind !== "report") return card.question;
+  return card.question.split("\n").find(l => l.trim())?.trim() ?? "";
+}
+
 export interface ReplyInput {
   text?: string;
   options?: string[];
@@ -282,7 +335,8 @@ export function currentChoices(card: Card): { options: CardOption[]; pick: Card[
 }
 
 /** Whether a thread still waits on the owner here: an agent's question that no answer has reached,
- * or one whose thread put a new set of choices on the card after the last answer. */
+ * or one whose thread put a new set of choices on the card after the last answer. A report asks
+ * nothing, so it waits only once its thread puts choices on it, until an answer reaches it. */
 export function awaitsAnswer(card: Card): boolean {
   if (card.origin !== "agent") return false;
   let answered = -1;
@@ -291,7 +345,13 @@ export function awaitsAnswer(card: Card): boolean {
     if (m.from === "owner" && m.reached) answered = i;
     if (m.from === "agent" && m.options?.length) asked = i;
   });
+  if (card.kind === "report") return asked > answered;
   return answered < 0 || asked > answered;
+}
+
+/** Whether Enter on an empty input closes the card as seen, sending nothing: a report with no choices on it. */
+export function seenCloses(card: Card): boolean {
+  return card.origin === "agent" && card.kind === "report" && currentChoices(card).options.length === 0;
 }
 
 /** Whether Ctrl+D may close a card, sending nothing: it is the owner's own, it is with the dispatcher,
@@ -868,8 +928,8 @@ export function ownerPictures(card: Card): string[] {
 
 /** Every message a card sends to a thread: the label line, the owner's words
  * unchanged with their pictures (`withPictures`), and the line on how to
- * reply. The first owner message on an agent's card names the question (or,
- * after an objection to a shipped pick, says so); later ones, and an owner's
+ * reply. The first owner message on an agent's card names the question or a
+ * report's first line (or, after an objection to a shipped pick, says so); later ones, and an owner's
  * card handed to a thread, carry the words alone. Call it before the message
  * is recorded with `say`. */
 export function cardMessage(card: Card, words: string, o: { wantsReply: boolean; pictures?: readonly string[] }): string {
@@ -879,7 +939,9 @@ export function cardMessage(card: Card, words: string, o: { wantsReply: boolean;
     head =
       card.objected_at && card.pick
         ? `Objection to what you shipped for "${card.question}" (you went ahead with ${card.pick.label}): `
-        : `Answer to your question "${card.question}": `;
+        : card.kind === "report"
+          ? `On your report "${headline(card)}": `
+          : `Answer to your question "${card.question}": `;
   const label = `[whistle card ${card.id}] ${head}`;
   // Pictures with no words: the label line ends there, and the pictures follow on their own lines.
   const body = words || !o.pictures?.length ? label + withPictures(words, o.pictures) : `${label.trimEnd()}\n${withPictures("", o.pictures)}`;
