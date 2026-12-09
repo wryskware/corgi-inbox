@@ -25,7 +25,7 @@ const names = (values: readonly string[], description: string) => values.map(lab
 
 export const commands: Command[] = [
   { name: "help", args: "", description: "Show keys and commands", run: app => { app.screen.helpScroll = 0; } },
-  { name: "new", args: "[PRESET] WORDS", description: "Propose a new thread with your words",
+  { name: "new", args: "[PRESET] WORDS", description: "Propose a new thread with your words; in a card or a topic, a new topic from it",
     choices: w => w.presets.presets.map(p => ({ label: p.name, description: p.model + " · " + p.effort })),
     run: (app, args, w) => app.proposeThread(args, w) },
   { name: "seen", args: "", description: "Close reports in this view as seen", run: app => app.markSeen() },
@@ -66,6 +66,18 @@ export function parseCommand(text: string) {
   const [, name, separator, args] = /^\/(\S*)(\s?)([\s\S]*)$/.exec(text)!;
   const command = commands.find(c => c.name === name.toLowerCase());
   return { name, command, hasArgs: !!separator, args };
+}
+
+/** Whistle's own commands inside a card or an open topic's input. Any other `/word` there is the agent's. */
+export const CARD_COMMANDS = ["new"] as const;
+
+/** What Enter does with a card's or a topic's input: run one of Whistle's own commands (`/new …`), send it with one
+ * slash taken off (`//new …` sends `/new …`), or, for anything else (null), send it as typed. */
+export function cardCommand(text: string): { name: (typeof CARD_COMMANDS)[number]; args: string } | { literal: string } | null {
+  const m = /^(\/{1,2})(\S+)(\s?)([\s\S]*)$/.exec(text);
+  const name = m && CARD_COMMANDS.find(c => c === m[2].toLowerCase());
+  if (!m || !name) return null;
+  return m[1] === "//" ? { literal: text.slice(1) } : { name, args: m[4] };
 }
 
 export interface Completion extends Choice {
@@ -111,10 +123,13 @@ export const keyHelp = [
   "Type to write to its session · Enter send and close · Alt+Enter or Ctrl+S send and ask for a reply",
   "PgUp PgDn scroll, and show a cut last message whole · Tab go to the thread",
   "With the input empty: Ctrl+N name the topic (Enter keeps it, Esc leaves it) · Ctrl+D close it",
+  "/new [PRESET] [WORDS] start a new topic from the session's last message (you confirm it on a card of yours)",
   "Esc return to the list, your words kept",
   "Card",
   "1–9 pick an option · Enter send and resolve, or mark an empty report seen",
   "Alt+Enter or Ctrl+S send and ask for a reply on the card",
+  "/new [PRESET] [WORDS] start a new topic from this card (you confirm it on a card of yours; nothing goes to the agent)",
+  "Other /words go to the agent as typed · //new sends a literal /new",
   "Ctrl+D close a card that can be closed silently · Tab go to the thread",
   "Ctrl+P priority · Ctrl+F view · Ctrl+R sort · PgUp PgDn scroll the card",
   "Esc return to the list with your draft · Ctrl+C clear input, then pick, then quit",

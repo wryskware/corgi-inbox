@@ -255,23 +255,33 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
 
 ### An agent offers a new topic (package 5, OFFER)
 
-- **What an agent files.** With a card or a report it may offer a new topic: a title, and a brief, which
-  is the path of a doc it wrote, or a few words, or both. On the command line `--offer-topic TITLE` and
-  `--offer-brief PATH_OR_WORDS` on `whistle ask` and `whistle report`; the native tool and `whistle mcp`
-  take the same two fields. The card stores them (`offer: { title, brief? }`); an older tab that rewrites
-  the card may drop them, and then the card is simply a card.
+- **What an agent files.** With a question or a report it may offer a new topic: a title, and what the
+  new session should start from, which is the doc it wrote, a few words, or both. On the command line
+  `--offer-topic TITLE`, `--offer-doc /ABS/PATH` and `--offer-brief WORDS` on `whistle ask` and `whistle
+  report`; the native tool and `whistle mcp` take the same three fields (`offer_topic`, `offer_doc`,
+  `offer_brief`). Two fields and not one "path or words": nothing has to guess which it is. The doc's path
+  is checked as a picture's path is at filing, and Whistle never opens the file. A doc or a brief with no
+  title is an error the agent is told about, as any bad flag is. The card stores them
+  (`offer: { title, doc?, brief? }`); a card with no offer has no such field; an older tab that rewrites
+  the card may drop it, and then the card is simply a card.
 - **When an agent should.** Its tool text says: when your work turns up something that deserves its own
   topic and is not yours to do now, offer it and say why in the card; never start it yourself.
-- **What you see.** Under the card's text, one line: that it offers a new topic, the title, and the brief.
-  The hint names the key that takes it. Taking it is SPAWN's confirm step with the title and the brief
-  filled in: ← → change the preset, Enter starts it, Esc drops it.
-- **The new session's brief** is SPAWN's, plus the agent's brief: a path is named as the doc to read
-  first (Whistle does not read the file); words are given as written.
-- **An offer does nothing by itself.** Nothing starts until you take it. The card is answered, marked
-  seen or closed as any card, taken or not; an offer you took says so on the card ("started as TITLE"),
-  and cannot be taken twice.
-- The title and the brief are the agent's text: drawn through the same cleaning as the rest of the card,
-  and passed to the new session as data in the brief, never as a command line.
+- **What you see.** Under the card's text, one line: that it offers a new topic, the title, and the doc
+  or the brief. The card's row in the list carries a short mark. The hint names the key that takes it:
+  **Ctrl+T**. `/new` typed in a card with an offer takes it too, your words going with it.
+- **Taking it is SPAWN's confirm step**, with the offer's title as the new topic's title (still automatic:
+  the new session's own title takes over, and Ctrl+N makes it yours): the proposal on a card of yours,
+  ← → change the preset, Enter starts it, Esc goes back and leaves the proposal.
+- **The new session's brief** is SPAWN's, with the offer after your words and before the card's text:
+  that the session which filed the card offered this as a topic, its title, the doc named as the one to
+  read first, and its words as written.
+- **An offer does nothing by itself.** Nothing starts until Enter on the proposal. One offer starts one
+  topic: once started, the card says so in place of the offer ("started as TITLE", stored on the card's
+  offer), Ctrl+T says it was started already, and a second proposal for it starts nothing. The card is
+  answered, marked seen or closed as any card, taken or not; only `/seen`, which closes many at once,
+  leaves a report whose offer you have not taken, and says how many it left.
+- The title, the doc's path and the brief are the agent's text: drawn through the same cleaning as the
+  rest of the card, and passed to the new session as data in the brief, never as a command line.
 
 ### The words, and the end of the new card to a thread (package 6, TOPIC-WORDS)
 

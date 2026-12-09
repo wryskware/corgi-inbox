@@ -13,11 +13,30 @@ export interface TopicContent {
   cards: Card[];
 }
 
+/** `link`: the key of the topic an event opens (a topic started from this one, or the one it was started from); none
+ * when that topic cannot be found, and the line is plain. */
 export type HistoryLine =
   | { key: string; at: string; card: Card }
-  | { key: string; at: string; event: string };
+  | { key: string; at: string; event: string; link?: string };
 
-export function topicHistory(cards: Card[], topic?: Topic): HistoryLine[] {
+/** One side of a link between two topics, as the open topic's history shows it. */
+export interface TopicLink {
+  /** "from": this topic was started from `title`; "to": a topic, `title`, was started from this one. */
+  side: "from" | "to";
+  /** The topic file that holds the link: the one started from the other. */
+  id: string;
+  at: string;
+  title: string;
+  /** The other topic's key, when it can be found. */
+  open?: string;
+}
+
+export function linkLine(l: TopicLink): HistoryLine {
+  const event = l.side === "from" ? `started from ${l.title}` : `started a topic: ${l.title}`;
+  return { key: `link:${l.side}:${l.id}`, at: l.at, event, ...(l.open && { link: l.open }) };
+}
+
+export function topicHistory(cards: Card[], topic?: Topic, links: TopicLink[] = []): HistoryLine[] {
   const lines: HistoryLine[] = cards.map(card => ({
     key: "history:" + card.id,
     at: card.withdrawn_at ?? card.resolved_at ?? card.answered_at ?? card.created,
@@ -29,7 +48,10 @@ export function topicHistory(cards: Card[], topic?: Topic): HistoryLine[] {
     lines.push({ key: key + ":join", at: s.joined, event: name + " joined" });
     if (s.left) lines.push({ key: key + ":leave", at: s.left, event: name + " left" });
   }
-  return lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
+  lines.push(...links.map(linkLine));
+  // Where the topic was started from is its first line, whatever its time says.
+  const first = (l: HistoryLine) => Number(!l.key.startsWith("link:from:"));
+  return lines.sort((a, b) => first(a) - first(b) || Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
 }
 
 export interface TopicReading {
@@ -48,7 +70,7 @@ export function topicLines(history: HistoryLine[], cards: Card[], earlier: boole
   const visible = earlier ? history : history.slice(-5);
   return [
     ...(history.length > 5 ? ["earlier"] : []),
-    ...visible.filter(line => "card" in line).map(line => line.key),
+    ...visible.filter(line => "card" in line || ("link" in line && line.link)).map(line => line.key),
     ...cards.map(c => "card:" + c.id),
   ];
 }

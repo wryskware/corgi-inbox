@@ -8,6 +8,7 @@ import { errorName, parseList, type CorgiRunner, type ListSnapshot } from "./cor
 import type { Thread } from "./threads";
 import type { WorkspaceInfo } from "./dispatch";
 import { isAgent, presetArgs, type Agent, type Preset } from "./presets";
+import { readLaunchTopic, type LaunchTopic } from "./spawn";
 
 export type Outcome =
   | { ok: true; reply: string }
@@ -156,11 +157,13 @@ export interface NewThreadOptions {
   outbox: string;
 }
 
-/** What waits in the outbox for a new tab: which agent, its flags, and the prompt. */
+/** What waits in the outbox for a new tab: which agent, its flags, and the prompt; and, for a new topic
+ * started from a card or a topic, the topic the new pane makes before it becomes the agent. */
 export interface Launch {
   agent: Agent;
   args: string[];
   prompt: string;
+  topic?: LaunchTopic;
 }
 
 /** Opens a tab in `ws` (in the folder `ws.cwd`) running the preset's agent on
@@ -172,11 +175,12 @@ export async function startNewThread(
   text: string,
   preset: Preset,
   o: NewThreadOptions,
+  topic?: LaunchTopic,
 ): Promise<Outcome> {
   if (!preset) return failed("NoPreset", "a new thread needs a preset");
   let launch: Launch;
   try {
-    launch = { agent: preset.agent, args: presetArgs(preset), prompt: text };
+    launch = { agent: preset.agent, args: presetArgs(preset), prompt: text, ...(topic && { topic }) };
   } catch (e) {
     return failed((e as Error).message);
   }
@@ -214,7 +218,9 @@ export function readLaunch(raw: string): Launch {
   if (!v || !isAgent(v.agent)) throw Error("BadLaunch: unknown agent");
   if (!Array.isArray(v.args) || !v.args.every((a: unknown) => typeof a === "string")) throw Error("BadLaunch: bad arguments");
   if (typeof v.prompt !== "string") throw Error("BadLaunch: no prompt");
-  return { agent: v.agent, args: v.args, prompt: v.prompt };
+  // A topic that cannot be read is no topic: the agent starts all the same.
+  const topic = readLaunchTopic(v.topic);
+  return { agent: v.agent, args: v.args, prompt: v.prompt, ...(topic && { topic }) };
 }
 
 /** `corgi agent AGENT FLAGS… PROMPT`, with agy's interactive prompt flag. */

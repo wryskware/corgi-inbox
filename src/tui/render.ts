@@ -16,7 +16,7 @@ import type { TranscriptExcerpt } from "../transcript";
 import { ago, isWaiting, type Thread } from "../threads";
 import { markdown, markdownRows, questionSegs } from "./markdown";
 import { palette } from "./palette";
-import { commands, keyHelp, type Completion } from "../commands";
+import { cardCommand, commands, keyHelp, newThreadArgs, type Completion } from "../commands";
 import { spinFrame } from "./spinner";
 import { layout, pad, printable, sendable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
@@ -66,6 +66,8 @@ export interface OpenCard {
   /** The open topic's title as you type it (Ctrl+N), drawn in its head. */
   naming?: Editor | null;
   fromTopic?: boolean;
+  /** A new topic's proposal opened from a card or a topic: Esc goes back there. */
+  back?: "card" | "topic";
   key: string;
   /** Null for a card the owner is writing to a thread, not yet filed. */
   card: Card | null;
@@ -392,6 +394,8 @@ interface CardRows {
   cursor: { row: number; x: number } | null;
   /** In an open topic: how many rows the session's last message takes when it is shown whole. */
   message?: number;
+  /** On a new topic's proposal: how many rows its brief takes as drawn. */
+  brief?: number;
 }
 
 const label = (m: Message) => (m.from === "owner" ? "you" : m.from === "agent" ? "agent" : m.from === "dispatcher" ? "dispatcher" : "note");
@@ -558,7 +562,9 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
   for (const entry of topic.reading.earlier ? topic.history : topic.history.slice(-5)) {
     const age = ageOf(now, entry.at);
     if ("event" in entry) {
-      add(topicRow([["  " + entry.event, dim]], age, inner));
+      // A link to another topic is a line Enter or a click opens; one whose other side is gone is plain.
+      if (entry.link) item(entry.key, [["→ " + entry.event, { fg: palette.cyan }]], age);
+      else add(topicRow([["  " + entry.event, dim]], age, inner));
       continue;
     }
     const card = entry.card;
@@ -594,8 +600,9 @@ function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNul
 }
 
 /** `clip`: in an open topic, the most rows of the session's last message to show (its end). */
-function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardRows {
+function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefRows = BRIEF_ROWS): CardRows {
   let message: number | undefined;
+  let briefDrawn = 0;
   /** Where the cursor goes while the open topic's title is typed. */
   let naming: CardRows["cursor"] = null;
   const out = rowWriter(inner);
@@ -667,7 +674,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
       const segs: Seg[] = [[sel ? "▸ " : "  ", { fg: palette.magenta, bold: true }]];
       if (p.kind === "new_thread") {
         const preset = o.presetFor(i, p);
-        segs.push([`Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
+        segs.push([p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
         segs.push([`  ‹ ${preset?.name ?? "no preset"} ›`, { fg: palette.magenta, bold: sel }]);
       } else if (p.kind === "forward") segs.push([`Send to ${p.title}`, { fg: palette.fg, bold: sel }]);
       else segs.push([`Reopen "${p.question || p.card}" and send it there`, { fg: palette.fg, bold: sel }]);
@@ -678,6 +685,17 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
         const preset = o.presetFor(i, p);
         const what = preset ? `${preset.model}, effort ${preset.effort}${preset.agent === "claude" ? "" : ` (${preset.agent})`}` : "no preset: nothing can start";
         para([["    " + what + (p.workspace.cwd ? ` · in ${p.workspace.cwd}` : ""), { fg: palette.faint }]], 4, `proposal:${i}`);
+      }
+      if (p.kind === "new_thread" && p.topic) {
+        // What the new session is told, written by Whistle: shown here, cut when long, and sent whole.
+        para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
+        para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
+        const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
+        const shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
+        for (const r of shown) add([["      " + r, { fg: palette.dim }]], `proposal:${i}`);
+        const rest = brief.length - shown.length;
+        if (rest) add([[truncate(`      … ${rest} more line${rest === 1 ? "" : "s"}, all of it is sent`, inner), { fg: palette.faint }]], `proposal:${i}`);
+        briefDrawn += shown.length + (rest ? 1 : 0);
       }
       if (sel && (!p.verbatim || c?.party === "thread")) {
         para([["    " + (p.verbatim ? "sends your words: " : "sends the dispatcher's words: "), { fg: palette.faint }], [p.text, { fg: palette.dim }]], 4, `proposal:${i}`);
@@ -750,15 +768,33 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number): CardR
   if (u.note) para([[u.note, { fg: palette.violet }]]);
   let hint = hintFor(o, choices.options.length);
   if (o.fromTopic) hint = hint.replace("back to the list", "back to the topic");
-  if (o.topic && (!ed.empty || u.pictures.length)) hint = `to ${recipient} · ${hint}`;
+  if (o.back) hint = hint.replace("back to the list", `back to the ${o.back}`);
+  if (o.topic && (!ed.empty || u.pictures.length) && !commandHint(o)) hint = `to ${recipient} · ${hint}`;
   para([[hint + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
-  return { rows, cursor, message };
+  return { rows, cursor, message, brief: briefDrawn };
+}
+
+/** Rows of a new topic's brief shown on its proposal, at most and (on a short screen) at least; the rest is sent, not drawn. */
+const BRIEF_ROWS = 24;
+const BRIEF_ROWS_MIN = 6;
+
+/** What Enter does with `/new` or `//new` in an agent's card or an open topic's input; null for anything else. */
+function commandHint(o: OpenCard): string | null {
+  if (!o.topic && (!o.card || o.card.party !== "thread" || o.proposals.length)) return null;
+  const command = cardCommand(o.ui.editor.text);
+  if (!command) return null;
+  if ("literal" in command) return `Enter sends "${truncate(printable(command.literal.split("\n")[0]), 24)}" to the agent, the first slash taken off · it is not Whistle's /new`;
+  const { preset } = newThreadArgs(command.args, o.presets);
+  const from = o.topic ? "this topic's last message" : "this card";
+  return `Enter proposes a new topic from ${from} on ${preset?.name ?? "no preset"}, for you to confirm · nothing is sent to the agent · ← → on the proposal change the preset`;
 }
 
 function hintFor(o: OpenCard, options: number): string {
   const u = o.ui;
   const p = o.proposals[u.proposal];
   if (o.topic && o.naming) return NAMING_HINT;
+  const command = commandHint(o);
+  if (command) return command;
   if (o.topic && u.editor.empty && !u.pictures.length)
     return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Ctrl+N name · Ctrl+D close the topic · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
@@ -791,6 +827,12 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
     // A long last message would push the cards that wait off the screen: show its end, and say how much is above.
     const keep = Math.max(3, room - (drawn.rows.length - drawn.message) - 1);
     if (keep < drawn.message) drawn = cardRows(o, inner, now, keep);
+  }
+  if (drawn.brief && drawn.rows.length > room) {
+    // A long brief would push the proposal's own lines (what starts, where, on which preset) off the screen:
+    // its first rows are shown, as many as fit. They hold where it came from and your words.
+    const keep = Math.max(BRIEF_ROWS_MIN, drawn.brief - (drawn.rows.length - room));
+    if (keep < drawn.brief) drawn = cardRows(o, inner, now, undefined, keep);
   }
   const { rows, cursor } = drawn;
   let start = 0,

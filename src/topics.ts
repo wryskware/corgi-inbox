@@ -15,6 +15,12 @@ export interface TopicSession extends Asker {
   preset?: Preset;
 }
 
+/** Where a topic started from a card or another topic came from. Stored once, in the new topic's file. */
+export interface TopicFrom {
+  topic?: string;
+  card?: string;
+}
+
 export interface Topic {
   id: string;
   created: string;
@@ -23,6 +29,16 @@ export interface Topic {
   closed_at?: string;
   reopened_at?: string[];
   sessions: TopicSession[];
+  from?: TopicFrom;
+}
+
+/** A link as stored: kept only when every part of it is a plain id; anything else is no link. */
+export function readFrom(v: unknown): TopicFrom | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const { topic, card } = v as Record<string, unknown>;
+  const id = (x: unknown) => typeof x === "string" && ID_RE.test(x);
+  if ((topic !== undefined && !id(topic)) || (card !== undefined && !id(card)) || (topic === undefined && card === undefined)) return null;
+  return { ...(topic !== undefined && { topic: topic as string }), ...(card !== undefined && { card: card as string }) };
 }
 
 /** Prefer the most recent membership. A card can still belong to a session that left. */
@@ -151,11 +167,16 @@ export class TopicStore {
       const path = join(this.dir, id + ".json");
       if (!statSync(path).isFile()) return null;
       const t = JSON.parse(readFileSync(path, "utf8")) as Topic;
-      return t?.id === id && typeof t.title === "string" && timestamp(t.created)
+      const valid = t?.id === id && typeof t.title === "string" && timestamp(t.created)
         && (t.title_by === "auto" || t.title_by === "owner")
         && (t.closed_at === undefined || timestamp(t.closed_at))
         && (t.reopened_at === undefined || (Array.isArray(t.reopened_at) && t.reopened_at.every(timestamp)))
-        && Array.isArray(t.sessions) && t.sessions.every(validSession) ? { ...t, title: cleanTitle(t.title) } : null;
+        && Array.isArray(t.sessions) && t.sessions.every(validSession);
+      if (!valid) return null;
+      // A link that is not one is dropped, and the topic stays.
+      const { from, ...rest } = t;
+      const link = from === undefined ? null : readFrom(from);
+      return { ...rest, title: cleanTitle(t.title), ...(link && { from: link }) };
     } catch { return null; }
   }
 
@@ -256,6 +277,34 @@ export class TopicStore {
       const at = now.toISOString();
       return this.write({ id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] });
     });
+  }
+
+  /** A new topic for a session that starts on it (`launch-new`), linked to where it came from. Always a new file:
+   * the session is new. `waitMs` bounds the wait on the lock, so a busy store cannot hold a start up for long. */
+  spawn(asker: Asker, title: string, from: TopicFrom = {}, preset?: Preset, now = new Date(), waitMs?: number): Topic {
+    return this.locked(() => {
+      let id: string;
+      do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
+      const at = now.toISOString();
+      const link = readFrom(from);
+      return this.write({
+        id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto",
+        sessions: [{ ...asker, joined: at, ...(preset && { preset }) }], ...(link && { from: link }),
+      });
+    }, waitMs);
+  }
+
+  /** A topic started from a card is made before its agent has a session id, so it knows its session by the
+   * pane alone. The tab gives that session its identity when it first sees it, so that a later session in a
+   * reused pane is not taken for it. Nothing else changes: seeing a session is not a filing, and a closed
+   * topic stays closed. A session already on a topic by its id is not this pane's new one, and is left alone. */
+  identify(id: string, asker: Asker, waitMs?: number): Topic {
+    return this.change(id, t => {
+      if (!asker.session || asker.pane === null) return;
+      if (this.list().some(other => other.sessions.some(s => s.session === asker.session))) return;
+      const session = t.sessions.find(s => !s.left && !s.session && s.pane === asker.pane);
+      if (session) complete(session, asker);
+    }, waitMs);
   }
 
   /** Filing and handoff are best effort. The caller can always write the card. */

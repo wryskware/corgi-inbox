@@ -11,7 +11,7 @@
 //! - The open card changes only on the owner's key or after a send: cards that
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
 import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type Card, type Priority } from "./cards";
-import { completions, parseCommand, type Command, type FilterTarget } from "./commands";
+import { cardCommand, completions, parseCommand, type Command, type FilterTarget } from "./commands";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
@@ -24,7 +24,8 @@ import { Editor } from "./tui/text";
 import { cleanTitle } from "./topics";
 
 type TopicFocus = { kind: "topic"; key: string; reading: TopicReading };
-export type Focus = { kind: "list"; key: string | null } | TopicFocus | { kind: "card"; key: string; parent?: TopicFocus };
+/** `back`: where Esc, and a start, return from a new topic's proposal: the card or topic `/new` was typed in. */
+export type Focus = { kind: "list"; key: string | null } | TopicFocus | { kind: "card"; key: string; parent?: TopicFocus; back?: Focus };
 
 export type CardMode =
   | { kind: "edit" }
@@ -77,6 +78,8 @@ export type Effect =
   | { type: "close-topic"; topic: string }
   | { type: "picture"; path: string }
   | { type: "command"; command: Command; args: string }
+  /** `/new [PRESET] [WORDS]` in a card or an open topic (`source`, its key): propose a new topic from it. Nothing starts yet. */
+  | { type: "spawn"; source: string; args: string; pictures?: string[] }
   | { type: "quit" };
 
 /** What the screen needs to know of the world to take a key. */
@@ -247,6 +250,8 @@ export class Screen {
       this.uis.set(key, ui);
       if (this.focus.kind === "topic" && this.focus.key === old) this.focus.key = key;
       if (this.parentTopic?.key === old) this.parentTopic.key = key;
+      const back = this.focus.kind === "card" ? this.focus.back : undefined;
+      if (back?.kind === "topic" && back.key === old) back.key = key;
     }
   }
 
@@ -541,7 +546,11 @@ export class Screen {
     reading.selected = line;
     reading.reveal = true;
     if (line === "earlier") reading.earlier = !reading.earlier;
-    else if (line.startsWith("history:")) {
+    else if (line.startsWith("link:")) {
+      // The other side of a link opens as any topic does; Esc from it goes back to the list.
+      const link = w.history?.find(h => h.key === line);
+      if (link && "link" in link && link.link) this.openTopic(link.link, w);
+    } else if (line.startsWith("history:")) {
       if (!reading.expanded.delete(line)) reading.expanded.add(line);
     } else {
       const card = topic.cards.find(c => CARD + c.id === line)!;
@@ -820,6 +829,7 @@ export class Screen {
 
   /** Esc out of a card: back to the list, its row selected. An empty unfiled card goes away. */
   private leave(key: string, u: CardUi) {
+    if (this.goBack()) return;
     if (this.parentTopic) {
       this.focus = { ...this.parentTopic };
       this.follow = true;
@@ -891,8 +901,12 @@ export class Screen {
     if (c) return c;
     if (!("name" in e)) return [];
     if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
+      // In an open topic, `/new` proposes a new topic from it, and `//new` sends a literal `/new`.
+      const command = key.startsWith(TOPIC) ? cardCommand(u.editor.text) : null;
+      if (command && "name" in command) return this.spawn(key, command.args, u);
+      const typed = command ? command.literal : u.editor.text;
       // The words go exactly as typed; only an input of nothing but spaces counts as empty.
-      const words = u.editor.text.trim() ? u.editor.text : "";
+      const words = typed.trim() ? typed : "";
       if (!words && !u.pictures.length) {
         u.note = "type what to send";
         return [];
@@ -932,9 +946,12 @@ export class Screen {
       case "enter":
       case "alt-enter":
       case "ctrl-s": {
+        // `/new` proposes a new topic from this card and sends nothing; `//new` sends a literal `/new`.
+        const command = cardCommand(u.editor.text);
+        if (command && "name" in command) return this.spawn(key, command.args, u);
         // Never send a pick made among other choices than the card shows now.
         if (u.pick !== null && u.choicesSig !== choicesSig(card)) u.pick = null;
-        const words = composeAnswer(card, u.pick, u.editor.text);
+        const words = composeAnswer(card, u.pick, command ? command.literal : u.editor.text);
         if (!words && !u.pictures.length) {
           // A report with nothing typed: Enter closes it as seen, and nothing is sent.
           if (e.name === "enter" && seenCloses(card)) return this.close(card.id, w, u);
@@ -1089,8 +1106,11 @@ export class Screen {
       this.dropUi(key);
       if (key.startsWith(DRAFT)) this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
       if (this.openKey === key || (this.focus.kind === "list" && this.focus.key === key)) {
-        if (next) this.open(next);
-        else this.select(null);
+        // A new topic's proposal returns to the card or topic it was made from.
+        if (!(this.openKey === key && this.goBack())) {
+          if (next) this.open(next);
+          else this.select(null);
+        }
       }
       this.note = note ?? outcome.reply;
     } else {
@@ -1113,6 +1133,29 @@ export class Screen {
   /** A card opened at start, after a send, or by the program (a reopened card). */
   openCard(id: string) {
     this.open(CARD + id);
+  }
+
+  /** `/new` typed in a card or an open topic: the effect that proposes a new topic from it. The input is
+   * cleared by the program once the proposal is filed, and kept when it cannot be. */
+  private spawn(source: string, args: string, u: CardUi): Effect[] {
+    u.note = "";
+    return [{ type: "spawn", source, args, ...withPics(u.pictures) }];
+  }
+
+  /** A new topic's proposal, opened at once; Esc, and a start, come back to `back`. */
+  openProposal(id: string, back: Focus) {
+    this.focus = { kind: "card", key: CARD + id, back };
+    this.follow = true;
+    this.note = "";
+  }
+
+  /** Back to where a new topic's proposal was made from, as it was (a fresh focus, so the topic is read again). */
+  private goBack(): boolean {
+    const back = this.focus.kind === "card" ? this.focus.back : undefined;
+    if (!back) return false;
+    this.focus = { ...back };
+    this.follow = true;
+    return true;
   }
 }
 

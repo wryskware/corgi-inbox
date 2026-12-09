@@ -9,6 +9,7 @@ import { setting, stateDir, selfExe } from "./paths";
 import { launchNew, readLaunch } from "./send";
 import { readFileSync } from "node:fs";
 import { launchedFrom, stateOfLaunchFile, writeLaunched } from "./launched";
+import { makeLaunchTopic } from "./spawn";
 import { runDispatchCommand, runPresetsCommand } from "./dispatch_cli";
 import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
@@ -80,11 +81,18 @@ async function main(argv: string[]) {
     if (rest.length !== 1) throw Error("usage: whistle launch-new FILE");
     // What this pane starts on, for the tab's thread line. Best effort: the launch goes ahead without it.
     const pane = Number(process.env.CORGI_PANE);
-    if (Number.isInteger(pane) && pane >= 0)
+    if (Number.isInteger(pane) && pane >= 0) {
+      let launch: ReturnType<typeof readLaunch> | null = null;
       try {
-        const rec = launchedFrom(readLaunch(readFileSync(rest[0], "utf8")), pane);
+        launch = readLaunch(readFileSync(rest[0], "utf8"));
+        const rec = launchedFrom(launch, pane);
         if (rec) writeLaunched(stateOfLaunchFile(rest[0], stateDir()), rec);
       } catch {}
+      // A new topic started from a card or a topic exists from the start. Best effort and short: the agent starts whatever this does.
+      try {
+        if (launch) makeLaunchTopic(stateOfLaunchFile(rest[0], stateDir()), launch, pane);
+      } catch {}
+    }
     launchNew(rest[0], corgiBin());
   }
   if (cmd === "excerpt") {

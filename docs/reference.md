@@ -142,6 +142,37 @@ A session that was already waiting when you closed its topic does not bring it b
 goes on waiting. A restart of the tab alone brings nothing back: a session found waiting at start counts
 as new only when Corgi's time says its state changed after the close.
 
+**A new topic from a card or a topic.** In an agent's card, or in an open topic's input, `/new [PRESET]
+[WORDS]` and Enter start a new topic from what you are reading: the card, or the lead session's last
+message. Nothing is sent to that session, and its card is not changed or closed. A new card of yours opens
+at once with one proposal, as `/new` on the bottom line makes: "Start a new topic", its preset (← → change
+it), the folder it starts in (the source session's), its title, and the brief the new session gets. Enter
+starts it, once, and you are back on the card or topic you came from; Esc goes back there too and leaves the
+proposal under "You asked". A source whose session has no workspace or folder that Whistle knows starts
+nothing, and says so.
+
+- **The brief** is written by Whistle, with no model call: that this is a new topic you started, where it
+  came from (the topic's title and id, the session's provider, session id and pane, the folder, the card's
+  id), your words when there are any, then the source in full. A card gives its kind, priority and time, what
+  it blocks, its question or report, its options with the agent's pick, its pictures' paths, and its
+  back-and-forth with who said what. A topic gives its lead session's last message, or, when that cannot be
+  read, the topic's title and what it is about. The proposal shows the first rows of the brief, as many as
+  fit the screen (24 at most); it is sent whole, with your pictures' paths after it.
+- **The title** is the first line of your words, else the card's first line, else "from TITLE" for a topic;
+  at most 80 characters. It is automatic: the new session's own title takes over when it has one, and Ctrl+N
+  makes it yours.
+- **The new topic exists from the start.** The new tab makes its file before it becomes the agent, with its
+  pane as the session (the session id is added when the tab next sees the session in that pane, within 15
+  minutes of the start, or when the session files or is written to), the preset, and `from`. The agent
+  starts all the same if the file cannot be made; the tab waits at most a moment for the store's lock.
+- **The link is stored once**, in the new topic's file. The source's topic file is made first when its
+  session has none. The new topic's history opens with "started from TITLE"; the source topic's history has
+  "started a topic: TITLE" at the time it started. Enter or a click on either line opens the other topic, and
+  Esc from there goes back to the list. A link whose other side cannot be found is a plain line.
+- Inside a card or a topic, only Whistle's own command names are taken: any other `/word` goes to the agent
+  as typed, and `//new …` sends a literal `/new …`. While the input begins with `/new`, the hint says what
+  Enter will do.
+
 Topic writers take one short lock by creating `topics/.lock` exclusively. Readers skip the lock.
 A writer waits up to about a second and a half and may take over a lock older than ten seconds.
 If a topic cannot be recorded, the card is still filed. Whistle places it by the session that asked,
@@ -167,7 +198,9 @@ place.
 - **The open topic** shows its title, the lead session's model and state, and what it is about.
   Its history runs oldest first, with the last five entries visible. Open "N earlier" for the rest.
   Closed cards show your answer or that the card was withdrawn. A second or later session adds a line
-  when it joins or leaves. Open a closed card's line to read the whole conversation in place.
+  when it joins or leaves. Open a closed card's line to read the whole conversation in place. A topic
+  started from another has "started from TITLE" first, and the other has "started a topic: TITLE" at
+  that time; Enter or a click on either opens the other topic.
 - Below the history are the cards that wait, with their priority, whose turn it is and their age.
   A shipped pick shows what was picked. The most pressing ordinary card waiting on you is selected.
 - The lead session's last message follows, with its markdown and the transcript's age while the
@@ -270,6 +303,7 @@ In a topic, the view opens at the bottom with the input in sight.
 | Enter, with words or pictures | send a new card to the lead session and close it |
 | Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
 | Tab | go to the lead session's pane |
+| `/new [PRESET] [WORDS]`, Enter | propose a new topic from the session's last message (see [Topics](#topics)); nothing is sent |
 | Ctrl+N, input empty | name the topic: the title becomes an input; Enter keeps it, Esc leaves it as it was |
 | Ctrl+D, input empty | close the topic and return to the list; with words or pictures typed it closes nothing |
 | PgUp PgDn or wheel | scroll the topic; going up also shows a cut last message whole |
@@ -284,6 +318,7 @@ In an agent's card:
 | Enter | send and resolve |
 | Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
 | Ctrl+J | a new line |
+| `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new` |
 | Tab | go to the thread |
 | Esc | back to the topic if you opened the card there, otherwise back to the list (the draft is kept) |
 
@@ -338,13 +373,15 @@ it, and Esc hides the menu. Enter runs the command as typed. With only a partial
 Enter runs the highlighted match. For arguments, use Tab to insert the highlighted value before
 pressing Enter. An unknown command leaves your input in place and shows an error.
 
-Inside a card, slash text stays literal, including agent commands such as `/compact`. On the bottom
+Inside a card, slash text stays literal, including agent commands such as `/compact`, with one
+exception: in an agent's card and in an open topic's input, `/new [PRESET] [WORDS]` proposes a new topic
+from what you are reading (see [Topics](#topics)), and `//new` sends a literal `/new`. On the bottom
 line, `//text` sends `/text` to the dispatcher. Local commands never call a model or send a message.
 
 | Command | What it does |
 | --- | --- |
 | `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
-| `/new [PRESET] WORDS` | Open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
+| `/new [PRESET] WORDS` | In an agent's card or an open topic, `/new [PRESET] [WORDS]` proposes a new topic from it instead, words optional (see [Topics](#topics)). On the bottom line: open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
 | `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open. |
 | `/reopen` | Undo the last close in this tab session: a card, an entire `/seen` batch, or a topic. Again, it undoes the close before that. An answer that reached a thread stays sent. A topic that came back by itself or was closed again since is left as it is. |
 | `/filter [WORKSPACE\|THREAD]` | Filter by a workspace name or thread title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything. |
@@ -454,6 +491,9 @@ A new thread always names its agent, model and effort; there is no "default" lau
     Antigravity uses `--model ID` with the effort in the id, and takes the first prompt as `--prompt-interactive=PROMPT`.
   - The new tab also records its pane's agent, model and effort under `launched/`, in the state folder
     the launch file is in, so the thread's line can show its preset.
+  - For a new topic from a card or a topic, the launch file also holds the topic's title, where it came
+    from, the workspace and folder, and the preset; the new tab makes the topic file in that state folder
+    before it becomes the agent.
 
 ## Sending
 
@@ -487,6 +527,11 @@ A new thread always names its agent, model and effort; there is no "default" lau
 | `pictures/` | Whistle's copies of the pictures you pasted, named by their contents |
 | `restart-<token>.json` | this tab’s unsent drafts during a restart, mode 0600, read once and removed |
 | `empty/` | the empty folder model calls run from |
+
+A topic file holds `id`, `created`, `title`, `title_by` (`auto` or `owner`), `closed_at` and
+`reopened_at` when it was closed, `sessions` (each with the fields of a card's asker, `joined`, `left`
+when it left, and `preset` when Whistle started it), and `from` (`topic` and `card`, plain ids) on a topic
+started from a card or a topic. A `from` that is not two plain ids is ignored, and the topic reads without it.
 
 Each card file is written whole to a temporary name and renamed. Every change first claims the file, so
 two changes at once cannot both win.

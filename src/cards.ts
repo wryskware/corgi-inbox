@@ -54,7 +54,9 @@ export type StoredProposal = {
   pictures?: string[];
 } & (
   | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
-  | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset }
+  | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset;
+      /** A new topic started from a card or a topic (`/new` there): its title and where it came from. `text` is its brief. */
+      topic?: { title: string; from: { topic?: string; card?: string } } }
   | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
 );
 

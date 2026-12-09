@@ -63,7 +63,9 @@ to that thread, with no model call.
 With no card open, type `/` to see the commands. Use ↑ and ↓ to choose, Tab to complete, and Enter
 to run. For example, `/new Fable xhigh fix the parser` opens a proposal you can review before
 starting the thread. `/seen` closes reports in your current view, `/reopen` undoes the last close,
-and `/help` lists every command and key. Inside a card, slash text goes through as typed.
+and `/help` lists every command and key. Inside a card, slash text goes through as typed, except `/new`:
+in a card or an open topic it starts a new topic from what you are reading, briefed from it and linked
+back, after you confirm it.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
 ![The command menu above the input](docs/img/commands.png)

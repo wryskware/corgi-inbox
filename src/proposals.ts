@@ -5,12 +5,13 @@
 //! `StoredProposal` in cards.ts describes.
 import { ownerPictures, type Card, type Message } from "./cards";
 import { isAgent, type Preset } from "./presets";
+import { readFrom, type TopicFrom } from "./topics";
 
 /** `pictures`: the answered message's own, when it had any (see `StoredProposal`). */
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
 export type Shown =
   | ({ kind: "forward"; thread: string; title: string } & Base)
-  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset } & Base)
+  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom } } & Base)
   | ({ kind: "reopen"; card: string; question: string } & Base);
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -27,8 +28,10 @@ export function readStored(v: any): Shown | null {
     if (!isAgent(p.agent)) return null;
     const preset: Preset = { name: p.name, agent: p.agent, model: p.model, effort: p.effort };
     const w = v.workspace;
-    if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...base };
-    if (w && typeof w.id === "number") return { kind: "new_thread", workspace: { id: w.id, name: str(w.name), cwd: str(w.cwd) || str(v.cwd) }, preset, ...base };
+    // A new topic's title and link; a link that cannot be read is no link.
+    const topic = v.topic && typeof v.topic.title === "string" ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {} } } : {};
+    if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...topic, ...base };
+    if (w && typeof w.id === "number") return { kind: "new_thread", workspace: { id: w.id, name: str(w.name), cwd: str(w.cwd) || str(v.cwd) }, preset, ...topic, ...base };
   }
   return null;
 }
@@ -78,5 +81,5 @@ export function beforeLastOwner(card: Card): Card | null {
 export function proposalLabel(p: Shown, preset?: Preset): string {
   if (p.kind === "forward") return `Send to ${p.title}`;
   if (p.kind === "reopen") return `Reopen "${p.question || p.card}" and send it there`;
-  return `Start a thread in ${p.workspace.name}`;
+  return p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`;
 }
