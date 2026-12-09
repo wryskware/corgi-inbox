@@ -66,11 +66,14 @@ starting the thread. `/seen` closes reports in your current view, `/reopen` undo
 and `/help` lists every command and key. Inside a card, slash text goes through as typed, except `/new`:
 in a card or an open topic it starts a new topic from what you are reading, briefed from it and linked
 back, after you confirm it.
-An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card
-shows the offer, and Ctrl+T starts it through the same confirm step.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
-![A new topic proposed from a report: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
+An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card
+shows the offer, and Ctrl+T starts it through the same confirm step.
+
+![A report that offers a new topic: its title, the doc the agent wrote, and Ctrl+T to start it](docs/img/offer.png)
+
+![The proposal for the topic a report offered: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
 
 ![The command menu above the input](docs/img/commands.png)
 

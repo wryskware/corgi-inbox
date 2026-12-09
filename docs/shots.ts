@@ -125,6 +125,7 @@ function seed(store: CardStore) {
       kind: "report",
       question: "The catalogue is converted: 4,812 photos, and product pages load 38% lighter.\nThree photos failed to convert; they are listed in convert-failures.txt.",
       pictures: ["/work/storefront/reports/page-weight.png"],
+      offer: { title: "Three photos that will not convert", doc: "/work/storefront/docs/convert-failures.md", brief: "All three are CMYK scans from 2019. Start with the colour profile." },
     }),
   ).id;
   id.low = store.file(base({ created: ago(200), from: asker(22), kind: "look", priority: "low", question: "Should the order-shipped notification say \"On its way!\" or \"Your order has shipped\"?", options: [{ label: "A", line: "On its way!" }, { label: "B", line: "Your order has shipped" }], pick: { label: "A", why: "it fits on one line of a lock screen" } })).id;
@@ -270,6 +271,7 @@ function tab(columns: number, rows: number) {
   return { app, ids, ready, keys, until, frame, done, store };
 }
 
+const CTRL_T = "\x14";
 const ENTER = "\r",
   ESC = "\x1b",
   UP = "\x1b[A",
@@ -432,9 +434,12 @@ await shot("topic", 112, 30, async t => {
   await t.keys(ENTER);
   for (let i = 0; i < 20 && !t.app.view().open?.lastMessage; i++) await t.keys("");
 });
-await shot("new-topic", 112, 42, async t => {
+await shot("offer", 112, 22, async t => {
   await openOn(t, t.ids.report);
-  await t.keys("/new find out why three photos failed to convert", ENTER);
+});
+await shot("new-topic", 112, 46, async t => {
+  await openOn(t, t.ids.report);
+  await t.keys("keep the originals untouched", CTRL_T);
   await t.until(() => !!t.app.view().open?.proposals.length);
 });
 await shot("list", 112, 27, async t => {
