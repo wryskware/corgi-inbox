@@ -723,10 +723,12 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
         const what = preset ? `${preset.model}, effort ${preset.effort}${preset.agent === "claude" ? "" : ` (${preset.agent})`}` : "no preset: nothing can start";
         para([["    " + what + (p.workspace.cwd ? ` · in ${p.workspace.cwd}` : ""), { fg: palette.faint }]], 4, `proposal:${i}`);
       }
-      if (p.kind === "new_thread" && p.topic) {
-        // What the new session is told, written by Whistle: shown here, cut when long, and sent whole.
+      // A new topic's title shows on every proposal for one: it is the one thing a model may have written.
+      if (p.kind === "new_thread" && p.topic && !p.topic.join) para([["    titled ", { fg: palette.faint }], [printable(p.topic.title), { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
+      if (sel && p.kind === "new_thread" && p.topic) {
+        // What the new session is told, written by Whistle: shown for the highlighted proposal, cut when long, and sent
+        // whole. The others keep to their own line, so several proposals with briefs do not push each other off the screen.
         if (p.topic.join) para([[`    it joins the topic in ${p.workspace.name}, whose sessions are gone; the topic's open cards become its own`, { fg: palette.faint }]], 4, `proposal:${i}`);
-        else para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
         para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
         const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
         let shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
