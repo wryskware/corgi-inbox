@@ -134,6 +134,8 @@ export interface Options {
   now?: () => number;
   /** The App's copier for a mouse selection; none when not given. */
   copy?: (text: string) => void;
+  /** Give the App the state folder as `AppDeps.state` (pins are kept there); without it pins last for the run only. */
+  withState?: boolean;
 }
 
 export const DEFAULT_THREADS: LiveThread[] = [
@@ -189,6 +191,7 @@ export function harness(o: Options = {}) {
     ...(o.clipboard ? { clipboard: o.clipboard } : {}),
     ...(o.now ? { now: o.now } : {}),
     ...(o.copy ? { copy: o.copy } : {}),
+    ...(o.withState ? { state } : {}),
   });
   const watch = (ts: LiveThread[] = threads): WatchSummary => {
     const byWs = new Map<number, LiveThread[]>();

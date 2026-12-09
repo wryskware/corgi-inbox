@@ -14,9 +14,12 @@ import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
 import { activeProposals, carriedPictures, type Shown } from "./proposals";
-import { buildQueue, type Queue } from "./queue";
+import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, DRAFT, atMatches, Screen, type Effect, type World } from "./screen";
-import { endedTurnWithoutReply, noReplyNote } from "./turn_end";
+import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
+import { Pins } from "./pins";
+import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
+import { SPIN_MS } from "./tui/spinner";
 import { readLaunched, type Launched } from "./launched";
 import { InputParser, type Event, type Mouse } from "./tui/input";
 import { diff, palette, render, shortModel, type Frame, type OpenCard, type View } from "./tui/render";
@@ -96,6 +99,11 @@ export class App {
   private pressAt: Point | null = null;
   /** The last click, for telling a double click; on the real clock. `key`: what it clicked, null for plain text. */
   private lastClick: { x: number; y: number; at: number; key: string | null } | null = null;
+  /** Sends whose card closed, by thread key, until the thread has finished with the words. In memory only. */
+  private traces = new Map<string, Trace>();
+  /** Pinned threads, kept in the state folder (for the run only without one). */
+  readonly pins: Pins;
+  private spin: ReturnType<typeof setInterval> | null = null;
 
   constructor(readonly d: AppDeps) {
     if (d.presets) this.presets = d.presets;
@@ -104,6 +112,7 @@ export class App {
       this.presets = l.presets;
       this.presetsError = l.error ? `presets: ${l.error}; using the built-in list` : null;
     }
+    this.pins = new Pins(d.state, () => this.now());
   }
 
   private now() {
@@ -137,7 +146,26 @@ export class App {
       if (++n % 15 === 0) this.loadCards();
       if (this.looking.size || n % 15 === 0) this.draw();
     }, 1000);
+    this.startSpinner();
     this.draw();
+  }
+
+  /** Fast redraws for the spinner, only while something is in flight. */
+  private startSpinner() {
+    this.spin = setInterval(() => {
+      if (this.inFlight()) this.draw();
+    }, SPIN_MS);
+  }
+
+  /** Something is on its way: a dispatcher call, a send, a thread working on words you sent it, or a sent trace. */
+  inFlight(): boolean {
+    if (this.looking.size || this.traces.size || this.screen.anySending()) return true;
+    if (!this.list) return false;
+    return this.cards.some(c => {
+      if (c.turn !== "agent" || c.party !== "thread") return false;
+      const t = threadFor(c, this.threads);
+      return !!t && !t.dormant && t.status === "working";
+    });
   }
 
   quit(code = 0) {
@@ -146,6 +174,7 @@ export class App {
     this.stopWatch?.();
     this.stopCardsWatch?.();
     if (this.tick) clearInterval(this.tick);
+    if (this.spin) clearInterval(this.spin);
     for (const l of this.looking.values()) l.ac.abort();
     this.d.stdout.write("\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     if (this.d.stdin.isTTY) this.d.stdin.setRawMode(false);
@@ -181,6 +210,37 @@ export class App {
     const now = this.now();
     this.since = updateSince(this.since, this.threads, now);
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
+    this.followSends();
+  }
+
+  /** A sent trace notes when its thread is seen working; pins are stamped once sessions are known. */
+  private followSends() {
+    for (const tr of this.traces.values()) {
+      const t = this.threads.find(x => x.key === tr.thread);
+      if (t && !t.dormant && t.status === "working") tr.seen = true;
+    }
+    if (this.list) this.pins.touch(this.threads);
+  }
+
+  /** The traces still in flight; those that are over are forgotten. */
+  private liveTraces(): Trace[] {
+    const now = this.now();
+    for (const [k, tr] of this.traces) if (traceOver(tr, this.threads, this.cards, now)) this.traces.delete(k);
+    return [...this.traces.values()];
+  }
+
+  /** Words that closed their card reached `t`: the thread shows as sent until it has finished with them. */
+  private traceSend(t: Thread, words: string, pictures: number) {
+    this.traces.set(t.key, newTrace(t, words, pictures, this.now(), this.cards, this.threads));
+  }
+
+  /** A card that waits on its thread: the thread's live state since your last words reached it. */
+  private waitOf(c: Card, t: Thread | null): LiveState | null {
+    if (c.turn !== "agent" || c.party !== "thread" || !this.list) return null;
+    const sent = lastReachedSend(c);
+    if (sent === null) return null;
+    const worked = t ? (this.lastWorking.get(t.key) ?? null) : null;
+    return liveState(t, sent, worked !== null && worked > sent, this.now());
   }
 
   private scheduleList() {
@@ -397,6 +457,8 @@ export class App {
       sort: this.screen.sort,
       drafts: this.screen.drafts,
       open: this.screen.folds,
+      traces: this.liveTraces().map(tr => ({ thread: tr.thread, words: traceWords(tr), at: tr.at, seen: tr.seen })),
+      pinned: t => this.pins.has(t),
     });
   }
 
@@ -450,7 +512,7 @@ export class App {
       return Number.isFinite(t) && (m === null || t < m) ? t : m;
     }, null);
     const busy = this.d.summaries.busy;
-    const status = [s.note || this.status, this.presetsError ?? "", busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
+    const status = [s.note || this.status, this.presetsError ?? "", this.pins.error ?? "", busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
     return {
       entries: q.entries,
       selected,
@@ -468,6 +530,7 @@ export class App {
       connected: this.connected,
       scroll: s.scroll,
       follow: s.follow,
+      waitOf: (c, t) => this.waitOf(c, t),
     };
   }
 
@@ -486,6 +549,7 @@ export class App {
       looking: l ? now - l.started : null,
       escalate: shortModel(this.presets.escalate.model),
       showPlace: this.screen.sort !== "thread" && this.screen.sort !== "workspace",
+      wait: card && state !== "unknown" ? this.waitOf(card, thread) : null,
     };
   }
 
@@ -518,13 +582,37 @@ export class App {
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
         : sel.startsWith("thread:")
-          ? "Enter go to the thread · type to open a card to it"
+          ? `Enter go to the thread · type to open a card to it · ${this.pinHint(sel.slice("thread:".length))}`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"
             : sel.startsWith("shipped:")
               ? "Enter object to what it shipped"
               : "";
     return `${what}${sel ? " · ↑ ↓ move" : ""} · ${keys} · type to start a card · Ctrl+C quit`;
+  }
+
+  private pinHint(threadKey: string): string {
+    const t = this.threads.find(x => x.key === threadKey);
+    return t && this.pins.has(t) ? "Ctrl+P unpin" : "Ctrl+P pin";
+  }
+
+  /** Ctrl+P on a thread's row: pin it, or unpin it. A row that leaves the list on unpinning leaves its fold selected. */
+  private pin(threadKey: string) {
+    const t = this.threads.find(x => x.key === threadKey);
+    if (!t) {
+      this.status = "that thread is gone";
+      return this.draw();
+    }
+    const now = this.pins.toggle(t);
+    this.status = `${now ? "pinned" : "unpinned"} ${t.title || t.key}`;
+    const key = `thread:${t.key}`;
+    const w = this.world();
+    if (this.screen.focus.kind === "list" && this.screen.focus.key === key && !w.queue.order.includes(key)) {
+      const fold = !t.dormant && (t.status === "working" || t.status === "blocked") ? FOLD_WORKING : FOLD_QUIET;
+      this.screen.select(w.queue.order.includes(fold) ? fold : null);
+    }
+    this.screen.reconcile(this.world());
+    this.draw();
   }
 
   draw() {
@@ -665,6 +753,8 @@ export class App {
         return this.object(e.id);
       case "goto":
         return this.goto(e.thread);
+      case "pin":
+        return this.pin(e.thread);
       case "picture":
         return this.openPicture(e.path);
       case "quit":
@@ -701,6 +791,8 @@ export class App {
     const own = card.origin === "owner" && !card.messages.some(m => m.from === "owner") ? card.pictures : [];
     const r = this.d.cards.say(id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve, pictures: pictures.filter(p => !own.includes(p)) });
     this.loadCards();
+    // The card closed with the send: the thread stays in the list as sent until it has finished with the words.
+    if (resolve) this.traceSend(t, words, pictures.length);
     const note = r.ok
       ? `${resolve ? "sent and resolved" : "sent; waiting for its reply"} · ${outcome.reply}`
       : `sent · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`;
@@ -741,6 +833,7 @@ export class App {
     }
     this.d.cards.say(card.id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
     this.loadCards();
+    if (resolve) this.traceSend(t, words, pictures.length);
     this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}` }, this.nextAfter(null) ?? (resolve ? null : CARD + card.id));
   }
 

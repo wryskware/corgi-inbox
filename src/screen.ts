@@ -65,6 +65,8 @@ export type Effect =
   | { type: "retag"; id: string; priority: Priority }
   | { type: "object"; id: string }
   | { type: "goto"; thread: string }
+  /** Pin the thread, or unpin it when it is pinned. */
+  | { type: "pin"; thread: string }
   | { type: "picture"; path: string }
   | { type: "quit" };
 
@@ -145,6 +147,11 @@ export class Screen {
   }
   dropUi(key: string) {
     this.uis.delete(key);
+  }
+  /** Whether a send is in flight on any card. */
+  anySending(): boolean {
+    for (const u of this.uis.values()) if (u.mode.kind === "sending") return true;
+    return false;
   }
 
   get openKey(): string | null {
@@ -429,6 +436,8 @@ export class Screen {
         this.cycleSort();
         return [];
       case "ctrl-p":
+        // On a card it is the priority; on a row that stands for a thread, the pin.
+        if (sel?.startsWith(THREAD)) return [{ type: "pin", thread: sel.slice(THREAD.length) }];
         return sel?.startsWith(CARD) ? this.retag(sel.slice(CARD.length), w) : [];
       case "ctrl-d":
         if (sel?.startsWith(CARD)) return this.close(sel.slice(CARD.length), w, null);

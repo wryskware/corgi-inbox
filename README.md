@@ -82,7 +82,11 @@ workspace or one thread. Ctrl+P changes a card's priority, and your tag sticks.
   one objects.
 - **Threads that wait but filed no card** get a line with a one-sentence summary of their last message.
   Enter goes to the thread; typing opens a card to it.
-- **Working and idle threads** are folded to a count.
+- **Working and idle threads** are folded to a count. Ctrl+P on a thread's row pins it: a pinned thread
+  keeps a row of its own above the folds, so you can write to it any time.
+- **Words you sent stay in sight.** After Enter sends your words and closes the card, the thread stays in
+  the list as "you sent", with a spinner and how long it has been working on them, until it is done.
+  A card kept open shows the same live state.
 
 ## Install
 
