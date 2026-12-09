@@ -603,10 +603,13 @@ describe("old state keeps working (R11)", () => {
           const before = buildQueueBefore(queueInput(base));
           const label = `${sort} ${JSON.stringify(view)} known=${known}`;
           for (const q of [buildQueue(queueInput(base)), buildQueue(queueInput({ ...base, topics: noFolder }))]) {
-            expect(q.entries, label).toEqual(before.entries);
-            expect(q.order, label).toEqual(before.order);
+            // The one difference since the topic view: the header of a group with no live session is a
+            // stop of its own, keyed by its topic, where it had no key before.
+            const stops = new Set(q.entries.flatMap(e => (e.t === "group" && !e.thread && e.key?.startsWith("topic:~") ? [e.key] : [])));
+            expect(q.entries.map(e => (e.t === "group" && e.key && stops.has(e.key) ? { ...e, key: null } : e)), label).toEqual(before.entries);
+            expect(q.order.filter(k => !stops.has(k)), label).toEqual(before.order);
             expect(q.waiting, label).toEqual(before.waiting);
-            expect([...q.groupOf], label).toEqual([...before.groupOf]);
+            expect([...q.groupOf].filter(([k]) => !stops.has(k)), label).toEqual([...before.groupOf]);
             for (const c of cards) expect(q.keyOf(c), `${label} ${c.id}`).toBe(before.keyOf(c));
             for (const t of [t7, t8, t9, t10]) expect(q.bestForThread(t.key)?.id, label).toBe(before.bestForThread(t.key)?.id);
             compared++;
