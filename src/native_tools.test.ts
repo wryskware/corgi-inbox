@@ -29,7 +29,7 @@ async function rpc(...requests: object[]) {
   return out.trimEnd().split("\n").map(line => JSON.parse(line));
 }
 
-test("initialize and list expose the mod's five tools, without an acknowledgement for notifications", async () => {
+test("initialize and list expose the mod's six tools, without an acknowledgement for notifications", async () => {
   const version = "2025-06-18";
   const replies = await rpc(
     { id: "init", method: "initialize", params: { protocolVersion: version, capabilities: {}, clientInfo: { name: "test", version: "1" } } },
@@ -44,6 +44,7 @@ test("initialize and list expose the mod's five tools, without an acknowledgemen
     { name: "whistle_reply", description: mod.REPLY_DESCRIPTION, inputSchema: mod.REPLY_SCHEMA },
     { name: "whistle_mine", description: mod.MINE_DESCRIPTION, inputSchema: mod.MINE_SCHEMA },
     { name: "whistle_withdraw", description: mod.WITHDRAW_DESCRIPTION, inputSchema: mod.WITHDRAW_SCHEMA },
+    { name: "whistle_topic", description: mod.TOPIC_DESCRIPTION, inputSchema: mod.TOPIC_SCHEMA },
   ]);
 });
 

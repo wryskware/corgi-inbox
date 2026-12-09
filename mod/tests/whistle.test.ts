@@ -107,14 +107,14 @@ const reminders = (w: World) =>
   w.prompts.filter(p => (p.origin as { kind?: string; name?: string }).name === 'whistle').map(p => p.text)
 const shows = (w: World) => w.runs.filter(r => r.argv[1] === 'show')
 
-test('the five tools are registered, ask, report and reply in the prompt from the start, with the rules in them', async ($, on) => {
+test('the six tools are registered, ask, report and reply in the prompt from the start, with the rules in them', async ($, on) => {
   const { w } = world(on)
   await start($)
   const ask = w.tools.whistle_ask?.description ?? ''
   const reply = w.tools.whistle_reply?.description ?? ''
   const report = w.tools.whistle_report?.description ?? ''
 
-  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_report', 'whistle_withdraw'])
+  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_report', 'whistle_topic', 'whistle_withdraw'])
   expect(w.tools.whistle_ask?.isDeferred).toBe(false)
   expect(w.tools.whistle_reply?.isDeferred).toBe(false)
   expect(w.tools.whistle_report?.isDeferred).toBe(false)
