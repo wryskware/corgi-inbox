@@ -14,6 +14,7 @@ import { ID_RE, headline, sameAsker, type Asker, type Card } from "./cards";
 import { cleanTitle, TopicStore, topicForCard, type Topic, type TopicSession } from "./topics";
 import { ago } from "./threads";
 import type { CliIO } from "./ask";
+import { sendable } from "./tui/text";
 
 /** How many closed cards the history shows. */
 export const HISTORY = 10;
@@ -140,8 +141,11 @@ function kindOf(c: Card): string {
   return (c.kind ?? (c.origin === "owner" ? "user's" : "-")).padEnd(9);
 }
 
+/** A card's first line. An agent's card is another session's text: data here, cleaned of control characters and
+ * escape sequences as a brief's is. A card the user opened is the user's own words, which go as given. */
 function firstLine(c: Card): string {
-  return headline(c).split("\n")[0];
+  const first = headline(c).split("\n")[0];
+  return c.origin === "owner" ? first : sendable(first);
 }
 
 /** The user's last words on a card, or null. */
