@@ -854,7 +854,9 @@ function hintFor(o: OpenCard, options: number): string {
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
     const presets = p?.kind === "new_thread" ? ` · ← → preset: ${o.presets.presets.map(x => x.name).join(", ")}` : "";
-    return `Enter ${verb}${presets} · ↑ ↓ choose · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
+    // Proposals Whistle made itself (`/new`, a new thread on a topic no agent is on): the dispatcher was not asked yet.
+    const asked = o.card.messages.some(m => m.from === "dispatcher" && !!m.model);
+    return `Enter ${verb}${presets} · ↑ ↓ choose · Ctrl+O ${asked ? "ask again" : "ask the dispatcher"} on ${o.escalate} · Ctrl+D close · Esc back to the list`;
   }
   if (o.threadState === "dispatcher")
     return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;

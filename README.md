@@ -60,6 +60,8 @@ input: Enter there, or on your answer to one of its cards, proposes a new thread
 folder and on the preset of the session before it, briefed by Whistle with no model call. The new thread
 joins the topic, and the topic's open cards become its own.
 
+![A topic no agent is on, continued: the proposal for a new thread on it, with the brief Whistle wrote](docs/img/continue.png)
+
 To skip the dispatcher, start with `@` and a few letters of a topic's title. That opens the topic with your
 words in its input, with no model call, and nothing is sent until Enter there. Typing on a session's row in
 the list does the same for its topic.

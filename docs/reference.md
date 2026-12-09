@@ -459,7 +459,7 @@ In a card with the dispatcher (one you opened, or one with proposals on it):
 | Enter, input empty | take the highlighted proposal (Alt+Enter and Ctrl+S never take one) |
 | ↑ ↓ | choose a proposal |
 | ← → | change a new thread's preset |
-| Ctrl+O | ask again on the escalation model |
+| Ctrl+O | ask again on the escalation model; on a proposal Whistle made itself (`/new`, a thread on a topic no agent is on), ask the dispatcher for the first time, with your words |
 | Esc | cancel a dispatcher call that is running; else back to the list |
 
 In any card: **Ctrl+D** closes it and sends nothing. It works on a card you opened yourself, a card with

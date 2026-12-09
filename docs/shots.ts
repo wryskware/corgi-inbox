@@ -12,6 +12,7 @@ import { CardStore, type Asker, type NewCard } from "../src/cards";
 import type { CorgiRunner, RunResult, WatchSummary } from "../src/corgi";
 import { writePins } from "../src/pins";
 import { BUILTIN } from "../src/presets";
+import { TopicStore } from "../src/topics";
 import type { Summary } from "../src/summaries";
 import { palette, render, width, type Frame } from "../src/tui/render";
 
@@ -197,10 +198,25 @@ const LAST_MESSAGE = [
 // ---- the tab, with a fake Corgi ----
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
-function tab(columns: number, rows: number) {
+/** A topic whose one session is gone: its file, one open question and one answered card. Only the pictures that
+ * are about it seed it, so the others stay as they were. */
+function seedGone(state: string, store: CardStore): string {
+  const gone: Asker = { pane: 31, headless: null, provider: "claude", session: "s-31", workspace: { id: 1, name: "storefront" }, cwd: "/work/storefront", title: "Returns label printing" };
+  const topics = new TopicStore(state);
+  const topic = topics.join(topics.ensureFor(gone, "Returns label printing", new Date(NOW - 26 * 3_600_000)).id, gone, BUILTIN.presets.find(p => p.name === "Opus high"), new Date(NOW - 26 * 3_600_000));
+  const done = store.file(base({ created: ago(25 * 60), from: gone, topic: topic.id, kind: "direction", question: "Print the returns label at checkout, or send it by email when a return is asked for?",
+    options: [{ label: "A", line: "at checkout, in the parcel" }, { label: "B", line: "by email, on request" }], pick: { label: "B", why: "most parcels are never returned" } }));
+  store.answer(done.id, { answer: "B, by email. Keep a printable page for the shops.", reached: true, sent_to: "Returns label printing" }, new Date(NOW - 24 * 3_600_000));
+  store.file(base({ created: ago(22 * 60), from: gone, topic: topic.id, kind: "report",
+    question: "The email with the label is built; the carrier's test account refuses our sender address.\nSomeone with the carrier account has to add it to their allow list, then the sandbox run can go on." }));
+  return topic.id;
+}
+
+function tab(columns: number, rows: number, withGone = false) {
   const state = mkdtempSync(join(tmpdir(), "whistle-shots-"));
   const store = new CardStore(state);
   const ids = seed(store);
+  const goneTopic = withGone ? seedGone(state, store) : "";
   mkdirSync(join(state, "launched"), { recursive: true });
   for (const t of THREADS) writeFileSync(join(state, "launched", `pane-${t.pane}.json`), JSON.stringify({ pane: t.pane, agent: "claude", model: t.on[0], effort: t.on[1], at: ago(600) }));
   // One pinned thread: asleep, with no card, and still one key away.
@@ -268,7 +284,7 @@ function tab(columns: number, rows: number) {
   };
   const frame = (): Frame => render(app.view(), columns, rows);
   const done = () => rmSync(state, { recursive: true, force: true });
-  return { app, ids, ready, keys, until, frame, done, store };
+  return { app, ids, ready, keys, until, frame, done, store, goneTopic };
 }
 
 const CTRL_T = "\x14";
@@ -394,8 +410,8 @@ function used(f: Frame): number {
   return last + 1;
 }
 
-async function shot(name: string, columns: number, rows: number, drive: (t: ReturnType<typeof tab>) => Promise<void>) {
-  const t = tab(columns, rows);
+async function shot(name: string, columns: number, rows: number, drive: (t: ReturnType<typeof tab>) => Promise<void>, withGone = false) {
+  const t = tab(columns, rows, withGone);
   try {
     await t.ready();
     await drive(t);
@@ -442,6 +458,13 @@ await shot("new-topic", 112, 46, async t => {
   await t.keys("keep the originals untouched", CTRL_T);
   await t.until(() => !!t.app.view().open?.proposals.length);
 });
+await shot("continue", 112, 44, async t => {
+  // A topic no agent is on: your words in its input, then Enter proposes a new thread on it.
+  if (t.app.view().open) await t.keys(ESC);
+  t.app.screen.select("topic:" + t.goneTopic);
+  await t.keys(ENTER, "the sender address is on their list now, go on with the sandbox run", ENTER);
+  await t.until(() => !!t.app.view().open?.proposals.length, "");
+}, true);
 await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);
   await t.keys(CTRL_R); // the next sort
