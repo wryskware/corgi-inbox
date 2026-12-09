@@ -3,7 +3,7 @@
 //! painted over drawn lines. Pure functions over the frame's lines; the app
 //! holds the selection itself.
 import type { Rgb } from "./text";
-import { width } from "./text";
+import { graphemes, width } from "./text";
 
 export interface Point {
   x: number;
@@ -23,15 +23,25 @@ export interface CardArea {
   inner: { y0: number; y1: number; x0: number; x1: number } | null;
 }
 
-const SGR = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|([^\x1b])/gu;
+const SGR = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|([^\x1b]+)/gu;
+
+/** Each control sequence or visible glyph in a drawn row, in screen order. */
+function* screenGlyphs(line: string) {
+  for (const [raw, visible] of line.matchAll(SGR)) {
+    if (!visible) yield raw;
+    else {
+      const clusters = graphemes(visible);
+      if (clusters) for (const { segment } of clusters) yield segment;
+      else yield* visible;
+    }
+  }
+}
 
 /** A drawn line as its cells: one string per cell, a wide character followed by "" for its second cell; colours dropped. */
 export function cellText(line: string): string[] {
   const out: string[] = [];
-  SGR.lastIndex = 0;
-  for (let m; (m = SGR.exec(line)); ) {
-    const ch = m[1];
-    if (ch === undefined) continue;
+  for (const ch of screenGlyphs(line)) {
+    if (ch.startsWith("\x1b")) continue;
     const w = width(ch);
     if (w === 0) {
       // A combining mark belongs to the cell before it.
@@ -120,17 +130,15 @@ export function highlight(line: string, x0: number, x1: number, bg: Rgb): string
     x = 0,
     on = false,
     last = "\x1b[49m";
-  SGR.lastIndex = 0;
-  for (let m; (m = SGR.exec(line)); ) {
-    const ch = m[1];
-    if (ch === undefined) {
-      out += m[0];
-      const p = /^\x1b\[([0-9;]*)m$/.exec(m[0]);
+  for (const ch of screenGlyphs(line)) {
+    if (ch.startsWith("\x1b")) {
+      out += ch;
+      const p = /^\x1b\[([0-9;]*)m$/.exec(ch);
       if (!p) continue;
       const params = p[1];
       // A background or a reset after the highlight began ends it; the next cell takes it up again.
       if (params === "" || params === "0" || /^48;|^49$/.test(params)) {
-        last = params === "" || params === "0" ? "\x1b[49m" : m[0];
+        last = params === "" || params === "0" ? "\x1b[49m" : ch;
         on = false;
       }
       continue;

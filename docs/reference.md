@@ -125,6 +125,10 @@ place.
   the question; the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
   part showing.
+- Agent and dispatcher messages, including a thread's last message, and report bodies show markdown.
+  Headings are bold, list items have hanging indents, and quotations have a dim bar. Emphasis, strike,
+  links, inline code and horizontal rules are drawn. Code blocks keep their lines and spacing.
+  Questions stay bold and show inline code and emphasis. Your words and program notes appear as typed.
 - **A new card to a thread** shows its state, model and effort when known, what it is about, and its
   last message in full, read from the end of its transcript, with how long ago the transcript changed
   (not shown while the thread works, since it writes the transcript all the time). The message is read
