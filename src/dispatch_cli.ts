@@ -14,6 +14,7 @@ import { setting, stateDir } from "./paths";
 import { describePreset, initPresets, loadPresets, presetsPath, type PresetFile } from "./presets";
 import type { Summary } from "./summaries";
 import { mergeThreads, summaryKey, type Thread } from "./threads";
+import { TopicStore } from "./topics";
 
 type Out = (s: string) => void;
 
@@ -95,15 +96,29 @@ export async function loadContext(d: Deps, presets?: PresetFile): Promise<Dispat
   const stored = stateSummaries(d.state);
   const summaries = new Map(threads.map(t => [t.key, (summaryKey(t) && stored.get(summaryKey(t)!)) || null]));
   const { open, resolved } = stateCards(d.state, d.now?.() ?? Date.now());
-  return { threads, summaries, workspaces: snapshot.workspaces, presets: presets ?? loadPresets(presetsPath(d.env)).presets, open, resolved };
+  // The topic files, read as the tab reads them (no lock, nothing written); each topic's lead is worked out from the cards.
+  const topics = new TopicStore(d.state).all();
+  return { threads, summaries, workspaces: snapshot.workspaces, presets: presets ?? loadPresets(presetsPath(d.env)).presets, open, resolved,
+    topics, sessionSummary: k => stored.get(k) ?? null };
 }
 
-const dispatchUsage = `usage: whistle dispatch [--card ID] [--model M --effort E] [--prompt] TEXT|--stdin
+/** One card by id from the state folder, open or resolved, either layout; null when there is none. */
+export function stateCard(state: string, id: string): Card | null {
+  for (const dir of ["open", "items", "resolved", "answered"]) {
+    const found = readCards(join(state, dir)).find(c => c.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+const dispatchUsage = `usage: whistle dispatch [--card ID] [--about ID] [--model M --effort E] [--prompt] TEXT|--stdin
   one dispatcher call, timed; prints the reply as JSON and sends nothing.
+  --about ID asks about an agent's card, as Ctrl+O in that card does (a card of yours made that way names it itself).
   --prompt prints the prompt and the folders it may read instead, with no model call.`;
 
 export async function runDispatchCommand(args: string[], d: Deps = defaultDeps()): Promise<number> {
   let cardId: string | null = null,
+    aboutId: string | null = null,
     model: string | undefined,
     effort: string | undefined,
     showPrompt = false,
@@ -112,6 +127,7 @@ export async function runDispatchCommand(args: string[], d: Deps = defaultDeps()
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--card") cardId = args[++i] ?? null;
+    else if (a === "--about") aboutId = args[++i] ?? null;
     else if (a === "--model") model = args[++i];
     else if (a === "--effort") effort = args[++i];
     else if (a === "--prompt") showPrompt = true;
@@ -149,8 +165,18 @@ export async function runDispatchCommand(args: string[], d: Deps = defaultDeps()
       return 1;
     }
   }
+  // The agent's card the words are about: named with --about, else by the card of yours they continue (Ctrl+O made it).
+  aboutId ??= card?.about ?? null;
+  let about: Card | null = null;
+  if (aboutId) {
+    about = [...ctx.open, ...ctx.resolved].find(c => c.id === aboutId) ?? stateCard(d.state, aboutId);
+    if (!about) {
+      d.err(`no card ${aboutId} in ${d.state}\n`);
+      return 1;
+    }
+  }
   if (showPrompt) {
-    const b = dispatchPrompt(card, text, ctx);
+    const b = dispatchPrompt(card, text, ctx, Date.now(), [], about);
     d.out(JSON.stringify({ chars: b.prompt.length, dirs: b.dirs, prompt: b.prompt }, null, 1) + "\n");
     return 0;
   }
@@ -161,7 +187,7 @@ export async function runDispatchCommand(args: string[], d: Deps = defaultDeps()
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    const r = await dispatch(d.model, card, text, ctx, { model, effort, signal: ac.signal });
+    const r = await dispatch(d.model, card, text, ctx, { model, effort, signal: ac.signal, about });
     d.out(JSON.stringify(replyJson(r), null, 1) + "\n");
     return 0;
   } catch (e) {

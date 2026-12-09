@@ -17,7 +17,7 @@ import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, defaultPreset, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
 import { newThreadArgs, type FilterTarget } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
-import { carriedPictures, standingProposals, type Shown } from "./proposals";
+import { carriedPictures, standingDispatcher, standingProposals, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
 import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
@@ -26,6 +26,7 @@ import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end"
 import { Pins } from "./pins";
 import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
 import { SPIN_MS } from "./tui/spinner";
+import { printable } from "./tui/text";
 import { readLaunched, type Launched } from "./launched";
 import { InputParser, type Event, type Mouse } from "./tui/input";
 import { diff, NAMING_HINT, palette, render, shortModel, threadState, type Frame, type OpenCard, type View } from "./tui/render";
@@ -884,7 +885,16 @@ export class App {
       escalate: shortModel(this.presets.escalate.model),
       showPlace: this.screen.sort !== "thread" && this.screen.sort !== "workspace",
       wait: card && state !== "unknown" ? this.waitOf(card, thread) : null,
+      about: card?.about ? this.aboutLine(card.about) : null,
     };
+  }
+
+  /** The card a card of yours is about, as its head names it: its first line and its topic's title. */
+  private aboutLine(id: string): OpenCard["about"] {
+    const a = this.cards.find(c => c.id === id);
+    if (!a) return { line: "", place: "" };
+    const q = this.queueCache;
+    return { line: cardFirstLine(a), place: (q ? q.topicAt(q.topicKeyOf(a))?.title : null) || a.from?.title || "" };
   }
 
   private viewLabel(): string {
@@ -1104,6 +1114,8 @@ export class App {
         return this.ask(e.text, e.pictures ?? []);
       case "dispatch":
         return this.runDispatch(e.id, e.text, e.record, e.escalate, e.before, e.pictures ?? []);
+      case "ask-about":
+        return this.askAbout(e.id, e.text, e.pictures ?? []);
       case "cancel":
         return this.cancel(e.id);
       case "carry":
@@ -1233,8 +1245,9 @@ export class App {
     this.draw();
   }
 
-  private fileOwnerCard(text: string, pictures: string[], messages: Card["messages"] = []) {
+  private fileOwnerCard(text: string, pictures: string[], messages: Card["messages"] = [], about?: string) {
     return this.d.cards.file({
+      ...(about && { about }),
       created: new Date(this.now()).toISOString(),
       origin: "owner",
       party: "dispatcher",
@@ -1267,6 +1280,34 @@ export class App {
     await this.runDispatch(card.id, text, false, false, null, pictures);
   }
 
+  /** Ctrl+O in an agent's card (`id`) with words typed: they become a card of yours that remembers the card they are
+   * about, opened at once (Esc goes back to the agent's card), and the dispatcher is asked with that card in view.
+   * Nothing is sent to the card's agent, and the card is not answered or changed: only its input is emptied. */
+  private async askAbout(id: string, text: string, pictures: string[]) {
+    const s = this.screen;
+    const source = CARD + id;
+    if (s.openKey !== source) return;
+    const u = s.ui(source);
+    if (!this.d.cards.get(id)) {
+      u.note = "that card is no longer open; nothing was asked";
+      return this.draw();
+    }
+    const back = s.focus;
+    let card: Card;
+    try {
+      card = this.fileOwnerCard(text, pictures, [], id);
+    } catch (e) {
+      u.note = `could not file your words: ${(e as Error).message}; nothing was asked`;
+      return this.draw();
+    }
+    u.editor.clear();
+    u.pictures = [];
+    u.note = "";
+    this.loadCards();
+    s.openProposal(card.id, back);
+    await this.runDispatch(card.id, text, false, false, null, pictures);
+  }
+
   /** The cards and threads the dispatcher is shown, from what the tab already holds. */
   context(): DispatchContext {
     const now = this.now();
@@ -1281,6 +1322,9 @@ export class App {
       presets: this.presets,
       open: this.cards.filter(c => !c.ships_unless),
       resolved,
+      topics: [...this.topics],
+      leads: new Map(this.leads),
+      sessionSummary: k => this.d.summaries.get(k),
     };
   }
 
@@ -1308,8 +1352,11 @@ export class App {
       l.activity = a;
       this.draw();
     };
+    // A card of yours made by Ctrl+O in an agent's card: the dispatcher sees that card every time, as what the words are about.
+    const aboutId = (this.d.cards.get(id) ?? this.cards.find(c => c.id === id))?.about;
+    const about = aboutId ? (this.d.cards.find(aboutId)?.card ?? this.cards.find(c => c.id === aboutId) ?? null) : null;
     try {
-      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal, pictures, onActivity });
+      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal, pictures, onActivity, about });
       if (this.looking.get(id)?.n !== n) return;
       this.looking.delete(id);
       const r = this.d.cards.dispatcherSaid(id, {
@@ -1348,9 +1395,14 @@ export class App {
     if (!this.list) return this.finish(key, fail("NotReady", "the threads are not known yet; nothing was sent"), null);
     // Every picture the owner put on this card goes with the words, whoever wrote them.
     const pictures = carriedPictures(card, p);
+    // When the proposal was made, and whether the dispatcher made it (not Whistle): what has changed since is checked now.
+    const said = standingDispatcher(card);
     if (p.kind === "forward") {
       const t = this.threads.find(x => x.key === p.thread);
-      if (!t) return this.finish(key, fail("Gone", `${p.title} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
+      if (!t) return this.finish(key, fail("Gone", `${printable(p.title)} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
+      // Sent to a topic: it is still there, not closed since, and the thread is still on it.
+      const changed = p.topic ? this.topicChanged(p.topic, said?.at, t) : null;
+      if (changed) return this.finish(key, fail("TopicChanged", `${changed}; nothing was sent. Type to ask the dispatcher again`), null);
       const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true, pictures }));
       if (!outcome.ok) return this.finish(key, outcome, null);
       const reopened = this.reopenFor(t);
@@ -1372,7 +1424,18 @@ export class App {
       const join = p.topic?.join;
       const on = join ? this.queue().topicAt(TOPIC + join)?.lead : null;
       if (on) return this.finish(key, fail("HasAgent", `${on.title || "a session"} is on that topic now; nothing was started. Ctrl+D closes this proposal`), null);
-      const topic = p.topic ? { title: p.topic.title, from: p.topic.from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset, ...(join && { join }) } : undefined;
+      // The topic a thread joins is still there; one the dispatcher proposed is not closed since either.
+      const changed = join ? this.topicChanged(join, said?.model ? said.at : undefined) : null;
+      if (changed) return this.finish(key, fail("TopicChanged", `${changed}; nothing was started. Ctrl+D closes this proposal`), null);
+      // A new topic from a card whose session had no topic file when it was proposed: the link names the topic the card
+      // files to now, made at your key if need be (as /new makes it when it proposes).
+      let from = p.topic?.from ?? {};
+      if (p.topic && !join && from.card && !from.topic) {
+        const source = this.d.cards.find(from.card)?.card;
+        const id = source?.from ? this.topicStore.filingId(source.from, new Date(this.now())) : undefined;
+        if (id) from = { ...from, topic: id };
+      }
+      const topic = p.topic ? { title: p.topic.title, from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset, ...(join && { join }) } : undefined;
       // One offer starts one topic: a proposal made for an offer that has started since (or is starting) starts nothing.
       const offerCard = p.topic?.offer ? p.topic.from.card : undefined;
       if (offerCard) {
@@ -1428,6 +1491,17 @@ export class App {
     this.rememberClose(this.d.cards.resolve(id));
     this.loadCards();
     this.finish(key, { ok: true, reply: `reopened the card and sent it to ${t.title || t.key}${reopened}` }, CARD + p.card);
+  }
+
+  /** Why a proposal that names a topic no longer holds, or null: the topic is gone, it was closed after `since` (when
+   * given), or the thread `t` is no longer on it. Reads the topic files now. */
+  private topicChanged(id: string, since?: string, t?: Thread): string | null {
+    const topic = this.topicStore.get(id);
+    if (!topic) return "that topic is gone";
+    const title = `"${cleanTitle(topic.title)}"`;
+    if (since && topic.closed_at && Date.parse(topic.closed_at) > Date.parse(since)) return `the topic ${title} was closed after this was proposed`;
+    if (t && topicForThread(t, this.topicStore.all()).topic?.id !== id) return `${printable(t.title || t.key)} is no longer on the topic ${title}`;
+    return null;
   }
 
   private rememberClose(r: ChangeResult) {

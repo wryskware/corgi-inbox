@@ -10,7 +10,7 @@ import { readFrom, type TopicFrom } from "./topics";
 /** `pictures`: the answered message's own, when it had any (see `StoredProposal`). */
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
 export type Shown =
-  | ({ kind: "forward"; thread: string; title: string } & Base)
+  | ({ kind: "forward"; thread: string; title: string; topic?: string } & Base)
   | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom; offer?: true; join?: string; words?: string } } & Base)
   | ({ kind: "reopen"; card: string; question: string } & Base);
 
@@ -20,7 +20,11 @@ export function readStored(v: any): Shown | null {
   if (!v || typeof v !== "object" || typeof v.text !== "string") return null;
   const pictures = Array.isArray(v.pictures) ? v.pictures.filter((p: unknown): p is string => typeof p === "string") : [];
   const base: Base = { text: v.text, verbatim: v.verbatim === true, reason: str(v.reason), ...(pictures.length ? { pictures } : {}) };
-  if (v.kind === "forward" && typeof v.thread === "string") return { kind: "forward", thread: v.thread, title: str(v.title) || v.thread, ...base };
+  if (v.kind === "forward" && typeof v.thread === "string") {
+    // The topic it was sent to, checked again at your key: one that is not a plain id is no proposal.
+    if (v.topic !== undefined && !(typeof v.topic === "string" && ID_RE.test(v.topic))) return null;
+    return { kind: "forward", thread: v.thread, title: str(v.title) || v.thread, ...(typeof v.topic === "string" && { topic: v.topic as string }), ...base };
+  }
   if (v.kind === "reopen" && typeof v.card === "string") return { kind: "reopen", card: v.card, question: str(v.question), ...base };
   if (v.kind === "new_thread") {
     const p = v.preset;
@@ -32,6 +36,8 @@ export function readStored(v: any): Shown | null {
     // `offer`: made to take the offer on the card it came from.
     // `join`: a new thread on that topic, whose sessions are gone; one that is not a plain id is no proposal, so nothing
     // can start a new topic where a thread on an existing one was meant.
+    // A topic part that is not one is no proposal: a plain new thread must not start where a topic was meant.
+    if (v.topic !== undefined && !(v.topic && typeof v.topic === "object" && !Array.isArray(v.topic) && typeof v.topic.title === "string")) return null;
     if (v.topic && v.topic.join !== undefined && !(typeof v.topic.join === "string" && ID_RE.test(v.topic.join))) return null;
     const topic = v.topic && typeof v.topic.title === "string"
       ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {}, ...(v.topic.offer === true && { offer: true as const }),

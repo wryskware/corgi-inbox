@@ -64,6 +64,9 @@ export type Effect =
   /** Ask the dispatcher on a card. `record`: the words are the owner's new message, stored first.
    * `before`: the card as the dispatcher is to see it (without the words). */
   | { type: "dispatch"; id: string; text: string; record: boolean; escalate: boolean; before: Card | null; pictures?: string[] }
+  /** Ctrl+O in an agent's card `id` with words typed: a card of yours with those words, about that card, and the
+   * dispatcher asked on it. Nothing goes to the card's agent. */
+  | { type: "ask-about"; id: string; text: string; pictures?: string[] }
   | { type: "cancel"; id: string }
   | { type: "carry"; id: string; proposal: Shown; preset: Preset | null }
   | { type: "close"; id: string }
@@ -1076,9 +1079,16 @@ export class Screen {
         if (u.editor.empty && u.pick !== null) u.pick = null;
         else u.editor.key(e);
         return [];
-      case "ctrl-o":
-        u.note = "Ctrl+O asks the dispatcher again; this card is with its thread";
-        return [];
+      case "ctrl-o": {
+        // Your words to the dispatcher, about this card: nothing goes to its agent, and the card is not answered.
+        const text = u.editor.text;
+        if (!text.trim()) {
+          u.note = "type what you want done about this card, then Ctrl+O asks the dispatcher; nothing goes to its agent";
+          return [];
+        }
+        u.note = "";
+        return [{ type: "ask-about", id: card.id, text, ...withPics(u.pictures) }];
+      }
       default:
         u.editor.key(e);
         return [];
