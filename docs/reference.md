@@ -465,6 +465,24 @@ whistle launch-new FILE                            # used by new tabs
 writes a follow-up, the dispatcher runs on it, and the first proposal is scored. Run it on a copy of the
 state, with `WHISTLE_STATE` pointing at the copy and `WHISTLE_READONLY=1`.
 
+## Native tools for Codex and Antigravity
+
+`whistle mcp` serves `whistle_ask`, `whistle_report`, `whistle_reply`, `whistle_mine` and
+`whistle_withdraw` over stdio. Each line is one JSON-RPC message. The tools use the same inputs,
+descriptions and card commands as the Claude mod. Command failures return the program's message
+in a tool result with `isError: true`.
+
+```sh
+whistle hook prompt --agent codex|antigravity
+whistle hook stop --agent codex|antigravity
+```
+
+Both commands read the provider's hook JSON on stdin. The prompt hook remembers card IDs under
+`hooks/` in the state folder, by provider and session. Stop consumes them once, checks the open
+cards with `whistle show ID --json`, and asks the agent to continue if the user's latest message
+still needs a reply. A stop already continuing the turn, an empty check or a hook error exits
+quietly. The [setup instructions](../README.md#teach-your-agents) include both providers' hook entries.
+
 ## The Claude mod
 
 The `whistle` mod for Claude Code ([`mod/`](../mod) in this repository) gives Claude threads native

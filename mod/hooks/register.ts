@@ -31,16 +31,42 @@ import {
   REPORT_SCHEMA,
   WITHDRAW_DESCRIPTION,
   WITHDRAW_SCHEMA,
-  askArgs,
-  cardsWantingReply,
-  isCardId,
-  reminder,
-  replyArgs,
-  reportArgs,
-  runWhistle,
-  unanswered,
+  callTool, cardsWantingReply, reminder, unanswered, type Ran, type ToolName,
 } from './whistle'
-import type { AskInput, ReplyInput, ReportInput } from './whistle'
+
+const RUN_TIMEOUT_MS = 20_000
+
+/** Runs `whistle ARGS` with the session's environment (CORGI_PANE, the session id), so the program knows who asks. */
+async function runWhistle(host: EngineInterface, args: string[], stdin?: string): Promise<Ran> {
+  let exe = 'whistle'
+  try {
+    exe = (await host.env.get('WHISTLE_EXE')) || 'whistle'
+  } catch {
+    // Unreadable: the one on PATH.
+  }
+  let env: Record<string, string> = {}
+  try {
+    env = await host.process.hookEnv()
+  } catch {
+    // Without the session's variables the program still runs; who asks comes from CORGI_PANE alone.
+  }
+  try {
+    const ran = await host.process.run([exe, ...args], {
+      env,
+      timeoutMs: RUN_TIMEOUT_MS,
+      ...(stdin !== undefined ? { stdin } : {}),
+    })
+    if (ran.exitCode === 0) return { ok: true, out: ran.stdout.trim() }
+    return { ok: false, error: (ran.stderr.trim() || ran.stdout.trim() || `${exe} exited ${ran.exitCode}`) }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      isMissing: true,
+      error: `Could not run Whistle (\`${exe}\`: ${why}). Put the \`whistle\` program on PATH, or set WHISTLE_EXE to its full path in the environment Claude Code starts in, then try again. Until then, ask in your reply.`,
+    }
+  }
+}
 
 const PLUGIN = 'whistle'
 const pendingRef = { plugin: 'whistle', key: 'pending' } as const
@@ -68,7 +94,7 @@ async function check($: EngineInterface) {
     )
     const ids = done.filter(card => card.ended === 'answer').map(card => card.id)
     if (!ids.length) return
-    const waiting = await unanswered($, ids)
+    const waiting = await unanswered(args => runWhistle($, args), ids)
     if (waiting.length) void $.prompt.submit({ text: reminder(waiting) }).catch(() => undefined)
   } catch {
     // Best effort: a check that fails says nothing.
@@ -80,7 +106,10 @@ async function check($: EngineInterface) {
 /** A tool hook that failed inside the mod still answers the call. */
 const failed = () => ({ deny: 'The whistle mod failed on this call. Try again, or run the `whistle` program from the shell.' })
 
-const notCard = (id: unknown) => `"${String(id)}" is not a card id: \`whistle_mine\` lists this thread's open cards.`
+async function handle($: EngineInterface, name: ToolName, e: unknown) {
+  const ran = await callTool((args, stdin) => runWhistle($, args, stdin), name, e as Record<string, unknown>)
+  return ran.ok ? { result: ran.out } : { deny: ran.error }
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -123,48 +152,11 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // 1. The tools. The matcher does not narrow `e` to a tool's input; the schemas hold it.
-  on('tool.call', { tool: 'mcp__whistle__whistle_ask' }, async ($, e) => {
-    const filed = await runWhistle($, askArgs(e as unknown as AskInput))
-    if (!filed.ok) return { deny: filed.error }
-    return {
-      result: `Filed card ${filed.out}. The user's answer comes as a message beginning [whistle card ${filed.out}]; don't wait for it.`,
-    }
-  }).catch(failed)
-
-  on('tool.call', { tool: 'mcp__whistle__whistle_report' }, async ($, e) => {
-    const input = e as unknown as ReportInput
-    const text = typeof input.text === 'string' ? input.text : ''
-    const filed = await runWhistle($, reportArgs(input), text)
-    if (!filed.ok) return { deny: filed.error }
-    return {
-      result: `Filed report ${filed.out}. Nothing waits on it; if the user replies, it comes as a message beginning [whistle card ${filed.out}].`,
-    }
-  }).catch(failed)
-
-  on('tool.call', { tool: 'mcp__whistle__whistle_reply' }, async ($, e) => {
-    const input = e as unknown as ReplyInput
-    if (!isCardId(input.id)) return { deny: notCard(input.id) }
-    const text = typeof input.text === 'string' ? input.text : ''
-    const replied = await runWhistle($, replyArgs(input), text)
-    if (!replied.ok) return { deny: replied.error }
-    const reopened = replied.out.includes('(reopened)') ? ', which opened it again' : ''
-    return {
-      result: `Replied on card ${input.id}${reopened}. It is the user's turn; the answer comes as a message beginning [whistle card ${input.id}].`,
-    }
-  }).catch(failed)
-
-  on('tool.call', { tool: 'mcp__whistle__whistle_mine' }, async $ => {
-    const mine = await runWhistle($, ['mine'])
-    return mine.ok ? { result: mine.out } : { deny: mine.error }
-  }).catch(failed)
-
-  on('tool.call', { tool: 'mcp__whistle__whistle_withdraw' }, async ($, e) => {
-    const { id } = e as unknown as { id?: unknown }
-    if (!isCardId(id)) return { deny: notCard(id) }
-    const withdrawn = await runWhistle($, ['withdraw', id])
-    return withdrawn.ok ? { result: withdrawn.out } : { deny: withdrawn.error }
-  }).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_ask' }, async ($, e) => handle($, 'whistle_ask', e)).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_report' }, async ($, e) => handle($, 'whistle_report', e)).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_reply' }, async ($, e) => handle($, 'whistle_reply', e)).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_mine' }, async ($, e) => handle($, 'whistle_mine', e)).catch(failed)
+  on('tool.call', { tool: 'mcp__whistle__whistle_withdraw' }, async ($, e) => handle($, 'whistle_withdraw', e)).catch(failed)
 
   // 2. A card's message that wants a reply: remember it until its turn has ended.
   on('prompt.submit', async ($, e, next) => {

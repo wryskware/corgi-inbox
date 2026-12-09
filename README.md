@@ -119,7 +119,69 @@ claude plugin marketplace add wryskware/corgi-whistle
 claude plugin install whistle@corgi-whistle --scope user
 ```
 
-**Any other agent with a shell** (Codex, Pi, OpenCode and the rest) uses the command line. Put this in
+### Codex
+
+Register Whistle as a stdio MCP server:
+
+```sh
+codex mcp add whistle -- whistle mcp
+```
+
+In `~/.codex/config.toml`, add `env_vars` to the table that command created. The complete entry is
+below. Codex filters the server environment. Forwarding these names lets each thread supply its own
+Corgi pane, socket, session identity and Whistle settings when it starts.
+
+```toml
+[mcp_servers.whistle]
+command = "whistle"
+args = ["mcp"]
+env_vars = [
+  "CORGI_PANE", "CORGI_SOCKET", "CORGI_BIN",
+  "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "GEMINI_SESSION_ID",
+  "XDG_STATE_HOME", "WHISTLE_STATE", "WHISTLE_CORGI_BIN",
+]
+```
+
+For the one-time reply reminder, merge these entries into the event arrays under `hooks` in
+`~/.codex/hooks.json`. Open `/hooks` in Codex to review and trust the two commands.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "whistle hook prompt --agent codex" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "whistle hook stop --agent codex" }] }
+    ]
+  }
+}
+```
+
+### Google Antigravity CLI
+
+Register the same tools in `~/.gemini/config/mcp_config.json` with:
+
+```sh
+agy mcp add whistle whistle mcp
+```
+
+The stdio server inherits the environment of the thread that starts it. For the reply reminder, add
+the `Whistle` group alongside existing groups in `~/.gemini/config/hooks.json`:
+
+```json
+{
+  "Whistle": {
+    "enabled": true,
+    "PreInvocation": [{ "type": "command", "command": "whistle hook prompt --agent antigravity" }],
+    "Stop": [{ "type": "command", "command": "whistle hook stop --agent antigravity" }]
+  }
+}
+```
+
+### Other agents
+
+**Any other agent with a shell** (Pi, OpenCode and the rest) uses the command line. Put this in
 the project's agent rules:
 
 ```
