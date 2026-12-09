@@ -1,15 +1,10 @@
-// Independent tests of opening a thread's card from its row (ENTER-OPENS).
-// Expectations come from the requirements, not the code:
-// - Enter on a row that stands for a thread, and a click on it, open a card and
-//   never switch panes, send or file: a new (unfiled) card when the thread has
-//   no card in view, else its most pressing one (your turn first, then priority
-//   high > normal > low, then kind approval > chore > direction > look >
-//   report, then the oldest), whatever the list's sort. A shipped pick is never
-//   that card, stays in its fold, and Enter on its own row still objects;
+// Independent tests of opening a topic from a thread row.
+// Enter and click open the topic with the most pressing ordinary card selected:
+// your turn first, then priority, kind and age. Its shipped picks stay unobjected.
 // - Tab goes to the thread (`corgi focus PANE --viewer ID`) from the row and
 //   from inside the opened card;
 // - Esc out of an empty unfiled card leaves nothing behind; typed words keep a draft;
-// - the unfiled card shows the thread's state, model, what it is about and its
+// - the open topic shows the thread's state, model, what it is about and its
 //   last assistant message in full (line breaks kept, wrapped, never cut), with
 //   the transcript's age except while it works; "reading" until the first read
 //   ends; the summary and a plain "cannot be shown" line when it cannot be read;
@@ -98,8 +93,8 @@ function nothingDone(h: Harness, filedBefore = 0) {
   expect(h.outboxFiles()).toEqual([]);
 }
 
-describe("a thread's row opens a card and never switches panes", () => {
-  test("Enter on a waiting thread, a working fold row, an idle fold row and a pinned row, and a click on a row, each open an unfiled card to that thread; Esc leaves no draft", async () => {
+describe("a thread's row opens its topic and never switches panes", () => {
+  test("Enter on a waiting thread, a working fold row, an idle fold row and a pinned row, and a click on a row, each open its topic; Esc leaves no draft", async () => {
     const threads: LiveThread[] = [
       { pane: 7, title: LAKE, status: "working" },
       { pane: 8, title: "Weekly check-in" },
@@ -109,14 +104,14 @@ describe("a thread's row opens a card and never switches panes", () => {
     const h = harness({ now: () => T0, threads });
     await h.ready();
 
-    const opensDraft = async (pane: number, how: "enter" | "click") => {
+    const opensTopic = async (pane: number, how: "enter" | "click") => {
       if (how === "enter") await h.keys(ENTER);
       else {
         const y = h.sink.lines.findIndex((l, i) => i > 0 && (l ?? "").includes(threads.find(t => t.pane === pane)!.title));
         expect(y).toBeGreaterThan(0);
         await h.keys(click(6, y + 1));
       }
-      expect(h.app.screen.openKey).toBe(`draft:pane:${pane}`);
+      expect(h.app.screen.openKey).toBe(`topic:~claude:s-${pane}`);
       expect(h.app.view().open?.card ?? null).toBeNull();
       await h.keys(ESC);
       expect(h.app.view().open).toBeNull();
@@ -126,24 +121,24 @@ describe("a thread's row opens a card and never switches panes", () => {
 
     // A waiting thread that filed no card.
     await walkTo(h, "thread:pane:10");
-    await opensDraft(10, "enter");
+    await opensTopic(10, "enter");
     // The working fold's row.
     await walkTo(h, "fold:working");
     await h.keys(ENTER);
     await walkTo(h, "thread:pane:7");
-    await opensDraft(7, "enter");
+    await opensTopic(7, "enter");
     // The idle fold's rows, by Enter and by a click.
     await walkTo(h, "fold:quiet");
     await h.keys(ENTER);
     await walkTo(h, "thread:pane:8");
-    await opensDraft(8, "enter");
-    await opensDraft(8, "click");
+    await opensTopic(8, "enter");
+    await opensTopic(8, "click");
     // A pinned thread's row (Ctrl+P on its idle row pins it into the block above the folds).
     await walkTo(h, "thread:pane:9");
     await h.keys(CTRL_P);
     expect(h.sink.text()).toMatch(/\bpinned\b/);
     await walkTo(h, "thread:pane:9");
-    await opensDraft(9, "enter");
+    await opensTopic(9, "enter");
   });
 
   const older = (min: number) => new Date(T0 - min * 60_000).toISOString();
@@ -155,7 +150,7 @@ describe("a thread's row opens a card and never switches panes", () => {
     { name: "a shipped pick is never the thread's card", cards: [{ kind: "look", ships_unless: true, created: older(30) }, { kind: "report", priority: "low", options: [], pick: null, created: older(10) }], want: 1 },
   ];
   for (const c of cases) {
-    test(`Enter and a click on a thread's header open its most pressing card: ${c.name}`, async () => {
+    test(`Enter and a click on a thread's header select its most pressing card in the topic: ${c.name}`, async () => {
       const h = harness({ now: () => T0 });
       const filed = c.cards.map(over => h.file(7, over as any));
       h.file(8, { kind: "approval", priority: "high", blocks: "the deploy" } as any); // another thread's card that outranks them all
@@ -165,18 +160,18 @@ describe("a thread's row opens a card and never switches panes", () => {
 
       await walkTo(h, "thread:pane:7");
       await h.keys(ENTER);
-      expect(h.openId()).toBe(want);
+      expect(h.app.view().open?.topic?.reading.selected).toBe("card:" + want);
       await h.keys(ESC);
       expect(h.app.view().open).toBeNull();
 
       const y = h.sink.lines.findIndex((l, i) => i > 0 && (l ?? "").includes(LAKE));
       await h.keys(click(6, y + 1));
-      expect(h.openId()).toBe(want);
+      expect(h.app.view().open?.topic?.reading.selected).toBe("card:" + want);
       nothingDone(h, c.cards.length + 1);
     });
   }
 
-  test("under every sort, the sent trace's row opens the thread's most pressing card, not the sort's first", async () => {
+  test("under every sort, the sent trace's row selects the topic's most pressing card, not the sort's first", async () => {
     const h = harness({ now: () => T0 });
     h.corgi.hold = false;
     const answered = h.file(7, { kind: "direction", question: "Which gauge for the drawdown?" });
@@ -199,7 +194,7 @@ describe("a thread's row opens a card and never switches panes", () => {
       await walkTo(h, "thread:pane:7");
       expect(h.sink.text()).toContain("Use the north gauge"); // the trace is still there
       await h.keys(ENTER);
-      expect([h.app.screen.sort, h.openId()]).toEqual([h.app.screen.sort, highLook.id]);
+      expect(h.app.view().open?.topic?.reading.selected).toBe("card:" + highLook.id);
       await h.keys(ESC);
       await h.keys(CTRL_R);
     }
@@ -207,13 +202,13 @@ describe("a thread's row opens a card and never switches panes", () => {
     expect(h.corgi.writes()).toHaveLength(1); // only the answer: Enter on the row sent nothing and focused nothing
   });
 
-  test("a thread whose only card is a shipped pick gets an unfiled card; the pick stays in its fold unobjected, and Enter on its own row objects", async () => {
+  test("a thread whose only card is a shipped pick opens its topic; the pick stays in its fold unobjected, and Enter on its own row objects", async () => {
     const h = harness({ now: () => T0, threads: [{ pane: 7, title: LAKE, section: "ready" }, { pane: 8, title: "Weekly check-in" }] });
     const pick = h.file(7, { kind: "look", ships_unless: true });
     await h.ready();
     await walkTo(h, "thread:pane:7");
     await h.keys(ENTER);
-    expect(h.app.screen.openKey).toBe("draft:pane:7");
+    expect(h.app.screen.openKey).toBe("topic:~claude:s-7");
     await h.keys(ESC);
     expect(h.store.find(pick.id)?.card.ships_unless).toBe(true);
     expect(h.store.find(pick.id)?.card.objected_at).toBeUndefined();
@@ -236,7 +231,7 @@ describe("a thread's row opens a card and never switches panes", () => {
     await h.keys(TAB);
     await until("the focus from the row", () => h.corgi.writes().length === 1);
     await h.keys(ENTER);
-    expect(h.app.screen.openKey).toBe("draft:pane:10");
+    expect(h.app.screen.openKey).toBe("topic:~claude:s-10");
     await h.keys(TAB);
     await until("the focus from the card", () => h.corgi.writes().length === 2);
     expect(h.corgi.writes().map(w => w.args)).toEqual([
@@ -247,7 +242,7 @@ describe("a thread's row opens a card and never switches panes", () => {
     expect(h.store.open()).toEqual([]);
   });
 
-  test("Esc out of an unfiled card with words typed keeps them as a draft that opens again; nothing is sent or filed", async () => {
+  test("Esc out of a topic with words typed keeps them as a draft that opens again; nothing is sent or filed", async () => {
     const h = harness({ now: () => T0, threads: [{ pane: 7, title: LAKE, section: "ready" }] });
     await h.ready();
     await walkTo(h, "thread:pane:7");
@@ -255,10 +250,10 @@ describe("a thread's row opens a card and never switches panes", () => {
     await h.keys("half a thought about gauges");
     await h.keys(ESC);
     expect(h.app.view().open).toBeNull();
-    expect(drafts(h).map(e => (e as { key: string }).key)).toEqual(["draft:pane:7"]);
-    await walkTo(h, "draft:pane:7");
+    expect(drafts(h)).toEqual([]);
+    await walkTo(h, "thread:pane:7");
     await h.keys(ENTER);
-    expect(h.app.screen.openKey).toBe("draft:pane:7");
+    expect(h.app.screen.openKey).toBe("topic:~claude:s-7");
     expect(boxText(h)).toContain("half a thought about gauges");
     nothingDone(h);
   });
@@ -274,7 +269,7 @@ describe("a thread's row opens a card and never switches panes", () => {
   });
 });
 
-describe("the unfiled card shows the thread", () => {
+describe("the open topic shows the thread", () => {
   test("a Claude thread: model, what it is about, and its whole last message with line breaks kept, wrapped, uncut, with the transcript's age", async () => {
     const h = harness({ now: () => T0, columns: 90, threads: [{ pane: 7, title: LAKE, section: "ready" }] });
     const path = join(h.state, "claude.jsonl");
@@ -316,7 +311,7 @@ describe("the unfiled card shows the thread", () => {
     await h.keys(ENTER);
     await walkTo(h, "thread:pane:7");
     await h.keys(ENTER);
-    expect(h.app.screen.openKey).toBe("draft:pane:7");
+    expect(h.app.screen.openKey).toBe("topic:~codex:s-7");
     await until("the last message on the card", () => boxText(h).includes("Ported the parser; tests next."));
     const label = box(h).find(l => l.includes("its last message")) ?? "";
     expect(label).not.toBe("");
@@ -395,7 +390,7 @@ describe("reading the last message again", () => {
     const open = async () => {
       await walkTo(h, "thread:pane:7");
       await h.keys(ENTER);
-      expect(h.app.screen.openKey).toBe("draft:pane:7");
+      expect(h.app.screen.openKey).toBe("topic:~claude:s-7");
     };
     await h.ready();
 

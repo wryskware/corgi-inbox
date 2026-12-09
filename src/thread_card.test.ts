@@ -30,7 +30,7 @@ test("a click opens the prompt's thread, with its summary, model and a safe, cop
 
   await h.keys(click(8, h.sink.row("Which gauge?") + 1));
   await until("the transcript on the card", () => h.sink.row("north gauge") >= 0);
-  expect(h.sink.text()).toContain("needs input · Opus");
+  expect(h.sink.text()).toContain("Opus · needs input");
   expect(h.sink.text()).toContain("Check water levels");
   expect(h.sink.text()).toContain("its last message · 2m ago");
   expect(h.sink.text()).toContain("Tab goes to the thread to answer it");

@@ -141,13 +141,23 @@ place.
   Headings are bold, list items have hanging indents, and quotations have a dim bar. Emphasis, strike,
   links, inline code and horizontal rules are drawn. Code blocks keep their lines and spacing.
   Questions stay bold and show inline code and emphasis. Your words and program notes appear as typed.
-- **A new card to a thread** shows its state, model and effort when known, what it is about, and its
-  last message in full, read from the end of its transcript, with how long ago the transcript changed
-  (not shown while the thread works, since it writes the transcript all the time). The message is read
-  again when the transcript changes, and the words on the card stay until the newer ones are in. If it
-  cannot be read, the card shows the one-line summary when it has one. A thread stopped at a prompt of
-  its own (a permission prompt, a picker) says so: words from a card cannot answer it, and Tab goes to
-  the thread. Esc leaves an empty new card without filing it.
+- **The open topic** shows its title, the lead session's model and state, and what it is about.
+  Its history runs oldest first, with the last five entries visible. Open "N earlier" for the rest.
+  Closed cards show your answer or that the card was withdrawn. A second or later session adds a line
+  when it joins or leaves. Open a closed card's line to read the whole conversation in place.
+- Below the history are the cards that wait, with their priority, whose turn it is and their age.
+  A shipped pick shows what was picked. The most pressing ordinary card waiting on you is selected.
+- The lead session's last message follows, with its markdown and the transcript's age while the
+  session is at rest. The words stay in sight while a changed transcript is read. If it cannot be
+  read, the one-line summary appears when available. A session stopped at its own prompt says so.
+  Tab goes to its pane to answer it. While cards wait in the topic, a message too long for the screen
+  shows only its end, under a line that says how many lines are above it, so the cards stay in sight.
+  PgUp, the wheel or a click on that line shows the message whole.
+- The input names the session your words will reach. With no live session the topic says so and has
+  no input. Opening a topic or leaving it files nothing. Words you leave in the input are kept, and
+  the session's header in the list says "words not sent" until you send or clear them.
+- A header above a row that stands for the same session (its last message, what you sent) is not a
+  stop of its own for ↑ and ↓; a click on it opens the topic all the same.
 - **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
   with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
   yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of
@@ -158,7 +168,7 @@ place.
   opened to a thread) leaves the thread in the list as a trace: its header with its live state, as
   above, and one line under it, "you sent" and the first words. It shows even while the thread works
   (a working thread is otherwise folded), and the working fold does not count it. The trace is the
-  thread's row. Enter or a click opens its card, and Tab goes to the thread. It ends when a card of that thread becomes
+  thread's row. Enter or a click opens its topic, and Tab goes to the thread. It ends when a card of that thread becomes
   your turn (a reply, or a new card), when the thread stops working after having been seen working,
   when the thread is gone, or after a minute if it was never seen working. A send that fails leaves no
   trace, and a restart forgets them.
@@ -167,7 +177,7 @@ place.
   (thinking, reading a file and which, searching and for what, writing the answer), the seconds so far
   and the model it runs on; the card's row in the list says the one word (`reading`).
 - **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter or
-  a click opens a card to it. Typing starts a message there. Tab goes to the thread.
+  a click opens its topic. Type there to write to its lead session. Tab goes to the thread.
 - **You asked**: the cards you opened that are still with the dispatcher.
 - **Pinned**: Ctrl+P on any row that stands for a thread pins it, and again unpins it. A pinned thread
   that would otherwise be folded away (working, idle or asleep, with no card and not waiting) is listed
@@ -184,7 +194,7 @@ place.
 - **Shipped without you**: ships-unless cards. They wait on nobody. Enter on one objects: the card
   becomes a normal one and opens, and what you write goes as an objection. One with no objection is
   resolved after 3 days as "no objection", with nothing sent.
-- **The line at the bottom** opens a new card. Typing with no card open goes there.
+- **The line at the bottom** opens a new card. Typing in the list goes there unless you are writing to a selected thread.
 - **The status line** shows the last thing that happened (a send, a new card, a reply, an error).
 - **Order** (the default sort, by thread): groups by their best card, cards ranked within each by
   priority (high, normal, low), then kind (approval, chore, direction, look, report, none), then the
@@ -202,7 +212,7 @@ In the list:
 | Key | What it does |
 | --- | --- |
 | ↑ ↓ | move |
-| Enter | open the card or the selected thread's most pressing card in view (a new one if it has none; a shipped pick does not count); open or close a fold; object to a shipped pick |
+| Enter | open the selected card, open a topic from its header or any session row, toggle a fold, or object to a shipped pick |
 | typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
 | Tab | go to the selected row's thread |
 | Ctrl+F | change the view: everything, the selected row's workspace, its thread |
@@ -221,6 +231,19 @@ On the bottom line:
   show as you type, ↑ ↓ choose, and Enter opens a card to it with your words in its input. Nothing is
   sent yet, and no model call is made.
 
+In a topic, the view opens at the bottom with the input in sight.
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | with the input empty, select a history line or waiting card |
+| Enter, input empty | expand or fold earlier history, open or collapse a closed card in place, open a waiting card, or object to a shipped pick |
+| typing | write to the lead session, with Ctrl+J for a new line |
+| Enter, with words or pictures | send a new card to the lead session and close it |
+| Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
+| Tab | go to the lead session's pane |
+| PgUp PgDn or wheel | scroll the topic; going up also shows a cut last message whole |
+| Esc | return to the list and keep your input for this topic |
+
 In an agent's card:
 
 | Key | What it does |
@@ -231,7 +254,7 @@ In an agent's card:
 | Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
 | Ctrl+J | a new line |
 | Tab | go to the thread |
-| Esc | back to the list (the draft is kept) |
+| Esc | back to the topic if you opened the card there, otherwise back to the list (the draft is kept) |
 
 A report is listed like any card that waits on you, under its thread, and counts in the header. Nothing
 waits on an answer there, so **Enter on an empty input closes it as seen** and sends nothing, and so
@@ -257,10 +280,10 @@ has put new choices to you since your last answer. Answer that one instead; the 
 a silent close. The hints name Ctrl+D only where it works; **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
 card; **Ctrl+C** clears the input, then the pick, then quits.
 
-Click a card or thread row to open its card. Tab goes to the thread. Click an option to pick it; click a picture
+Click a card row to open the card. Click a topic header or session row to open the topic. Tab goes to the thread. Click an option to pick it; click a picture
 path to open it in Corgi's own image view, in the viewer showing this tab
 (`corgi action open-image PATH --viewer ID`); click the view or the sort in the header to change it; the
-wheel scrolls the list, or the card under the pointer. A click acts when the button comes up.
+wheel scrolls the list, or the open topic or card under the pointer. A click acts when the button comes up.
 
 **Selecting and copying.** Whistle takes the mouse, which turns off the terminal's own selection, so it
 selects itself, as a terminal does: drag with the left button and the text between the two points is

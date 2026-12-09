@@ -204,7 +204,7 @@ describe("the list and the bottom line", () => {
     expect(s.ui("draft:pane:9").editor.text).toBe("h");
   });
 
-  test("Enter on a thread without a card opens an empty draft; on a shipped pick it objects", () => {
+  test("Enter on a thread without a card opens its topic; on a shipped pick it objects", () => {
     const shipped = agentCard(t7, { kind: "look", ships_unless: true });
     const s = new Screen();
     s.folds.shipped = true;
@@ -212,7 +212,7 @@ describe("the list and the bottom line", () => {
     const w = world([shipped], undefined, s);
     expect(press(s, w, K("tab"))).toEqual([{ type: "goto", thread: "pane:9" }]);
     expect(press(s, w, K("enter"))).toEqual([]);
-    expect(s.openKey).toBe("draft:pane:9");
+    expect(s.openKey).toBe("topic:~claude:s-9");
     expect(press(s, w, K("tab"))).toEqual([{ type: "goto", thread: "pane:9" }]);
     expect(press(s, w, K("esc"))).toEqual([]);
     expect(s.drafts).toEqual([]);
@@ -220,7 +220,7 @@ describe("the list and the bottom line", () => {
     expect(press(s, world([shipped], undefined, s), K("enter"))).toEqual([{ type: "object", id: shipped.id }]);
   });
 
-  test("Enter and click open the thread's best card, with your turn first even under a different sort", () => {
+  test("Enter and click select the best card in the topic, with your turn first even under a different sort", () => {
     const agent = agentCard(t7, { turn: "agent", priority: "high" });
     const low = agentCard(t7, { priority: "low" });
     const best = agentCard(t7);
@@ -231,10 +231,10 @@ describe("the list and the bottom line", () => {
       const w = world([...cards], undefined, s);
       s.select("thread:pane:7");
       expect(press(s, w, K("enter"))).toEqual([]);
-      expect(s.openKey).toBe(`card:${expected.id}`);
+      expect(s.reading?.selected).toBe(`card:${expected.id}`);
       s.select(null);
       expect(s.click("thread:pane:7", w)).toEqual([]);
-      expect(s.openKey).toBe(`card:${expected.id}`);
+      expect(s.reading?.selected).toBe(`card:${expected.id}`);
     }
   });
 

@@ -20,9 +20,10 @@ An agent files a card when it needs you. A card says what kind of question it is
 an approval, or a chore only your hands can do), gives the options with the agent's own pick and why,
 and may say what it blocks and attach pictures.
 
-The queue groups cards by the thread that asked, most pressing first. The focused card opens where it
-sits, in full. Press a digit to pick an option, or type an answer, and Enter sends it and resolves the
-card. The next card opens.
+The queue groups cards by topic, most pressing first. Enter on a topic opens its history, the cards
+that wait, the lead session's last message and an input. Enter on a card opens it in full. Press a
+digit to pick an option, or type an answer, and Enter sends it and resolves the card. The next card
+opens.
 
 ### Reports tell you what you would otherwise miss
 
@@ -42,7 +43,7 @@ The card draws markdown in replies from the agent and the dispatcher. Your words
 
 ### One input for everything else
 
-Typing with no card open asks the **dispatcher**: a small, read-only model call that is shown your live
+Typing on the bottom line asks the **dispatcher**: a small, read-only model call that is shown your live
 threads, a summary of each, and your open and recent cards. It answers when it can. When your words
 belong somewhere, it proposes where: send them to a live thread, start a new thread, or reopen a card
 you already answered. Enter takes the highlighted proposal. Nothing is sent, and no thread is started,
@@ -83,7 +84,7 @@ workspace or one thread. Ctrl+P changes a card's priority, and your tag sticks.
   pick and file the card as "ships unless you object". These wait on nobody and sit in a fold. Enter on
   one objects.
 - **Threads that wait but filed no card** get a line with a one-sentence summary of their last message.
-  Enter or a click opens a card to it, with the thread's last message in full when it can be read.
+  Enter or a click opens its topic, with the thread's last message in full when it can be read.
   Tab goes to the thread, including when it has a prompt for you.
 - **Working and idle threads** are folded to a count. Ctrl+P on a thread's row pins it: a pinned thread
   keeps a row of its own above the folds, so you can write to it any time.

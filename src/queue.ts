@@ -3,16 +3,18 @@
 //! (shipped without you, working, idle or asleep). A pure function of the
 //! cards, the threads and the owner's view and sort; nothing here reads a
 //! file or the clock.
-import { threadFor, type Card } from "./cards";
-import { groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
+import { askerOf, threadFor, type Card } from "./cards";
+import { askerKey, groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
 import { topicForCard, topicForThread, topicLeads, topicTitle, type Topic } from "./topics";
+import type { TopicContent } from "./topic_view";
 import type { Summary } from "./summaries";
 import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 
 export type Entry =
   | {
       t: "group";
-      /** `thread:KEY` for a live thread (Enter opens its card), else null: not selectable. */
+      /** `thread:KEY` for a live thread, the topic's key when no session is live, else null: a header above
+       * a row that stands for the same session is not a stop of its own (a click on it still opens the topic). */
       key: string | null;
       group: string;
       title: string;
@@ -79,7 +81,9 @@ export interface QueueTrace {
 }
 
 export interface Queue {
-  /** The card a thread's row opens: its most pressing card in view, one that is yours to answer first.
+  topicAt(key: string): TopicContent | null;
+  topicKeyOf(c: Card): string;
+  /** The most pressing ordinary card in the list view for this thread, one that is yours to answer first.
    * None when it has no card there. A shipped pick is not one: it has its own fold, and Enter there objects. */
   bestForThread(key: string): Card | undefined;
   entries: Entry[];
@@ -112,16 +116,46 @@ export function cardPlace(c: Card, t: Thread | null): string {
 export function buildQueue(q: QueueInput): Queue {
   const topics = q.topics ?? [];
   const leads = q.leads ?? topicLeads(topics, q.threads, q.cards);
+  const byKey = new Map(q.threads.map(t => [t.key, t]));
   const placements = new Map(q.threads.map(t => [t.key, topicForThread(t, topics)]));
   const cardPlaces = new Map(q.cards.map(c => [c, topicForCard(c, topics, q.threads)]));
   // nextAfter can ask for the group of a card that has just left the queue.
   const placeOf = (c: Card) => cardPlaces.get(c) ?? topicForCard(c, topics, q.threads);
   const keyOf = (c: Card) => placeOf(c).key;
+  // Keep a fileless topic tied to the conversation, even if its pane is reused.
+  const sessionKey = (t: Thread) => "topic:~" + askerKey(askerOf(t));
+  const threadTopicKey = (t: Thread) => {
+    const place = placements.get(t.key)!;
+    return place.topic ? place.key : sessionKey(t);
+  };
+  const topicKeyOf = (c: Card) => {
+    const place = placeOf(c);
+    if (place.topic || !c.from || c.party === "dispatcher") return place.key;
+    const t = byKey.get(place.key);
+    return t ? sessionKey(t) : "topic:~" + askerKey(c.from);
+  };
+  function topicAt(row: string): TopicContent | null {
+    // Before the first list arrives, only the pane or headless id is known.
+    const thread = row.startsWith("thread:") || row.startsWith("topic:~")
+      ? byKey.get(row.slice(7)) : undefined;
+    let key = thread ? threadTopicKey(thread) : row;
+    if (!key.startsWith("topic:")) return null;
+    // A session may have filed its first card since this view or draft opened.
+    const topic = key.startsWith("topic:~")
+      ? topics.find(t => t.sessions.some(s => !s.left && "topic:~" + askerKey(s) === key))
+      : topics.find(t => "topic:" + t.id === key);
+    if (topic) key = "topic:" + topic.id;
+    const members = q.threads.filter(t => threadTopicKey(t) === key);
+    const lead = (topic ? leads.get(topic.id) : members[0]) ?? null;
+    const cards = q.cards.filter(c => topicKeyOf(c) === key).sort((a, b) =>
+      Number(a.ships_unless) - Number(b.ships_unless) || Number(waitsOnOwner(b)) - Number(waitsOnOwner(a)) || rankCompare(a, b));
+    const title = topic ? topicTitle(topic, lead ?? undefined) : lead?.title || cards[0]?.from?.title || key.slice(7);
+    return { key, title, topic, lead, liveCount: members.length, cards };
+  }
   const threadTitle = (t: Thread) => {
     const topic = placements.get(t.key)?.topic;
     return topic ? topicTitle(topic, leads.get(topic.id)) : t.title || t.key;
   };
-  const byKey = new Map(q.threads.map(t => [t.key, t]));
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
   // Ctrl+F still selects a thread. A gone card can also select its topic by group key.
   const threadKey = keyFor(q.threads);
@@ -157,7 +191,7 @@ export function buildQueue(q: QueueInput): Queue {
   const traced = new Set<string>();
   const sentLine = (x: QueueTrace, t: Thread) => {
     traced.add(t.key);
-    // The trace line is the thread's row: its header above it is not selectable while it shows.
+    // The trace line is the thread's row: its header above it is not a stop while it shows.
     push({ t: "sent", key: `thread:${t.key}`, thread: t, words: x.words, at: x.at, seen: x.seen });
   };
 
@@ -172,7 +206,7 @@ export function buildQueue(q: QueueInput): Queue {
       if (entries.length) push({ t: "gap" });
       push({
         t: "group",
-        key: t && !tr ? `thread:${t.key}` : null,
+        key: t ? (tr ? null : `thread:${t.key}`) : tk === YOU_ASKED ? null : topicKeyOf(cards[0]),
         group: g.key,
         title: topic ? topicTitle(topic, t ?? undefined) : tk === YOU_ASKED ? "You asked" : t?.title || g.label,
         thread: t,
@@ -239,6 +273,18 @@ export function buildQueue(q: QueueInput): Queue {
     push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
 
+  // A topic with neither a live session nor an ordinary open card still has a home.
+  if (!flat) for (const topic of topics) {
+    const key = "topic:" + topic.id;
+    if (topic.closed_at || leads.has(topic.id) || visible.some(c => keyOf(c) === key)) continue;
+    const ws = topic.sessions.at(-1)?.workspace;
+    if ("workspace" in q.view && ws?.id !== q.view.workspace) continue;
+    if ("thread" in q.view && q.view.thread !== key) continue;
+    if (entries.length) push({ t: "gap" });
+    push({ t: "group", key, group: key, title: topic.title, thread: null, gone: q.known, cards: 0,
+      workspace: q.sort === "workspace" ? ws?.name ?? null : null, noCard: false });
+  }
+
   if (!entries.length) push({ t: "empty", text: q.known || q.cards.length ? "nothing waits on you" : "reading Corgi…" });
 
   for (const x of lone) {
@@ -285,5 +331,5 @@ export function buildQueue(q: QueueInput): Queue {
     const cards = visible.filter(c => keyOf(c) === group).sort(rankCompare);
     return cards.find(waitsOnOwner) ?? cards[0];
   }
-  return { entries, order, waiting, groupOf, keyOf, bestForThread };
+  return { entries, order, waiting, groupOf, keyOf, bestForThread, topicAt, topicKeyOf };
 }
