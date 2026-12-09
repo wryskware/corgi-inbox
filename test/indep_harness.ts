@@ -128,6 +128,10 @@ export interface Options {
   rows?: number;
   /** Reuse a state folder (a restart). */
   state?: string;
+  /** The App's Ctrl+V clipboard reader; none when not given. */
+  clipboard?: (state: string) => { pictures: string[] } | { error: string };
+  /** The App's clock; the real one when not given. */
+  now?: () => number;
 }
 
 export const DEFAULT_THREADS: LiveThread[] = [
@@ -180,6 +184,8 @@ export function harness(o: Options = {}) {
     stdout: { columns, rows, write: sink.write, on: () => {} } as any,
     cards: store,
     presets: PRESETS,
+    ...(o.clipboard ? { clipboard: o.clipboard } : {}),
+    ...(o.now ? { now: o.now } : {}),
   });
   const watch = (ts: LiveThread[] = threads): WatchSummary => {
     const byWs = new Map<number, LiveThread[]>();

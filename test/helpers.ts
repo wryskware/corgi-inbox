@@ -66,3 +66,63 @@ export function thread(over: Partial<Thread> = {}): Thread {
 export function listJson(o: { panes?: unknown[]; viewers?: unknown[]; workspaces?: unknown[] }) {
   return JSON.stringify({ ok: true, result: { panes: o.panes ?? [], workspaces: o.workspaces ?? [], headless_sessions: [] }, viewers: o.viewers ?? [] });
 }
+
+/** A stand-in for `wl-paste`, following its contract: `--list-types`/`-l` prints the offered
+ * MIME types one per line; `--type T`/`-t T`/`--type=T` prints that type's bytes (a text type
+ * gets a trailing newline unless `--no-newline`/`-n`); nothing copied: "Nothing is copied" on
+ * stderr, exit 1; a type not offered: "not available" on stderr, exit 1. Flags in any order.
+ * `fail(stderr)` makes every call fail with that message; `hang()` makes every call sleep. */
+export function fakeWlPaste() {
+  const dir = tmpDir();
+  const bin = join(dir, "wl-paste");
+  const name = (mime: string) => mime.replace(/[^A-Za-z0-9]/g, "_");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+D='${dir}'
+echo "$*" >> "$D/calls"
+if [ -f "$D/hang" ]; then echo $$ > "$D/pid"; exec sleep 10; fi
+if [ -f "$D/fail" ]; then cat "$D/fail" >&2; exit 1; fi
+list=0; type=; nl=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list-types|-l) list=1 ;;
+    --type|-t) shift; type="$1" ;;
+    --type=*) type="\${1#--type=}" ;;
+    --no-newline|-n) nl=0 ;;
+    *) echo "wl-paste stand-in: unknown argument $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ ! -f "$D/types" ]; then echo "Nothing is copied" >&2; exit 1; fi
+if [ $list = 1 ]; then cat "$D/types"; exit 0; fi
+f="$D/data/$(printf '%s' "$type" | tr -c 'A-Za-z0-9' '_')"
+if [ ! -f "$f" ]; then echo "Clipboard content is not available as requested type \\"$type\\"" >&2; exit 1; fi
+cat "$f"
+case "$type" in text/*|UTF8_STRING|STRING|TEXT) [ $nl = 1 ] && echo ;; esac
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  mkdirSync(join(dir, "data"));
+  return {
+    dir,
+    bin,
+    /** Offers these types, in this order, each with these bytes. */
+    offer(types: [mime: string, bytes: string | Uint8Array][]) {
+      writeFileSync(join(dir, "types"), types.map(([m]) => `${m}\n`).join(""));
+      for (const [m, b] of types) writeFileSync(join(dir, "data", name(m)), b);
+    },
+    /** The file holding a type's bytes, to size it cheaply (e.g. with truncate). */
+    dataFile: (mime: string) => join(dir, "data", name(mime)),
+    fail(stderr: string) {
+      writeFileSync(join(dir, "fail"), `${stderr}\n`);
+    },
+    hang() {
+      writeFileSync(join(dir, "hang"), "");
+    },
+    /** The pid of a hung call, once it started. */
+    pid: (): number | null => (existsSync(join(dir, "pid")) ? Number(readFileSync(join(dir, "pid"), "utf8").trim()) : null),
+    calls: (): string[] => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").split("\n").filter(Boolean) : []),
+  };
+}
