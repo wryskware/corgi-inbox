@@ -70,6 +70,8 @@ An agent can offer a new topic on a card it files, with a title and the doc it w
 shows the offer, and Ctrl+T starts it through the same confirm step.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
+![A new topic proposed from a report: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
+
 ![The command menu above the input](docs/img/commands.png)
 
 ### Pictures go with your words
