@@ -126,9 +126,12 @@ place.
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
   part showing.
 - **A new card to a thread** shows its state, model and effort when known, what it is about, and its
-  last assistant message with the age of the transcript. If the message is unavailable, the card shows
-  the one-line summary when it has one. Tab goes to the thread to answer a permission prompt or picker.
-  Esc leaves an empty new card without filing it.
+  last message in full, read from the end of its transcript, with how long ago the transcript changed
+  (not shown while the thread works, since it writes the transcript all the time). The message is read
+  again when the transcript changes, and the words on the card stay until the newer ones are in. If it
+  cannot be read, the card shows the one-line summary when it has one. A thread stopped at a prompt of
+  its own (a permission prompt, a picker) says so: words from a card cannot answer it, and Tab goes to
+  the thread. Esc leaves an empty new card without filing it.
 - **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
   with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
   yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of
@@ -183,7 +186,7 @@ In the list:
 | Key | What it does |
 | --- | --- |
 | ↑ ↓ | move |
-| Enter | open the card or the selected thread’s most pressing card (a new one if it has none); open or close a fold; object to a shipped pick |
+| Enter | open the card or the selected thread's most pressing card in view (a new one if it has none; a shipped pick does not count); open or close a fold; object to a shipped pick |
 | typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
 | Tab | go to the selected row's thread |
 | Ctrl+F | change the view: everything, the selected row's workspace, its thread |

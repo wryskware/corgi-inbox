@@ -409,7 +409,9 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     if (summary?.about) para([[summary.about, { fg: palette.fg }]]);
     blank();
     if (o.lastMessage) {
-      para([[`its last message · ${ago(now - o.lastMessage.mtimeMs)} ago`, { fg: palette.cyan }]]);
+      // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
+      const age = o.thread && o.thread.status !== "working" ? ` · ${ago(now - o.lastMessage.mtimeMs)} ago` : "";
+      para([[`its last message${age}`, { fg: palette.cyan }]]);
       para([[sendable(o.lastMessage.text), { fg: palette.fg }]]);
     } else if (o.lastMessage === undefined && o.thread?.transcript) {
       para([["reading its last message…", { fg: palette.dim }]]);
@@ -418,7 +420,10 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       if (line && line !== summary?.about) para([[line, { fg: palette.violet }]]);
       para([["its last message cannot be shown here", { fg: palette.dim }]]);
     }
-    if (o.thread?.needsInput) para([["stopped at a prompt · Tab goes to the thread to answer it", { fg: palette.warm }]]);
+    if (o.thread?.needsInput) {
+      blank();
+      para([["stopped at a prompt · Tab goes to the thread to answer it", { fg: palette.warm }]]);
+    }
   } else if (c.party === "dispatcher" || !c.from) {
     para([["you asked", { fg: palette.warm, bold: true }], [` · ${ageOf(now, c.created)}`, { fg: palette.dim }]]);
   } else {

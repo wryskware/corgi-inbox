@@ -34,14 +34,16 @@ describe("the queue", () => {
     expect(q.order).toContain("thread:pane:9");
   });
 
-  test("a thread row can show its card after moving workspaces, even a folded shipped pick", () => {
-    const card = agentCard(t9, { ships_unless: true });
+  test("a thread's row opens its card in view; a shipped pick, or a card outside the view, is not one", () => {
+    const shipped = agentCard(t9, { ships_unless: true });
+    expect(buildQueue(input({ cards: [shipped] })).bestForThread(t9.key)).toBeUndefined();
+    const asked = agentCard(t9);
+    expect(buildQueue(input({ cards: [shipped, asked] })).bestForThread(t9.key)?.id).toBe(asked.id);
+    // The thread moved to another workspace after it filed: the card is not in that workspace's view.
     const moved = { ...t9, workspace: t8.workspace };
-    const q = input({ threads: [moved], view: { workspace: moved.workspace.id }, cards: [card] });
-    expect(buildQueue(q).order).toContain(`thread:${moved.key}`);
-    expect(buildQueue(q).bestForThread(moved.key)?.id).toBe(card.id);
-    expect(buildQueue({ ...q, openCardId: card.id }).order).toContain(`card:${card.id}`);
-    expect(card.ships_unless).toBe(true);
+    const q = buildQueue(input({ threads: [moved], view: { workspace: moved.workspace.id }, cards: [asked] }));
+    expect(q.order).toContain(`thread:${moved.key}`);
+    expect(q.bestForThread(moved.key)).toBeUndefined();
   });
 
   test("cards the owner opened sit under You asked; ships-unless cards only under the fold", () => {

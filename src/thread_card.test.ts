@@ -51,7 +51,7 @@ test("a click opens the prompt's thread, with its summary, model and a safe, cop
   expect(h.store.open()).toEqual([]);
 });
 
-test("a superseded read and a read from a closed draft cannot replace the current message", async () => {
+test("the words on the card stay while newer ones are read, one read at a time; a read from a closed card never fills the next one", async () => {
   const h = harness({ threads: [{ pane: 7, title: "Gauge", section: "ready" }] });
   const path = transcriptFor(h);
   writeFileSync(path, "{}");
@@ -64,37 +64,53 @@ test("a superseded read and a read from a closed draft cannot replace the curren
   await h.ready();
   await h.keys(DOWN + ENTER);
   expect(pending).toHaveLength(1);
-  // A same-size edit with a different mtime starts a second read in the same draft.
+  expect(h.sink.text()).toContain("reading its last message");
+  pending[0]("first words");
+  await settle();
+  expect(h.sink.text()).toContain("first words");
+
+  // The transcript changes (a working thread writes it every second): the words on the card stay until
+  // the newer ones are in, and a change during a read does not start a second read beside it.
   utimesSync(path, 10, 10);
   h.app.onWatch(h.watch());
   expect(pending).toHaveLength(2);
-  pending[1]("newest words");
-  await settle();
-  pending[0]("outdated words");
-  await settle();
-  expect(h.sink.text()).toContain("newest words");
-  expect(h.sink.text()).not.toContain("outdated words");
-
-  // The same mtime with a different size also starts a read. Close and reopen
-  // the same draft before it finishes. Only the new opening may fill its box.
-  writeFileSync(path, "longer");
-  utimesSync(path, 10, 10);
+  h.app.draw();
+  expect(h.sink.text()).toContain("first words");
+  expect(h.sink.text()).not.toContain("reading its last message");
+  utimesSync(path, 20, 20);
   h.app.onWatch(h.watch());
+  expect(pending).toHaveLength(2);
+  pending[1]("second words");
+  await settle();
+  expect(h.sink.text()).toContain("second words");
+  // It changed while that read ran, so it is read once more.
   expect(pending).toHaveLength(3);
+  pending[2]("third words");
+  await settle();
+  expect(h.sink.text()).toContain("third words");
+  expect(h.sink.text()).not.toContain("second words");
+
+  // A different size with the same mtime is a change too. Close the card and open it again before that
+  // read ends: only the new opening's read may fill it.
+  writeFileSync(path, "longer");
+  utimesSync(path, 20, 20);
+  h.app.onWatch(h.watch());
+  expect(pending).toHaveLength(4);
   await h.keys(ESC);
   await h.keys(DOWN + ENTER);
-  expect(pending).toHaveLength(4);
-  pending[2]("from the closed draft");
+  expect(pending).toHaveLength(5);
+  pending[3]("from the closed card");
   await settle();
-  expect(h.sink.text()).not.toContain("from the closed draft");
-  pending[3]("current opening");
+  expect(h.sink.text()).not.toContain("from the closed card");
+  pending[4]("current opening");
   await settle();
   expect(h.sink.text()).toContain("current opening");
 
+  // Opened again on the unchanged file: shown at once, with no read.
   await h.keys(ESC);
   await h.keys(DOWN + ENTER);
   h.app.onWatch(h.watch());
   h.app.draw();
   expect(h.sink.text()).toContain("current opening");
-  expect(pending).toHaveLength(4);
+  expect(pending).toHaveLength(5);
 });

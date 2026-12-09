@@ -59,10 +59,16 @@ export function threadLabel(t: Thread): string {
 
 const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
 
-interface ThreadMessage extends TranscriptStamp {
+/** The last message of the thread whose unfiled card is open, for that one opening. */
+interface ThreadMessage {
+  focus: Screen["focus"];
+  path: string;
   provider: string | null;
-  // Undefined while reading, null when the transcript has no readable answer.
+  /** The file as it was when `message` was read; null until the first read ends. */
+  stamp: TranscriptStamp | null;
+  /** Undefined until the first read ends, null when the transcript has no readable answer. */
   message?: TranscriptExcerpt | null;
+  reading: boolean;
 }
 
 export class App {
@@ -100,8 +106,9 @@ export class App {
   private presetsError: string | null = null;
   private launched = new Map<number, Launched>();
   private models = new Map<string, { size: number; model: string | null }>();
-  private messageCache = new Map<string, ThreadMessage>();
-  private messageRead: { focus: Screen["focus"]; entry: ThreadMessage } | null = null;
+  /** What was last read from each transcript, by path: a card opened again on an unchanged file shows it at once. */
+  private messageCache = new Map<string, { provider: string | null; stamp: TranscriptStamp; message: TranscriptExcerpt | null }>();
+  private threadMessage: ThreadMessage | null = null;
   /** The mouse selection, in screen cells; drawn until the next key, click or wheel turn. */
   private mouseSel: Selection | null = null;
   /** Where the left button went down, while it is held. */
@@ -301,35 +308,41 @@ export class App {
     const thread = key?.startsWith(DRAFT) ? this.threads.find(t => DRAFT + t.key === key) : null;
     const path = thread?.transcript;
     const stamp = path && parserFor(thread.provider) ? transcriptStamp(path) : null;
-    if (!path || !stamp) {
-      if (path) this.messageCache.delete(path);
-      if (this.messageRead) {
-        this.messageRead = null;
+    if (!thread || !path || !stamp) {
+      if (this.threadMessage) {
+        this.threadMessage = null;
         this.draw();
       }
       return;
     }
-
-    const cached = this.messageCache.get(path);
-    if (cached && cached.provider === thread.provider && cached.size === stamp.size && cached.mtimeMs === stamp.mtimeMs) {
-      if (this.messageRead?.focus === focus && this.messageRead.entry === cached) return;
-      if (cached.message !== undefined) {
-        this.messageRead = { focus, entry: cached };
-        this.draw();
-        return;
-      }
+    const unchanged = (s: TranscriptStamp | null) => s !== null && s.size === stamp.size && s.mtimeMs === stamp.mtimeMs;
+    let cur = this.threadMessage;
+    if (!cur || cur.focus !== focus || cur.path !== path || cur.provider !== thread.provider) {
+      // Opening a card (even the same one again) makes a new focus: it starts from what was last read, when the file has not changed since.
+      const kept = this.messageCache.get(path);
+      const hit = kept && kept.provider === thread.provider && unchanged(kept.stamp) ? kept : null;
+      cur = this.threadMessage = { focus, path, provider: thread.provider, stamp: hit?.stamp ?? null, message: hit ? hit.message : undefined, reading: false };
+      this.draw();
     }
-    const entry: ThreadMessage = { ...stamp, provider: thread.provider };
-    const read = { focus, entry };
-    this.messageCache.set(path, entry);
-    this.messageRead = read;
+    // One read at a time, and the words on the card stay until the newer ones are in: a working thread
+    // writes its transcript every second, and the card must not blink.
+    if (cur.reading || unchanged(cur.stamp)) return;
+    cur.reading = true;
+    let message: TranscriptExcerpt | null = null;
+    try {
+      message = await (this.d.readLastMessage ?? lastAssistantMessage)(cur.provider, path, stamp);
+    } catch {
+      // Shown as a message that cannot be read.
+    }
+    cur.reading = false;
+    // A card closed or opened again since is another opening, and this read is not for it.
+    if (this.closed || this.threadMessage !== cur || this.screen.focus !== focus) return;
+    cur.stamp = stamp;
+    cur.message = message;
+    this.messageCache.set(path, { provider: cur.provider, stamp, message });
     this.draw();
-    const message = await (this.d.readLastMessage ?? lastAssistantMessage)(thread.provider, path, stamp);
-    // Reopening even the same draft creates a new focus. A newer read in that
-    // focus (changed file or path) also supersedes this one.
-    if (this.closed || this.screen.focus !== focus || this.messageRead !== read) return;
-    entry.message = message;
-    this.draw();
+    // The file may have changed while it was being read.
+    void this.refreshThreadMessage();
   }
 
   /** The model each Claude or Antigravity transcript names, read again when it grows. */
@@ -499,7 +512,6 @@ export class App {
       view: this.screen.view,
       sort: this.screen.sort,
       drafts: this.screen.drafts,
-      openCardId: this.screen.openKey?.startsWith(CARD) ? this.screen.openKey.slice(CARD.length) : undefined,
       open: this.screen.folds,
       traces: this.liveTraces().map(tr => ({ thread: tr.thread, words: traceWords(tr), at: tr.at, seen: tr.seen })),
       pinned: t => this.pins.has(t),
@@ -590,7 +602,7 @@ export class App {
       ...(!card && thread ? {
         model: this.modelOf(thread),
         summary: this.summary(thread),
-        lastMessage: this.messageRead?.focus === this.screen.focus ? this.messageRead.entry.message : null,
+        lastMessage: this.threadMessage?.focus === this.screen.focus ? this.threadMessage.message : null,
       } : {}),
       ui,
       proposals: card ? activeProposals(card) : [],

@@ -58,8 +58,6 @@ export interface QueueInput {
   sort: Sort;
   /** Threads with an unfiled card the owner is writing, by thread key. */
   drafts: string[];
-  /** The card being read, including one opened from a thread row outside its filed workspace or fold. */
-  openCardId?: string;
   open: { shipped: boolean; working: boolean; quiet: boolean };
   /** Sends in flight whose card closed: each shows as a "sent" trace. */
   traces?: QueueTrace[];
@@ -77,6 +75,8 @@ export interface QueueTrace {
 }
 
 export interface Queue {
+  /** The card a thread's row opens: its most pressing card in view, one that is yours to answer first.
+   * None when it has no card there. A shipped pick is not one: it has its own fold, and Enter there objects. */
   bestForThread(key: string): Card | undefined;
   entries: Entry[];
   /** The selectable keys, top to bottom. */
@@ -114,12 +114,7 @@ export function buildQueue(q: QueueInput): Queue {
   const byKey = new Map(q.threads.map(t => [t.key, t]));
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
   const inV = (c: Card) => inView(c, q.view, keyOf);
-  const visible = q.cards.filter(c => {
-    if (inV(c)) return !c.ships_unless || c.id === q.openCardId;
-    if (c.id !== q.openCardId) return false;
-    const thread = live(c);
-    return thread !== null && threadInView(thread, q.view);
-  });
+  const visible = q.cards.filter(c => !c.ships_unless && inV(c));
   const waiting = visible.filter(waitsOnOwner);
   const entries: Entry[] = [];
   const order: string[] = [];
@@ -229,7 +224,7 @@ export function buildQueue(q: QueueInput): Queue {
 
   // The folds.
   const shipped = q.cards
-    .filter(c => c.ships_unless && c.id !== q.openCardId && c.from !== null && inV(c))
+    .filter(c => c.ships_unless && c.from !== null && inV(c))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
   const about = (t: Thread) => q.summary(t)?.about ?? "";
   // Pinned threads that would be folded away get a block of their own above the folds, which do not count them.
@@ -259,8 +254,8 @@ export function buildQueue(q: QueueInput): Queue {
     if (q.open.quiet) for (const t of quiet) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
   }
   function bestForThread(key: string) {
-    const cards = q.cards.filter(c => keyOf(c) === key).sort(rankCompare);
-    return cards.find(waitsOnOwner) ?? cards.find(c => !c.ships_unless) ?? cards[0];
+    const cards = visible.filter(c => keyOf(c) === key).sort(rankCompare);
+    return cards.find(waitsOnOwner) ?? cards[0];
   }
   return { entries, order, waiting, groupOf, keyOf, bestForThread };
 }
