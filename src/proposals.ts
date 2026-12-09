@@ -11,7 +11,7 @@ import { readFrom, type TopicFrom } from "./topics";
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
 export type Shown =
   | ({ kind: "forward"; thread: string; title: string } & Base)
-  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom } } & Base)
+  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom; offer?: true } } & Base)
   | ({ kind: "reopen"; card: string; question: string } & Base);
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -29,7 +29,9 @@ export function readStored(v: any): Shown | null {
     const preset: Preset = { name: p.name, agent: p.agent, model: p.model, effort: p.effort };
     const w = v.workspace;
     // A new topic's title and link; a link that cannot be read is no link.
-    const topic = v.topic && typeof v.topic.title === "string" ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {} } } : {};
+    // `offer`: made to take the offer on the card it came from.
+    const topic = v.topic && typeof v.topic.title === "string"
+      ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {}, ...(v.topic.offer === true && { offer: true as const }) } } : {};
     if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...topic, ...base };
     if (w && typeof w.id === "number") return { kind: "new_thread", workspace: { id: w.id, name: str(w.name), cwd: str(w.cwd) || str(v.cwd) }, preset, ...topic, ...base };
   }

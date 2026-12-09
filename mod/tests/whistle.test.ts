@@ -326,3 +326,28 @@ test('an interrupted turn, a subagent’s turn and a missing program say nothing
   expect(shows(w)).toHaveLength(1)
   expect(reminders(w)).toHaveLength(0)
 })
+
+test('whistle_ask and whistle_report pass an offered topic on as flags; an empty field is left out', async ($, on) => {
+  const { w } = world(on)
+  await start($)
+  const offer = { offer_topic: 'Parser redesign', offer_doc: '/work/docs/parser.md', offer_brief: '-two\nlines' }
+  await $.tool.call({ tool: 'mcp__whistle__whistle_ask', kind: 'chore', question: 'Check the preview?', ...offer })
+  await $.tool.call({ tool: 'mcp__whistle__whistle_report', text: 'Done.', offer_topic: 'Parser redesign', offer_doc: '', offer_brief: '  ' })
+  expect(w.runs[0]?.argv).toEqual([
+    EXE,
+    'ask',
+    '--kind=chore',
+    '--question=Check the preview?',
+    '--offer-topic=Parser redesign',
+    '--offer-doc=/work/docs/parser.md',
+    '--offer-brief=-two\nlines',
+  ])
+  expect(w.runs[1]?.argv).toEqual([EXE, 'report', '--stdin', '--offer-topic=Parser redesign'])
+  expect(w.runs[1]?.stdin).toBe('Done.')
+  for (const name of ['whistle_ask', 'whistle_report']) {
+    const text = w.tools[name]?.description ?? ''
+    expect(text).toContain('deserves its own topic and is not yours to do now')
+    expect(text).toContain('never start it yourself')
+    expect(text).toContain('a doc you wrote for whoever picks it up')
+  }
+})

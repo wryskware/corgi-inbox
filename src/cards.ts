@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import type { Thread } from "./threads";
 import { waitsOnOwner } from "./order";
 import type { Preset } from "./presets";
+import { printable } from "./tui/text";
 
 /** The kinds of question, in the order the tab brings them. */
 export const QUESTION_KINDS = ["approval", "chore", "direction", "look"] as const;
@@ -55,8 +56,9 @@ export type StoredProposal = {
 } & (
   | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
   | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset;
-      /** A new topic started from a card or a topic (`/new` there): its title and where it came from. `text` is its brief. */
-      topic?: { title: string; from: { topic?: string; card?: string } } }
+      /** A new topic started from a card or a topic (`/new` there): its title and where it came from. `text` is its brief.
+       * `offer`: it takes the offer on the card it came from (`from.card`), which is marked started when it starts. */
+      topic?: { title: string; from: { topic?: string; card?: string }; offer?: true } }
   | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
 );
 
@@ -77,6 +79,19 @@ export interface Message {
   model?: string;
   effort?: string;
   proposals?: StoredProposal[];
+}
+
+/** A new topic an agent offers on its card (`--offer-topic`), which you may start with one key. Agent text,
+ * so untrusted: cleaned when drawn, data in the new session's brief. `started` is set once it has started. */
+export interface Offer {
+  /** One clean line, at most `MAX_OFFER_TITLE` characters. */
+  title: string;
+  /** An absolute path to the doc the agent wrote for the new session; never opened by Whistle. */
+  doc?: string;
+  /** The agent's words for the new session, as written. */
+  brief?: string;
+  /** When Enter on a proposal made for it started the new topic, and that topic's title. */
+  started?: { at: string; title: string };
 }
 
 export interface Card {
@@ -105,6 +120,8 @@ export interface Card {
   ships_unless: boolean;
   /** Set when the owner objected to a ships-unless card, which made it a normal card. */
   objected_at?: string;
+  /** A new topic the agent offers on this card; absent on a card that offers none. */
+  offer?: Offer;
   /** Everything after the question, oldest first. */
   messages: Message[];
   /** Whose move it is, on an open card. */
@@ -127,6 +144,9 @@ export type NewCard = Omit<Card, "id" | "origin" | "party" | "priority" | "prior
   };
 
 export const MAX_OPTIONS = 9;
+/** The longest title an offered topic takes, and the longest brief (a longer one goes in a doc). */
+export const MAX_OFFER_TITLE = 80;
+export const MAX_OFFER_BRIEF = 2000;
 /** The longest agent reply `whistle reply` takes. */
 export const MAX_REPLY = 4000;
 
@@ -146,9 +166,19 @@ export interface AskInput {
   pictures?: string[];
   shipsUnless?: boolean;
   priority?: string;
+  offer?: OfferInput;
+}
+
+/** `--offer-topic`, `--offer-doc` and `--offer-brief` as given; each undefined when not given. */
+export interface OfferInput {
+  title?: string;
+  doc?: string;
+  brief?: string;
 }
 
 const oneLine = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** One clean line, as a topic's title is kept (`cleanTitle` in topics.ts). */
+const cleanLine = (s: string) => printable(s).replace(/\s+/g, " ").trim();
 
 /** `"A: dark sky"` → label A, line "dark sky". Without a colon the whole text is the label. */
 export function parseOption(s: string): CardOption {
@@ -190,6 +220,41 @@ function checkPictures(input: string[] | undefined, exists: (path: string) => bo
   return { ok: true, pictures };
 }
 
+/** The offer an agent filed, checked: none when no field was given. The title is one clean line; the doc's path is
+ * checked as a picture's is (the file is never opened); the brief is kept as written. */
+export function checkOffer(input: OfferInput | undefined, exists: (path: string) => boolean): { ok: true; offer?: Offer } | { ok: false; error: string } {
+  const given = input ?? {};
+  if (given.title === undefined) {
+    const loose = [given.doc !== undefined && "--offer-doc", given.brief !== undefined && "--offer-brief"].filter(Boolean);
+    if (loose.length) return { ok: false, error: `${loose.join(" and ")} ${loose.length > 1 ? "go" : "goes"} with --offer-topic TITLE, which is missing: give the new topic's title in a few words` };
+    return { ok: true };
+  }
+  const title = cleanLine(given.title);
+  if (!title) return { ok: false, error: "--offer-topic is empty: give the new topic's title in a few words" };
+  const n = [...title].length;
+  if (n > MAX_OFFER_TITLE) return { ok: false, error: `--offer-topic is ${n} characters, over ${MAX_OFFER_TITLE}: name the topic in a few words, and say the rest with --offer-brief or in a doc` };
+  const offer: Offer = { title };
+  if (given.doc !== undefined) {
+    const doc = given.doc.trim();
+    if (!doc.startsWith("/")) return { ok: false, error: `--offer-doc must be an absolute path: ${doc}` };
+    if (!exists(doc)) return { ok: false, error: `--offer-doc does not exist: ${doc}` };
+    offer.doc = doc;
+  }
+  if (given.brief !== undefined) {
+    const brief = given.brief.replace(/\r\n/g, "\n").trim();
+    const b = [...brief].length;
+    if (b > MAX_OFFER_BRIEF)
+      return { ok: false, error: `--offer-brief is ${b} characters, over ${MAX_OFFER_BRIEF}: put it in a doc and give its path with --offer-doc` };
+    if (brief) offer.brief = brief;
+  }
+  return { ok: true, offer };
+}
+
+/** The offer on a card that has not been started yet, if any. */
+export function untakenOffer(card: Pick<Card, "offer">): Offer | null {
+  return card.offer && !card.offer.started ? card.offer : null;
+}
+
 /** Checks what an agent asked for and builds the card, or says what is wrong. */
 export function buildCard(
   input: AskInput,
@@ -227,6 +292,8 @@ export function buildCard(
   }
   const pics = checkPictures(input.pictures, exists);
   if (!pics.ok) return pics;
+  const offered = checkOffer(input.offer, exists);
+  if (!offered.ok) return offered;
   return {
     ok: true,
     card: {
@@ -245,6 +312,7 @@ export function buildCard(
       ships_unless: shipsUnless,
       messages: [],
       turn: "owner",
+      ...(offered.offer && { offer: offered.offer }),
     },
   };
 }
@@ -253,6 +321,7 @@ export interface ReportInput {
   text?: string;
   priority?: string;
   pictures?: string[];
+  offer?: OfferInput;
 }
 
 /** Checks what an agent reported and builds the card, or says what is wrong. The whole text,
@@ -271,6 +340,8 @@ export function buildReport(
   if (asked && !(PRIORITIES as readonly string[]).includes(asked)) return { ok: false, error: `unknown priority "${asked}": use low, normal or high` };
   const pics = checkPictures(input.pictures, exists);
   if (!pics.ok) return pics;
+  const offered = checkOffer(input.offer, exists);
+  if (!offered.ok) return offered;
   return {
     ok: true,
     card: {
@@ -289,6 +360,7 @@ export function buildReport(
       ships_unless: false,
       messages: [],
       turn: "owner",
+      ...(offered.offer && { offer: offered.offer }),
     },
   };
 }
@@ -430,7 +502,26 @@ export function normalize(v: unknown): Card | null {
     turn: oneOf(v.turn, ["owner", "agent", "dispatcher"] as const, "owner"),
   };
   if (typeof card.topic !== "string" || !ID_RE.test(card.topic)) delete card.topic;
+  if ("offer" in card) {
+    const offer = readOffer(v.offer);
+    if (offer) card.offer = offer;
+    else delete card.offer;
+  }
   return card;
+}
+
+/** A stored offer, or null when it is not a well-formed one (the card is read without it). */
+function readOffer(v: unknown): Offer | null {
+  if (!isObj(v) || typeof v.title !== "string" || !v.title.trim()) return null;
+  const optional = (x: unknown) => x === undefined || typeof x === "string";
+  if (!optional(v.doc) || !optional(v.brief)) return null;
+  if (v.started !== undefined && !(isObj(v.started) && typeof v.started.at === "string" && typeof v.started.title === "string")) return null;
+  return {
+    title: v.title,
+    ...(typeof v.doc === "string" && { doc: v.doc }),
+    ...(typeof v.brief === "string" && { brief: v.brief }),
+    ...(v.started !== undefined && { started: { at: v.started.at, title: v.started.title } }),
+  };
 }
 
 // ---- the store ----
@@ -833,6 +924,15 @@ export class CardStore {
       if (!eligible(c)) return { refuse: "open" };
       const message: Message = { from: "note", at, text: note };
       return { to: "resolved", card: resolvedAt({ ...c, messages: [...c.messages, message], turn: "owner" }, at) };
+    });
+  }
+
+  /** A card's offer, marked started as `title`, wherever the card is (open, resolved or withdrawn); nothing else on it
+   * changes. Refused (`open`) when the card has no offer or it was started already. */
+  startOffer(id: string, title: string, now = new Date()): ChangeResult {
+    return this.change(id, (c, where) => {
+      if (!c.offer || c.offer.started) return { refuse: "open" };
+      return { card: { ...c, offer: { ...c.offer, started: { at: now.toISOString(), title } } }, to: where };
     });
   }
 

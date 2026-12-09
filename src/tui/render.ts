@@ -3,7 +3,7 @@
 //! on an answer. The queue is the screen: threads are the groups, cards the
 //! lines, and the open card shows everything, wrapped and never cut.
 import { homedir } from "node:os";
-import { closable, currentChoices, headline, seenCloses, withPictures, type Card, type Message } from "../cards";
+import { closable, currentChoices, headline, seenCloses, untakenOffer, withPictures, type Card, type Message, type Offer } from "../cards";
 import type { Activity } from "../model";
 import type { Preset, PresetFile } from "../presets";
 import { carriedPictures, type Shown } from "../proposals";
@@ -280,7 +280,9 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
   // A card opened with pictures and no words is named by them.
   const what = headline(c) || (c.pictures.length ? (c.pictures.length === 1 ? "a picture" : `${c.pictures.length} pictures`) : "");
   left.push([what, { fg: theirs ? palette.faint : palette.fg, bold: sel, bg }]);
-  return row(left, [[ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]], w, bg);
+  // An agent's card that offers a new topic you have not taken yet.
+  const offers: Seg[] = !own && c.origin === "agent" && untakenOffer(c) ? [[OFFER_MARK + "  ", { fg: palette.violet, bg }]] : [];
+  return row(left, [...offers, [ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]], w, bg);
 }
 
 function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): string {
@@ -388,6 +390,32 @@ function foldsLine(e: Extract<Entry, { t: "folds" }>, v: View, w: number, folds:
 
 // ---- the open card ----
 
+/** The mark on a card's row in the list while it offers a new topic you have not taken. */
+export const OFFER_MARK = "+topic";
+
+/** One clean line of an agent's text. */
+const oneLine = (s: string) => printable(s).replace(/\s+/g, " ").trim();
+
+/** The offer's one line in the open card: that it offers a new topic, its title, and its doc's path or its brief's first
+ * words, each cut to fit `inner`; or, once started, "started as TITLE". */
+export function offerSegs(offer: Offer, inner: number): Seg[] {
+  if (offer.started) {
+    const lead = "started as a new topic: ";
+    return [[truncate(lead, inner), { fg: palette.dim }], [truncate(oneLine(offer.started.title), inner - width(lead)), { fg: palette.fg }]];
+  }
+  const lead = "offers a new topic: ";
+  const title = oneLine(offer.title);
+  const [tag, detail] = offer.doc ? ["  doc ", oneLine(offer.doc)] : offer.brief ? ["  ", oneLine(offer.brief)] : ["", ""];
+  const room = Math.max(0, inner - width(lead));
+  // The title first; what is left goes to the doc or the brief, which is dropped when there is no room for some of it.
+  const keep = detail ? Math.min(width(detail), Math.max(12, Math.floor(room / 2))) + width(tag) : 0;
+  const shownTitle = truncate(title, Math.min(room, Math.max(12, room - keep)));
+  const rest = room - width(shownTitle) - width(tag);
+  const segs: Seg[] = [[truncate(lead, inner), { fg: palette.violet, bold: true }], [shownTitle, { fg: palette.fg, bold: true }]];
+  if (detail && rest >= 4) segs.push([tag, { fg: palette.faint }], [truncate(detail, rest), { fg: offer.doc ? palette.cyan : palette.dim }]);
+  return segs;
+}
+
 interface CardRows {
   rows: { segs: Seg[]; hit?: string }[];
   /** Index in `rows` of the input's first row, and the cursor. */
@@ -452,6 +480,11 @@ function drawCardText(out: ReturnType<typeof rowWriter>, c: Card, o: OpenCard, i
       para([[first, { fg: palette.fg, bold: true }]]);
       if (rest.length) drawMarkdown(rest.join("\n"));
     } else para(questionSegs(c.question));
+    // A new topic the agent offers: one line under its text, before its options and the back-and-forth.
+    if (c.offer) {
+      blank();
+      add(offerSegs(c.offer, inner));
+    }
     if (choicesFromCard && choices.options.length) {
       blank();
       optionRows();
@@ -785,6 +818,8 @@ function commandHint(o: OpenCard): string | null {
   if (!command) return null;
   if ("literal" in command) return `Enter sends "${truncate(printable(command.literal.split("\n")[0]), 24)}" to the agent, the first slash taken off · it is not Whistle's /new`;
   const { preset } = newThreadArgs(command.args, o.presets);
+  if (!o.topic && o.card && o.card.origin === "agent" && untakenOffer(o.card))
+    return `Enter proposes the new topic this card offers, on ${preset?.name ?? "no preset"}, your words going with it, for you to confirm · nothing is sent to the agent · ← → on the proposal change the preset`;
   const from = o.topic ? "this topic's last message" : "this card";
   return `Enter proposes a new topic from ${from} on ${preset?.name ?? "no preset"}, for you to confirm · nothing is sent to the agent · ← → on the proposal change the preset`;
 }
@@ -805,14 +840,16 @@ function hintFor(o: OpenCard, options: number): string {
   }
   if (o.threadState === "dispatcher")
     return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
+  // An offer of a new topic not taken yet: Ctrl+T takes it (what is typed goes with it as your words).
+  const offer = o.card.origin === "agent" && untakenOffer(o.card) ? " · Ctrl+T start it as a new topic" : "";
   // A report with nothing typed: Enter closes it as seen, and sends nothing.
   if (seenCloses(o.card) && u.editor.empty && !u.pictures.length)
-    return `Enter seen, close · type to reply${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
-  if (o.threadState === "gone") return "the thread is gone: Enter asks the dispatcher where your answer should go · Ctrl+D close · Esc back to the list";
+    return `Enter seen, close${offer} · type to reply${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
+  if (o.threadState === "gone") return `the thread is gone: Enter asks the dispatcher where your answer should go${offer} · Ctrl+D close · Esc back to the list`;
   const pick = options ? "digit pick · " : "";
   // Ctrl+D is named only where it works: not on a question its thread still waits on.
   const close = closable(o.card, true) ? " · Ctrl+D close, nothing sent" : "";
-  return `${pick}Enter send and resolve · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread${close} · Esc back to the list`;
+  return `${pick}Enter send and resolve${offer} · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread${close} · Esc back to the list`;
 }
 
 /** The open card in its box, at most `maxH` lines; a taller card scrolls inside itself, newest part showing. */

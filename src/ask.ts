@@ -17,7 +17,7 @@
 //!     the card had been resolved); it has no --json.
 import { parseArgs } from "node:util";
 import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
-import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, currentChoices, headline, sameAsker, type Asker, type Card, type Where } from "./cards";
+import { CardStore, MAX_OFFER_BRIEF, MAX_OFFER_TITLE, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, currentChoices, headline, sameAsker, type Asker, type Card, type Where } from "./cards";
 import { TopicStore, topicForCard } from "./topics";
 import { ago } from "./threads";
 
@@ -77,8 +77,19 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
   };
 }
 
+/** The offer's flags in a usage text, the same on ask and report. */
+const offerUsage = `    --offer-topic  offer the user a new topic: its title, in a few words (at most ${MAX_OFFER_TITLE}
+                   characters). When your work turns up something that deserves its own
+                   topic and is not yours to do now, offer it and say why in the card; never
+                   start it yourself. The user starts it with one key, or leaves it.
+    --offer-doc    with --offer-topic: an absolute path to a doc you wrote for whoever
+                   picks it up; Whistle never opens it
+    --offer-brief  with --offer-topic: a few words for that session, at most ${MAX_OFFER_BRIEF}
+                   characters (anything longer goes in the doc)`;
+
 export const askUsage = `whistle ask --kind KIND --question "…" --option "A: …" --option "B: …" --pick A --why "…"
             [--priority low|normal|high] [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
+            [--offer-topic TITLE [--offer-doc /abs/path] [--offer-brief "…"]]
     Files a question for the user and prints its id. KIND is one of:
       look       a taste call: how something looks, sounds or reads
       direction  what to build, scope, a design choice
@@ -95,6 +106,7 @@ export const askUsage = `whistle ask --kind KIND --question "…" --option "A: �
                    else will be built on before the user looks, and that is not a first
                    impression (title screen, logo, store page) or a style other work
                    will copy. Never an approval or a chore. Every other question waits.
+${offerUsage}
 whistle report TEXT|--stdin     tell the user something, with no question in it (see report --help)
 whistle reply ID TEXT|--stdin   answer on a card you filed (see reply --help)
 whistle show ID [--json]        one card, open or closed, with its messages
@@ -112,6 +124,7 @@ whistle reply ID --stdin …      the text from standard input
     --picture      an absolute path to an image; may be repeated`;
 
 export const reportUsage = `whistle report "TEXT" [--priority low|normal|high] [--picture /abs/path]…
+            [--offer-topic TITLE [--offer-doc /abs/path] [--offer-brief "…"]]
 whistle report --stdin …        the text from standard input
     Files a report for the user and prints its id: something the user should know,
     with no question in it. The user reads the inbox, not each thread, so something
@@ -128,6 +141,7 @@ whistle report --stdin …        the text from standard input
     --priority     normal (the default) or low; high when the user asked to be told at
                    once ("get back to me asap") or something the user relies on is broken
     --picture      an absolute path to an image; may be repeated
+${offerUsage}
     A report carries no options, pick, why, blocks or ships-unless: those belong to a
     question, which goes through whistle ask.`;
 
@@ -268,7 +282,7 @@ async function report(argv: string[], io: CliIO, now: () => Date): Promise<numbe
     text = await io.stdin();
   }
   const from = await whoAsked(io.env, io.cwd, io.corgi);
-  const built = buildReport({ text, priority: v.priority, pictures: v.pictures }, from, now());
+  const built = buildReport({ text, priority: v.priority, pictures: v.pictures, offer: v.offer }, from, now());
   if (!built.ok) {
     io.err(`whistle report: ${built.error}\n`);
     return 2;
@@ -333,7 +347,8 @@ function turnWords(c: Card): string {
 function mineLine(i: Card, now: number, topic?: string): string {
   const age = ago(now - Date.parse(i.created));
   const shipped = i.ships_unless ? "  (shipped unless the user objects)" : "";
-  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${headline(i)}${shipped}${topic ? `  · topic: ${topic}` : ""}`;
+  const offer = i.offer ? (i.offer.started ? "  (its offered topic was started)" : "  (offers a new topic)") : "";
+  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${headline(i)}${shipped}${offer}${topic ? `  · topic: ${topic}` : ""}`;
 }
 
 function indent(s: string, pad: string): string {
@@ -355,6 +370,12 @@ function showText(c: Card, where: Where, now: number, topic?: string): string {
   for (const o of c.options) out.push(`  ${c.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);
   if (c.pick) out.push(`    why: ${c.pick.why}`);
   for (const p of c.pictures) out.push(`  picture: ${p}`);
+  if (c.offer) {
+    out.push("", `offers a new topic: ${c.offer.title}`);
+    if (c.offer.doc) out.push(`  doc: ${c.offer.doc}`);
+    if (c.offer.brief) out.push(`  brief: ${indent(c.offer.brief, "    ")}`);
+    out.push(c.offer.started ? `  started as "${c.offer.started.title}" (${c.offer.started.at})` : "  not started yet");
+  }
   const who = { owner: "user", agent: "agent", dispatcher: "dispatcher", note: "note" } as const;
   for (const m of c.messages) {
     out.push("", `${who[m.from] ?? m.from} (${m.at}): ${indent(m.text, "  ")}`);
@@ -383,6 +404,7 @@ function parseAsk(argv: string[]) {
       picture: { type: "string", multiple: true },
       priority: { type: "string" },
       "ships-unless": { type: "boolean" },
+      ...OFFER_OPTIONS,
       help: { type: "boolean", short: "h" },
     },
   });
@@ -399,8 +421,20 @@ function parseAsk(argv: string[]) {
       pictures: values.picture ?? [],
       shipsUnless: !!values["ships-unless"],
       priority: values.priority,
+      offer: offerOf(values),
     },
   };
+}
+
+/** The offer's flags, on ask and report. */
+const OFFER_OPTIONS = {
+  "offer-topic": { type: "string" },
+  "offer-doc": { type: "string" },
+  "offer-brief": { type: "string" },
+} as const;
+
+function offerOf(values: { "offer-topic"?: string; "offer-doc"?: string; "offer-brief"?: string }) {
+  return { title: values["offer-topic"], doc: values["offer-doc"], brief: values["offer-brief"] };
 }
 
 function parseReport(argv: string[]) {
@@ -412,6 +446,7 @@ function parseReport(argv: string[]) {
       stdin: { type: "boolean" },
       priority: { type: "string" },
       picture: { type: "string", multiple: true },
+      ...OFFER_OPTIONS,
       help: { type: "boolean", short: "h" },
       // A question's flags, taken only to be refused in plain words.
       kind: { type: "string" },
@@ -430,6 +465,7 @@ function parseReport(argv: string[]) {
     stdin: !!values.stdin,
     priority: values.priority,
     pictures: values.picture ?? [],
+    offer: offerOf(values),
     refused: QUESTION_FLAGS.filter(f => values[f] !== undefined),
   };
 }

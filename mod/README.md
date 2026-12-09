@@ -17,6 +17,10 @@ the end of a turn that a card which asked for a reply got one.
   after it, and results worth a look (with pictures) are reported, once when it matters, not once per
   step. Priority is normal or low, and high when the user asked to hear at once or something the user
   relies on is broken. A question goes through `whistle_ask`.
+- **Offering a new topic**: `whistle_ask` and `whistle_report` take `offer_topic`, `offer_doc` and
+  `offer_brief`. Their descriptions say when: the agent's work turned up something that deserves its
+  own topic and is not its to do now; it offers it, says why in the card, and never starts it itself.
+  The doc is one the agent wrote for whoever picks the topic up. The user starts it with one key.
 - **`whistle_reply`**: puts the agent's words on a card. A message beginning `[whistle card ID]`
   came from that card, and when its last line asks for a reply it is answered here, on that card. A
   follow-up on the same topic is a reply; a new subject is a new ask.
@@ -56,8 +60,8 @@ with an error that says so.
 
 | Tool | Runs | Input |
 | --- | --- | --- |
-| `whistle_ask` | `whistle ask` | `kind`, `question`; `options` (at most 9), `pick`, `why`, `priority`, `blocks`, `pictures`, `ships_unless` |
-| `whistle_report` | `whistle report --stdin` | `text` (sent on standard input); `priority`, `pictures` |
+| `whistle_ask` | `whistle ask` | `kind`, `question`; `options` (at most 9), `pick`, `why`, `priority`, `blocks`, `pictures`, `ships_unless`, `offer_topic`, `offer_doc`, `offer_brief` |
+| `whistle_report` | `whistle report --stdin` | `text` (sent on standard input); `priority`, `pictures`, `offer_topic`, `offer_doc`, `offer_brief` |
 | `whistle_reply` | `whistle reply ID --stdin` | `id`, `text` (sent on standard input); `options`, `pick`, `why`, `pictures` |
 | `whistle_mine` | `whistle mine` | none |
 | `whistle_withdraw` | `whistle withdraw ID` | `id` |
