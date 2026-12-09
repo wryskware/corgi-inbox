@@ -23,13 +23,19 @@ interface Token {
 // Match protected spans before standalone delimiter runs. Each alternative consumes
 // its input as one token, so punctuation inside code and URLs stays literal.
 const inlineSyntax = [
-  /(?<!`)`(?<code>[^`]+)`(?!`)|`+/,
+  /(?<!`)(?<ticks>`{1,2})(?!`)(?<code>[\s\S]+?)(?<!`)\k<ticks>(?!`)|`+/,
   /(?<image>!?)\[(?<label>[^\[\]\n]+)\]\((?<url>(?:[^\s()]|\([^\s()]*\))+)\)/,
   /(?<bare>\b(?:https?|ftp):\/\/[^\s<>]+)/,
   /<!--[^\n]*?-->|<(?<tag>[a-z][\w-]*)\b[^>\n]*>[^\n]*?<\/\k<tag>\s*>|<\/?[a-z][^>\n]*>/,
   /\\[\*`_~\[\]]|\*+|_+|~+/,
 ].map(pattern => pattern.source).join("|");
 const word = /[\p{L}\p{N}\p{M}\uD800-\uDFFF]/u;
+// A marker opens only at the start of a word and closes only at the end of one. Looser rules eat the
+// stars of a glob (src/*.ts, **/*.test.ts), of a pointer and of arithmetic, and what is shown is then wrong.
+const OPEN_BEFORE = /[\s(\[{"'“‘*_~]/;
+const OPEN_AFTER = /[`(\[{"'“‘*_~<$#@]/;
+const CLOSE_BEFORE = /[.,;:!?)\]}"'”’`*_~%>]/;
+const CLOSE_AFTER = /[\s,;:!?)\]}"'”’*_~\-—…]/;
 
 function inline(text: string, base: Style = {}, question = false): Seg[] {
   const tokens: Token[] = [];
@@ -43,7 +49,9 @@ function inline(text: string, base: Style = {}, question = false): Seg[] {
     if (i > end) tokens.push({ text: text.slice(end, i) });
     end = syntax.lastIndex;
     if (groups.code !== undefined) {
-      tokens.push({ text: groups.code, style: code });
+      // A span fenced by two backticks may hold one; a space on both sides of it is the fence's.
+      const inner = groups.ticks.length === 2 ? groups.code.replace(/^ ([\s\S]*) $/, "$1") : groups.code;
+      tokens.push({ text: inner, style: code });
       continue;
     }
     if (groups.label !== undefined && !groups.image && !question) {
@@ -61,6 +69,11 @@ function inline(text: string, base: Style = {}, question = false): Seg[] {
       tokens.push({ text: text.slice(i, end) });
       continue;
     }
+    if (raw[0] === "\\") {
+      // An escaped marker is the character itself.
+      tokens.push({ text: raw.slice(1) });
+      continue;
+    }
     const ch = raw[0];
     const before = text[i - 1] ?? "";
     const after = text[end] ?? "";
@@ -70,11 +83,14 @@ function inline(text: string, base: Style = {}, question = false): Seg[] {
       tokens.push({ text: raw });
       continue;
     }
+    const canOpen = (!before || OPEN_BEFORE.test(before)) && (word.test(after) || OPEN_AFTER.test(after));
+    const canClose = !!before && (word.test(before) || CLOSE_BEFORE.test(before)) && (!after || CLOSE_AFTER.test(after) || (after === "." && !word.test(text[end + 1] ?? "")));
     let left = raw.length;
-    if (before && !/\s/.test(before)) {
+    if (canClose) {
       // Close inner styles first. A run of three may close italic and bold.
       while (left) {
-        const n = pending.findLastIndex(t => t.text[0] === ch && t.text.length <= left);
+        // A run closes an opener of its own length; only a run of three closes two (italic inside bold).
+        const n = pending.findLastIndex(t => t.text[0] === ch && (t.text.length === left || (left === 3 && t.text.length < 3)));
         if (n < 0) break;
         const opener = pending[n];
         pending.length = n;
@@ -87,7 +103,7 @@ function inline(text: string, base: Style = {}, question = false): Seg[] {
       const count = Math.min(2, left);
       const token = { text: ch.repeat(count) };
       tokens.push(token);
-      if (after && !/\s/.test(after)) {
+      if (canOpen) {
         // A fresh opener of the same kind supersedes an unpaired one, which
         // stays literal. The pending stack has at most five distinct markers.
         const previous = pending.findIndex(t => t.text === token.text);
