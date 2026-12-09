@@ -48,6 +48,9 @@ topic gets worked on, and it can end, be replaced or be joined by another withou
   ask it to make a new topic. use case is: just had a card report back to me and was like 'that sounds
   like another design discussion ill leave for you, but i wrote it in a doc for the new thread'. would be
   really cool if now i could say 'start that as a new topic'". Package 4, SPAWN, below.
+- **An agent may offer a new topic on its own card** (2026-12-09, the same card, answer B): "an agent can
+  offer a new topic on its card (a title, and the doc it wrote as the brief). The card shows the offer and
+  one key starts it, with the same confirm step". Package 5, OFFER, below.
 - **A standalone version that does not need Corgi is a later ticket** (2026-12-09: "i wonder if we even
   really need corgi or could host a standalone version at some point like as its own harness essentially.
   this would be a later ticket though").
@@ -246,12 +249,28 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   opens the other topic.
 - **Plain words** ("start that as a new topic") come with DISPATCH-TOPICS: Ctrl+O in a thread's card asks
   the dispatcher with that card in view, and a new topic is one of the things it proposes.
-- **Asked, not yet answered** (card 20261209-btuve; the planner's pick is yes): an agent may offer a new
-  topic on its own card, a title and the doc it wrote as the brief; the card shows the offer and one key
-  starts it through the same confirm step. If yes it is its own package after this one, since it adds a
-  field to what agents file.
 
-### The words, and the end of the new card to a thread (package 5, TOPIC-WORDS)
+### An agent offers a new topic (package 5, OFFER)
+
+- **What an agent files.** With a card or a report it may offer a new topic: a title, and a brief, which
+  is the path of a doc it wrote, or a few words, or both. On the command line `--offer-topic TITLE` and
+  `--offer-brief PATH_OR_WORDS` on `whistle ask` and `whistle report`; the native tool and `whistle mcp`
+  take the same two fields. The card stores them (`offer: { title, brief? }`); an older tab that rewrites
+  the card may drop them, and then the card is simply a card.
+- **When an agent should.** Its tool text says: when your work turns up something that deserves its own
+  topic and is not yours to do now, offer it and say why in the card; never start it yourself.
+- **What you see.** Under the card's text, one line: that it offers a new topic, the title, and the brief.
+  The hint names the key that takes it. Taking it is SPAWN's confirm step with the title and the brief
+  filled in: ← → change the preset, Enter starts it, Esc drops it.
+- **The new session's brief** is SPAWN's, plus the agent's brief: a path is named as the doc to read
+  first (Whistle does not read the file); words are given as written.
+- **An offer does nothing by itself.** Nothing starts until you take it. The card is answered, marked
+  seen or closed as any card, taken or not; an offer you took says so on the card ("started as TITLE"),
+  and cannot be taken twice.
+- The title and the brief are the agent's text: drawn through the same cleaning as the rest of the card,
+  and passed to the new session as data in the brief, never as a command line.
+
+### The words, and the end of the new card to a thread (package 6, TOPIC-WORDS)
 
 - **Words.** The sort "by thread" is "by topic"; the view "this thread" is "this topic"; `@name` matches
   topic titles; the bottom line says "send to a topic (@name)"; `/filter` and the help say "topic".
@@ -273,11 +292,13 @@ independent pass, and merged to main when it stands on its own.
 3. **TOPIC-CLOSE.** Naming a topic, closing it and its coming back.
 4. **SPAWN.** `/new` inside a card or a topic starts a new topic from it, briefed from the card and linked
    both ways. (The user's request of 2026-12-09, ahead of the rest.)
-5. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
+5. **OFFER.** An agent offers a new topic on its card, a title and a brief; one key takes it through
+   SPAWN's confirm step. (The user's answer B of 2026-12-09.)
+6. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
    the new card to a thread is removed.
-6. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
+7. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
    to the topic and hands it the topic's open cards; `whistle topic` and its native tool.
-7. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
+8. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title, move a card or a session, merge.
 
 Later tickets: two sessions side by side on one topic; a session Whistle runs itself, without Corgi.
