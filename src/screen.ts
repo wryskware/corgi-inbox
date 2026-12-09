@@ -10,7 +10,7 @@
 //!   is never sent again by itself.
 //! - The open card changes only on the owner's key or after a send: cards that
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
-import { composeAnswer, currentChoices, PRIORITIES, type Card, type Priority } from "./cards";
+import { closable, composeAnswer, currentChoices, PRIORITIES, type Card, type Priority } from "./cards";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
@@ -471,10 +471,10 @@ export class Screen {
   private close(id: string, w: World, u: CardUi | null): Effect[] {
     const c = w.card(id);
     if (!c) return [];
-    // A thread's question is answered, not closed: the agent would never hear of it. Its thread being gone is the exception.
-    const own = c.origin === "owner" || c.party === "dispatcher";
-    if (!own && w.known && w.threadOf(c)) {
-      const msg = "Ctrl+D closes your own cards and cards whose thread is gone; answer this one instead";
+    // A question a live thread still waits on is answered, not closed: the agent would never hear of it.
+    // Until the threads are known, none of them counts as gone.
+    if (!closable(c, !w.known || !!w.threadOf(c))) {
+      const msg = "its thread is waiting for an answer: answer it, and Ctrl+D closes it after that";
       if (u) u.note = msg;
       else this.note = msg;
       return [];

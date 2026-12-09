@@ -137,7 +137,7 @@ In the list:
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
 | Ctrl+P | change the selected card's priority (your tag sticks; an agent never changes it) |
-| Ctrl+D | close the selected card, if it is yours or its thread is gone |
+| Ctrl+D | close the selected card; nothing is sent (see below for when it works) |
 | PgUp PgDn | scroll the list |
 | Esc | clear the selection |
 | Ctrl+C | clear the bottom line; quit when it is empty |
@@ -172,8 +172,11 @@ In a card with the dispatcher (one you opened, or one with proposals on it):
 | Ctrl+O | ask again on the escalation model |
 | Esc | cancel a dispatcher call that is running; else back to the list |
 
-In any card: **Ctrl+D** closes it if it is yours or its thread is gone (a live thread's question is
-answered, not closed); **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
+In any card: **Ctrl+D** closes it and sends nothing. It works on a card you opened yourself, a card with
+the dispatcher, a card whose thread is gone, and an agent's card you have already answered. It does not
+work on a question a live thread still waits on: one you have not answered yet, or one where the thread
+has put new choices to you since your last answer. Answer that one instead; the agent would never hear of
+a silent close. The hints name Ctrl+D only where it works; **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
 card; **Ctrl+C** clears the input, then the pick, then quits.
 
 With the mouse: click a row to open it or go to its thread; click an option to pick it; click a picture

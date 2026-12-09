@@ -281,6 +281,25 @@ export function currentChoices(card: Card): { options: CardOption[]; pick: Card[
   return { options: card.options, pick: card.pick };
 }
 
+/** Whether a thread still waits on the owner here: an agent's question that no answer has reached,
+ * or one whose thread put a new set of choices on the card after the last answer. */
+export function awaitsAnswer(card: Card): boolean {
+  if (card.origin !== "agent") return false;
+  let answered = -1;
+  let asked = -1;
+  card.messages.forEach((m, i) => {
+    if (m.from === "owner" && m.reached) answered = i;
+    if (m.from === "agent" && m.options?.length) asked = i;
+  });
+  return answered < 0 || asked > answered;
+}
+
+/** Whether Ctrl+D may close a card, sending nothing: it is the owner's own, it is with the dispatcher,
+ * its thread is gone (`live` false), or no thread waits on an answer there. */
+export function closable(card: Card, live: boolean): boolean {
+  return card.origin === "owner" || card.party === "dispatcher" || !live || !awaitsAnswer(card);
+}
+
 /** The asker a card is handed to: the thread as Corgi shows it now. */
 export function askerOf(t: Thread): Asker {
   return {

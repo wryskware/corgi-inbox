@@ -9,7 +9,7 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { parserFor, transcriptExcerpt, transcriptModel } from "./transcript";
-import { askerOf, cardMessage, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, closable, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
 import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
@@ -496,10 +496,13 @@ export class App {
       return `Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear${s.bottomPictures.length ? " · Backspace on an empty line removes a picture" : ""}`;
     }
     const sel = s.focus.kind === "list" ? s.focus.key : null;
+    const card = sel?.startsWith(CARD) ? this.cards.find(x => CARD + x.id === sel) : undefined;
+    // Ctrl+D is named only where it works: not on a question its thread still waits on.
+    const close = card && closable(card, !this.list || !!threadFor(card, this.threads)) ? " · Ctrl+D close" : "";
     const what = !sel
       ? "↑ ↓ move"
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
-        ? "Enter open · Tab go to its thread · Ctrl+P priority"
+        ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
         : sel.startsWith("thread:")
           ? "Enter go to the thread · type to open a card to it"
           : sel.startsWith("fold:")

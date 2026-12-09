@@ -2,7 +2,7 @@
 //! indigo / violet / cyan / magenta accents, one warm accent for what waits
 //! on an answer. The queue is the screen: threads are the groups, cards the
 //! lines, and the open card shows everything, wrapped and never cut.
-import { currentChoices, withPictures, type Card, type Message } from "../cards";
+import { closable, currentChoices, withPictures, type Card, type Message } from "../cards";
 import type { Preset, PresetFile } from "../presets";
 import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
@@ -496,7 +496,9 @@ function hintFor(o: OpenCard, options: number): string {
     return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
   if (o.threadState === "gone") return "the thread is gone: Enter asks the dispatcher where your answer should go · Ctrl+D close · Esc back to the list";
   const pick = options ? "digit pick · " : "";
-  return `${pick}Enter send and resolve · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread · Esc back to the list`;
+  // Ctrl+D is named only where it works: not on a question its thread still waits on.
+  const close = closable(o.card, true) ? " · Ctrl+D close, nothing sent" : "";
+  return `${pick}Enter send and resolve · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread${close} · Esc back to the list`;
 }
 
 /** The open card in its box, at most `maxH` lines; a taller card scrolls inside itself, newest part showing. */
