@@ -174,15 +174,12 @@ export class TopicStore {
         break;
       } catch (e: any) {
         if (e.code !== "EEXIST") throw e;
-        try {
-          if (Date.now() - statSync(path).mtimeMs > 10_000) {
-            unlinkSync(path);
-            continue;
-          }
-        } catch (err: any) { if (err.code !== "ENOENT") throw err; }
+        const dead = this.dead(path);
+        if (dead === null) continue; // gone in the meantime: try at once
+        if (dead) this.bury(path);
         const remaining = end - performance.now();
         if (remaining <= 0) throw Error("topic store is busy");
-        Bun.sleepSync(Math.min(25, remaining));
+        Bun.sleepSync(Math.min(dead ? 2 : 25, remaining));
       }
     }
     try { return work(); }
@@ -191,6 +188,38 @@ export class TopicStore {
         // A paused writer may have outlived its lock.
         if (statSync(path, { throwIfNoEntry: false })?.ino === fstatSync(fd).ino) unlinkSync(path);
       } finally { closeSync(fd); }
+    }
+  }
+
+  /** Whether the lock is older than 10 seconds, which no change takes; null when it is not there. */
+  private dead(path: string): boolean | null {
+    const st = statSync(path, { throwIfNoEntry: false });
+    return st ? Date.now() - st.mtimeMs > 10_000 : null;
+  }
+
+  /** Removes a dead lock. One process at a time may do it, and it looks at the lock again once it is
+   * the one: two processes that each check and then remove can otherwise take a live lock away. */
+  private bury(path: string) {
+    const guard = path + ".takeover";
+    let fd: number;
+    try {
+      fd = openSync(guard, "wx", 0o600);
+    } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+      // Someone else is burying it, which takes two calls. A guard left by a crash is cleared after a minute.
+      const st = statSync(guard, { throwIfNoEntry: false });
+      if (st && Date.now() - st.mtimeMs > 60_000) {
+        try { unlinkSync(guard); } catch {}
+      }
+      return;
+    }
+    try {
+      if (this.dead(path)) unlinkSync(path);
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    } finally {
+      closeSync(fd);
+      try { unlinkSync(guard); } catch {}
     }
   }
 
