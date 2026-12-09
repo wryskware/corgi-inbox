@@ -479,7 +479,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     return { rows, cursor };
   }
   if (u.note) para([[u.note, { fg: palette.violet }]]);
-  para([[hintFor(o, choices.options.length), { fg: palette.dim }]]);
+  para([[hintFor(o, choices.options.length) + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
   return { rows, cursor };
 }
 

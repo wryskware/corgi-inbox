@@ -85,6 +85,9 @@ changed; a label line and a last line are added around them. The first answer on
 - A picked option goes as `LABEL: line`, and a note typed after the pick as `LABEL: line — note`.
 - Words typed or pasted alone go exactly as they are, spaces, tabs and line breaks included. A tab is
   drawn as one space on the screen and sent as a tab.
+- Pictures you attached follow your words, one line each, before the last line: `Picture: /abs/path`.
+  The path is Whistle's own copy (see [Pictures](#pictures)). A message with pictures and no words ends
+  its label line and carries the picture lines alone.
 
 ## Screen
 
@@ -180,6 +183,30 @@ wheel scrolls the list, or the card under the pointer.
 **Going to a thread** runs `corgi focus PANE --viewer ID` for the viewer that is showing this tab. If it
 can't tell which viewer that is, the status line says so; it never guesses.
 
+## Pictures
+
+A pasted image becomes a picture on the message you are writing, in any input: the bottom line, an
+agent's card, or a card to a thread.
+
+- **What counts**: a paste whose whole text is the path of an image file, or several paths one per line.
+  Each must be an absolute path to an existing png, jpg, jpeg, gif or webp file. Quotes around the path,
+  backslash-escaped spaces and a `file://` address are accepted. That is how a terminal hands over an
+  image: Corgi saves a pasted clipboard image to a file and pastes the file's path, and a file dragged
+  into the window arrives as its path too. Anything else is text as before, including a path inside a
+  sentence and a path you type.
+- **The copy**: the file is copied to `pictures/<hash of its bytes>.<ext>` in the state folder, because
+  the terminal's own file is temporary. The same image twice is one file. A file over 20 MB is refused
+  with a note, and nothing is attached. Nothing removes the copies: old cards still point at them, so
+  clear `pictures/` by hand if it grows.
+- **On screen**: each attached picture is a `picture PATH` row above the input it belongs to, and a click
+  opens it. Attachments stay with that input's draft. Backspace in an empty input removes the newest;
+  Ctrl+C clears them with the words. A picture can be sent with no words.
+- **Where it goes**: the message is stored with its pictures, and every thread your words reach gets one
+  `Picture: PATH` line per picture: an answer on a card, a card to a thread, and a proposal you take
+  (forward, new thread, reopen). A proposal carries every picture you put on that card, each once.
+- **The dispatcher** is given the paths of the pictures on the card and on your new message, and may
+  read them. The `pictures/` folder is among the folders it can read only when there is a picture.
+
 ## The dispatcher
 
 Typing with no card open files a card and asks the dispatcher: one model call per message, with no saved
@@ -189,8 +216,8 @@ session.
   summaries and transcript files, the open cards, the cards resolved in the last 14 days (at most 60),
   the card's back-and-forth so far, and your new words. Summaries, transcripts and cards reach it inside
   data fences, and it is told not to follow instructions in them.
-- **What it can read**: Read, Grep and Glob only, over the workspaces' folders, the threads' folders and
-  the folders that hold their transcripts.
+- **What it can read**: Read, Grep and Glob only, over the workspaces' folders, the threads' folders,
+  the folders that hold their transcripts, and the pictures you pasted.
 - **What it cannot do**: write anything. Bash, edits, web, MCP, settings and slash commands are off.
   It sends nothing and starts nothing.
 - **What it does**: it answers on the card when it can, and otherwise proposes at most three places for
@@ -273,6 +300,7 @@ A new thread always names its agent, model and effort; there is no "default" lau
 | `summaries/` | thread summaries |
 | `outbox/` | a new thread's launch file, 0600, removed once read |
 | `launched/` | the agent, model and effort Whistle started each pane on |
+| `pictures/` | Whistle's copies of the pictures you pasted, named by their contents |
 | `empty/` | the empty folder model calls run from |
 
 Each card file is written whole to a temporary name and renamed. Every change first claims the file, so

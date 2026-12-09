@@ -490,7 +490,7 @@ export class App {
     if (!s.bottom.empty || s.bottomPictures.length) {
       const at = atMatches(s.bottom.text, this.threads);
       if (at) return "Enter open a card to the highlighted thread · ↑ ↓ choose · nothing is sent yet · Ctrl+C clear";
-      return "Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear";
+      return `Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear${s.bottomPictures.length ? " · Backspace on an empty line removes a picture" : ""}`;
     }
     const sel = s.focus.kind === "list" ? s.focus.key : null;
     const what = !sel

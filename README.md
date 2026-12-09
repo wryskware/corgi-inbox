@@ -45,6 +45,12 @@ without your key.
 To skip the dispatcher, start with `@` and a few letters of a thread's title. That opens a card straight
 to that thread, with no model call.
 
+### Pictures go with your words
+
+Paste a screenshot into any input and it is attached to what you are writing. Whistle keeps its own copy,
+shows it above the input, lets the dispatcher look at it, and gives its path to whichever thread your
+words go to. Backspace in an empty input takes the newest one off again.
+
 ### New threads name their model
 
 A new thread is started on a **preset**: an agent, a model and an effort, such as "Opus high" or

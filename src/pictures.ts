@@ -55,12 +55,14 @@ export function pastedPictures(text: string): string[] | null {
   return out;
 }
 
+const tooBig = `that picture is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; nothing was attached`;
+
 /** Copies a picture to `STATE/pictures/<first 32 hex of its sha256>.<ext>`; the same bytes are one file. */
 export function keepPicture(state: string, src: string): { ok: true; path: string } | { ok: false; error: string } {
   try {
-    if (statSync(src).size > MAX_PICTURE_BYTES) return { ok: false, error: `that picture is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; nothing was attached` };
+    if (statSync(src).size > MAX_PICTURE_BYTES) return { ok: false, error: tooBig };
     const bytes = readFileSync(src);
-    if (bytes.length > MAX_PICTURE_BYTES) return { ok: false, error: `that picture is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; nothing was attached` };
+    if (bytes.length > MAX_PICTURE_BYTES) return { ok: false, error: tooBig };
     const dir = picturesDir(state);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, `${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}.${extname(src).slice(1).toLowerCase()}`);
@@ -80,6 +82,12 @@ export function keepPicture(state: string, src: string): { ok: true; path: strin
 export function attachPaste(state: string, text: string): { pictures: string[] } | { error: string } | null {
   const srcs = pastedPictures(text);
   if (!srcs) return null;
+  // Sizes first, so a refused paste leaves no copy behind that no message points at.
+  for (const s of srcs) {
+    try {
+      if (statSync(s).size > MAX_PICTURE_BYTES) return { error: tooBig };
+    } catch {}
+  }
   const pictures: string[] = [];
   for (const s of srcs) {
     const r = keepPicture(state, s);

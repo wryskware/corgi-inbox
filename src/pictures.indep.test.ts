@@ -135,5 +135,17 @@ describe("a file over 20 MB is refused", () => {
     const r = attachPaste(state, `${small}\n${big}`);
     expect(r && "error" in r).toBe(true);
     expect(r && "pictures" in r).toBe(false);
+    // Nothing is copied either: the small one is not left behind as a file no message points at.
+    expect(kept(state)).toEqual([]);
+  });
+
+  test("the order of the lines does not matter: big first, small second, still nothing copied", () => {
+    const d = dir(), state = dir();
+    const small = file(d, "small.png", "tiny");
+    const big = file(d, "huge.webp", "");
+    truncateSync(big, 21 * 1024 * 1024);
+    const r = attachPaste(state, `${big}\n${small}`);
+    expect(r && "error" in r).toBe(true);
+    expect(kept(state)).toEqual([]);
   });
 });
