@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { App } from "../src/app";
 import { CardStore, type Asker, type NewCard } from "../src/cards";
 import type { CorgiRunner, RunResult, WatchSummary } from "../src/corgi";
+import { writePins } from "../src/pins";
 import { BUILTIN } from "../src/presets";
 import type { Summary } from "../src/summaries";
 import { palette, render, width, type Frame } from "../src/tui/render";
@@ -117,6 +118,15 @@ function seed(store: CardStore) {
     }),
   ).id;
   id.chore = store.file(base({ created: ago(150), from: asker(14), kind: "chore", question: "Sign in to the image host's dashboard and raise the upload limit to 50 MB (it needs your login)" })).id;
+  id.report = store.file(
+    base({
+      created: ago(31),
+      from: asker(14),
+      kind: "report",
+      question: "The catalogue is converted: 4,812 photos, and product pages load 38% lighter.\nThree photos failed to convert; they are listed in convert-failures.txt.",
+      pictures: ["/work/storefront/reports/page-weight.png"],
+    }),
+  ).id;
   id.low = store.file(base({ created: ago(200), from: asker(22), kind: "look", priority: "low", question: "Should the order-shipped notification say \"On its way!\" or \"Your order has shipped\"?", options: [{ label: "A", line: "On its way!" }, { label: "B", line: "Your order has shipped" }], pick: { label: "A", why: "it fits on one line of a lock screen" } })).id;
   store.file(base({ created: ago(260), from: asker(14), kind: "look", question: "Product thumbnails now have 8 px corners, to match the cards", options: [{ label: "8", line: "8 px corners" }, { label: "4", line: "the old 4 px" }], pick: { label: "8", why: "matches the cards" }, ships_unless: true }));
   store.file(base({ created: ago(320), from: asker(11), kind: "look", question: "The pay button reads \"Pay now\" and not \"Complete purchase\"", options: [{ label: "Pay now", line: "" }, { label: "Complete purchase", line: "" }], pick: { label: "Pay now", why: "shorter, and it tested the same" }, ships_unless: true }));
@@ -166,6 +176,9 @@ function tab(columns: number, rows: number) {
   const ids = seed(store);
   mkdirSync(join(state, "launched"), { recursive: true });
   for (const t of THREADS) writeFileSync(join(state, "launched", `pane-${t.pane}.json`), JSON.stringify({ pane: t.pane, agent: "claude", model: t.on[0], effort: t.on[1], at: ago(600) }));
+  // One pinned thread: asleep, with no card, and still one key away.
+  const pinned = THREADS.find(t => t.title === "Tablet layout")!;
+  writePins(state, [{ session: `claude:s-${pinned.pane}`, key: `pane:${pinned.pane}`, title: pinned.title, seen: NOW }]);
   const list = JSON.stringify({
     ok: true,
     result: {
@@ -375,7 +388,7 @@ const openOn = async (t: ReturnType<typeof tab>, id: string) => {
   await t.keys(ENTER);
 };
 
-await shot("queue", 112, 46, async t => {
+await shot("queue", 112, 50, async t => {
   await openOn(t, t.ids.look);
 });
 await shot("conversation", 112, 34, async t => {
@@ -384,7 +397,7 @@ await shot("conversation", 112, 34, async t => {
 await shot("dispatcher", 112, 34, async t => {
   await openOn(t, t.ids.asked);
 });
-await shot("list", 112, 24, async t => {
+await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);
   await t.keys(CTRL_R); // the next sort
 });
