@@ -10,7 +10,7 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
-import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, withPictures, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, withPictures, type Asker, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
 import { cleanTitle, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
 import { inView, nextCard } from "./order";
 import { attachPaste } from "./pictures";
@@ -20,7 +20,8 @@ import { readRestartDrafts, restartTab, type Exec } from "./restart";
 import { activeProposals, carriedPictures, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, DRAFT, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
-import { topicHistory, type HistoryLine } from "./topic_view";
+import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
+import { cardBrief, cardFirstLine, spawnTitle, topicBrief } from "./spawn";
 import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
 import { Pins } from "./pins";
 import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
@@ -383,8 +384,37 @@ export class App {
     if (this.closed || read !== this.historyRead || this.screen.focus !== focus) return;
     const q = this.queue();
     const topic = q.topicAt(this.screen.openKey!)!;
-    this.history = { focus, lines: topicHistory(cards.filter(c => q.topicKeyOf(c) === topic.key), topic.topic) };
+    const own = cards.filter(c => q.topicKeyOf(c) === topic.key);
+    this.history = { focus, lines: topicHistory(own, topic.topic, this.topicLinks(topic, [...own, ...topic.cards], cards, q)) };
     this.draw();
+  }
+
+  /** The topics this one was started from and started, read from the topic files: the link is stored once, in the
+   * file of the topic that was started. `cards`: this topic's own; `archived`: every closed card, to find a card a
+   * link names. */
+  private topicLinks(content: TopicContent, cards: Card[], archived: Card[], q: Queue): TopicLink[] {
+    const links: TopicLink[] = [];
+    const titled = (t: Topic) => topicTitle(t, this.leads.get(t.id));
+    const self = content.topic;
+    const from = self?.from;
+    if (self && from) {
+      let other = from.topic ? this.topics.find(t => t.id === from.topic) : undefined;
+      let key = other && "topic:" + other.id, title = other && titled(other);
+      if (!other && from.card) {
+        // Only the card is named: the topic the card is in now.
+        const card = this.cards.find(c => c.id === from.card) ?? archived.find(c => c.id === from.card);
+        const there = card && q.topicAt(q.topicKeyOf(card));
+        if (there && there.key !== content.key) [key, title] = [there.key, there.title];
+      }
+      links.push({ side: "from", id: self.id, at: self.created, title: title ?? (from.topic ? "a topic that cannot be found" : "a card that cannot be found"), ...(key && { open: key }) });
+    }
+    const ids = new Set(cards.map(c => c.id));
+    for (const t of this.topics) {
+      if (t.id === self?.id || !t.from) continue;
+      if ((self && t.from.topic === self.id) || (t.from.card && ids.has(t.from.card)))
+        links.push({ side: "to", id: t.id, at: t.created, title: titled(t), open: "topic:" + t.id });
+    }
+    return links;
   }
 
   /** Check on opening a draft, on thread updates, and on the one-second tick. */
@@ -733,6 +763,8 @@ export class App {
           const state = c.party === "dispatcher" || !c.from ? "dispatcher" : !this.list ? "unknown" : t ? "live" : "gone";
           open = this.openCard(key, c, t, state, ui, now, "");
           open.fromTopic = !!s.parentTopic;
+          const back = s.focus.kind === "card" ? s.focus.back : undefined;
+          if (back) open.back = back.kind === "topic" ? "topic" : "card";
         }
       }
     }
@@ -994,6 +1026,8 @@ export class App {
 
   private async apply(e: Effect): Promise<void> {
     switch (e.type) {
+      case "spawn":
+        return this.spawnTopic(e.source, e.args, e.pictures ?? []);
       case "command": {
         const original = this.screen.bottom.text;
         this.screen.bottom.clear();
@@ -1128,8 +1162,14 @@ export class App {
   }
 
   private finish(key: string, outcome: Outcome, next: string | null) {
+    const focus = this.screen.focus;
     this.screen.done(key, outcome, next);
     this.screen.reconcile(this.world());
+    // Back on a topic (after a new topic's start): its history and last message are read again.
+    if (this.screen.focus !== focus) {
+      void this.refreshHistory();
+      void this.refreshThreadMessage();
+    }
     if (this.restartAfterSend && !this.screen.anySending()) {
       this.restartAfterSend = false;
       try { this.restart(); }
@@ -1272,17 +1312,20 @@ export class App {
       const ws = this.workspaces().find(w => w.id === p.workspace.id);
       const where: WorkspaceInfo = { id: p.workspace.id, name: ws?.name ?? p.workspace.name, cwd: p.workspace.cwd || ws?.cwd || "" };
       if (!where.cwd) return this.finish(key, fail("NoFolder", `workspace ${where.name} is not known now; nothing was started`), null);
+      // A new topic from a card or a topic: the new pane makes its file, titled and linked, before it becomes the agent.
+      const topic = p.topic ? { title: p.topic.title, from: p.topic.from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset } : undefined;
       let outcome: Outcome;
       try {
-        outcome = await startNewThread(this.d.corgi, where, withPictures(p.text, pictures), preset, { exe: this.d.exe, outbox: this.d.outbox });
+        outcome = await startNewThread(this.d.corgi, where, withPictures(p.text, pictures), preset, { exe: this.d.exe, outbox: this.d.outbox }, topic);
       } catch (err) {
         outcome = fail("StartFailed", String((err as Error).message), true);
       }
       if (!outcome.ok) return this.finish(key, outcome, null);
-      this.d.cards.note(id, `started a new thread in ${where.name} (${where.cwd}) on ${preset.name}: ${preset.model}, effort ${preset.effort}`);
+      const what = topic ? `the new topic "${topic.title}"` : "a new thread";
+      this.d.cards.note(id, `started ${what} in ${where.name} (${where.cwd}) on ${preset.name}: ${preset.model}, effort ${preset.effort}`);
       this.rememberClose(this.d.cards.resolve(id));
       this.loadCards();
-      return this.finish(key, { ok: true, reply: `started a thread in ${where.name} on ${preset.name}` }, this.nextAfter(null));
+      return this.finish(key, { ok: true, reply: topic ? `started the topic "${topic.title}" on ${preset.name}` : `started a thread in ${where.name} on ${preset.name}` }, this.nextAfter(null));
     }
     // reopen: the words go to the resolved card's thread, and the card opens again with them on it.
     const found = this.d.cards.find(p.card);
@@ -1403,6 +1446,72 @@ export class App {
     s.bottomPictures = [];
     this.loadCards();
     s.openCard(card.id);
+  }
+
+  /** `/new [PRESET] [WORDS]` typed in a card or an open topic (`source`): a new card of yours with one proposal to start
+   * a new topic from it, briefed by Whistle, in the source's workspace and folder, opened at once. Nothing is sent
+   * to the source's agent, its card is not changed, and nothing starts before Enter on the proposal. */
+  private spawnTopic(source: string, args: string, pictures: string[]) {
+    const s = this.screen;
+    const back = s.focus;
+    const say = (why: string) => {
+      s.ui(source).note = why + "; nothing was started";
+      this.draw();
+    };
+    if (s.openKey !== source) return;
+    const { words, preset } = newThreadArgs(args, this.presets);
+    const now = new Date(this.now());
+    const q = this.queue();
+    // It starts in the source session's workspace and folder: without them, nothing is made.
+    const where = (a: Asker) => (a.workspace && a.cwd ? null : "its session has no workspace or folder that Whistle knows");
+    let session: Asker, title: string, brief: string, place: string;
+    let from: { topic?: string; card?: string };
+    if (source.startsWith(CARD)) {
+      const card = this.cards.find(c => CARD + c.id === source);
+      if (!card?.from) return say("that card is no longer open");
+      const live = this.list ? threadFor(card, this.threads) : null;
+      session = live ? { ...askerOf(live), cwd: live.cwd || card.from.cwd, workspace: askerOf(live).workspace ?? card.from.workspace } : card.from;
+      const missing = where(session);
+      if (missing) return say(missing);
+      const content = q.topicAt(q.topicKeyOf(card));
+      // The source's topic is named in the link; a session with no topic file gets one first.
+      const topicId = content?.topic?.id ?? this.topicStore.filingId(card.from, now);
+      const topicName = content?.title || card.from.title || "";
+      from = { ...(topicId && { topic: topicId }), card: card.id };
+      title = spawnTitle(words, cardFirstLine(card));
+      brief = cardBrief(card, { topic: { title: topicName, id: topicId }, session, words });
+      place = cardFirstLine(card);
+    } else {
+      const content = q.topicAt(source);
+      const lead = content?.lead;
+      if (!content || !lead) return say("no session is on this topic");
+      session = askerOf(lead);
+      const missing = where(session);
+      if (missing) return say(missing);
+      const topicId = content.topic?.id ?? this.topicStore.filingId(session, now);
+      from = topicId ? { topic: topicId } : {};
+      const read = this.threadMessage?.focus === s.focus ? this.threadMessage.message : null;
+      title = spawnTitle(words, "from " + content.title);
+      brief = topicBrief({ topic: { title: content.title, id: topicId }, session, words }, read ? read.text : null, this.summary(lead)?.about ?? null);
+      place = content.title;
+    }
+    const ws = session.workspace!;
+    const proposal: StoredProposal = { kind: "new_thread", workspace: ws.id, workspace_name: ws.name, cwd: session.cwd,
+      preset, text: brief, verbatim: true, reason: "", topic: { title, from } };
+    const question = `new topic from "${cleanTitle(place)}"` + (words.trim() ? `: ${words}` : "");
+    let card: Card;
+    try {
+      card = this.fileOwnerCard(question, pictures, [{ at: now.toISOString(), from: "dispatcher", text: "", proposals: [proposal] }]);
+    } catch (e) {
+      return say(`could not file the proposal: ${(e as Error).message}`);
+    }
+    const u = s.ui(source);
+    u.editor.clear();
+    u.pictures = [];
+    u.note = "";
+    this.loadCards();
+    s.openProposal(card.id, back);
+    this.draw();
   }
 
   chooseModel(args: string) {
