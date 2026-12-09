@@ -294,6 +294,19 @@ export class TopicStore {
     }, waitMs);
   }
 
+  /** A topic started from a card is made before its agent has a session id, so it knows its session by the
+   * pane alone. The tab gives that session its identity when it first sees it, so that a later session in a
+   * reused pane is not taken for it. Nothing else changes: seeing a session is not a filing, and a closed
+   * topic stays closed. A session already on a topic by its id is not this pane's new one, and is left alone. */
+  identify(id: string, asker: Asker, waitMs?: number): Topic {
+    return this.change(id, t => {
+      if (!asker.session || asker.pane === null) return;
+      if (this.list().some(other => other.sessions.some(s => s.session === asker.session))) return;
+      const session = t.sessions.find(s => !s.left && !s.session && s.pane === asker.pane);
+      if (session) complete(session, asker);
+    }, waitMs);
+  }
+
   /** Filing and handoff are best effort. The caller can always write the card. */
   filingId(asker: Asker, now = new Date()): string | undefined {
     try { return this.ensureFor(asker, asker.title?.trim() || basename(asker.cwd) || asker.cwd, now).id; }

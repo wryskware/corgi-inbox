@@ -261,3 +261,28 @@ test("a topic file with a malformed link is still a topic, without the link; one
     cleanup(state);
   }
 });
+
+test("a topic started from a card learns its session when the tab next reloads, while the start is fresh", async () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const h = harness({ now: () => now, threads: [{ pane: 7, title: "Lake drawdown" }, { pane: 8, title: "Weekly check-in" }, { pane: 9, title: "Search index" }] });
+  const store = new TopicStore(h.state);
+  const launch: Launch = { agent: "claude", args: [], prompt: "x", topic: { title: "Parser design", from: {}, workspace: { id: 1, name: "main" }, cwd: "/w/main" } };
+  // Started a minute ago in pane 7: the session seen there is its own.
+  const fresh = makeLaunchTopic(h.state, launch, 7, new Date(now - 60_000))!;
+  // Started an hour ago in pane 8 and never seen: the pane may be another session's by now.
+  const old = makeLaunchTopic(h.state, launch, 8, new Date(now - 3_600_000))!;
+  // Pane 9's session is on a topic of its own already: a fresh pane-only entry there is not it.
+  const known = store.ensureFor(h.asker(9), "Search index", new Date(now - 7_200_000));
+  const other = makeLaunchTopic(h.state, launch, 9, new Date(now - 30_000))!;
+  await h.ready();
+  h.app.loadCards();
+  expect(store.get(fresh.id)?.sessions).toMatchObject([{ pane: 7, session: "s-7", provider: "claude" }]);
+  expect(store.get(old.id)?.sessions).toMatchObject([{ pane: 8, session: null }]);
+  expect(store.get(other.id)?.sessions).toMatchObject([{ pane: 9, session: null }]);
+  expect(store.get(known.id)?.sessions).toMatchObject([{ pane: 9, session: "s-9" }]);
+  // Seeing a session is not a filing: nothing was closed or reopened, and the title is still automatic
+  // (so the session's own title has taken over, as for any topic you have not named).
+  expect(store.get(fresh.id)).toMatchObject({ title: "Lake drawdown", title_by: "auto" });
+  expect(store.get(fresh.id)?.closed_at).toBeUndefined();
+  expect(store.get(fresh.id)?.reopened_at).toBeUndefined();
+});

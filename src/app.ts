@@ -70,6 +70,8 @@ const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "pri
 /** The last message of the thread whose unfiled card is open, for that one opening. */
 /** One close /reopen can undo: cards (one, or a /seen batch), or a topic as it was closed. */
 type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
+/** How long after a topic was started from a card the tab still takes the session in its pane for its own. */
+const IDENTIFY_WITHIN_MS = 15 * 60_000;
 /** How many closes /reopen can go back through. */
 const UNDO_DEPTH = 50;
 
@@ -629,6 +631,17 @@ export class App {
   private refreshTopicLeads(persist = false) {
     this.leads = topicLeads(this.topics, this.threads, [...this.cards, ...this.archived]);
     if (!persist || !this.list) return; // Wait for session identities before persisting a pane's title.
+    // A topic started from a card knows its session by the pane alone until the session is seen: it gets its
+    // identity here, while the start is fresh. An old entry is left alone: its pane may be another session's now.
+    const now = this.now();
+    for (const t of this.threads) {
+      if (!t.session || t.pane === null) continue;
+      const i = this.topics.findIndex(topic => topic.sessions.some(s =>
+        !s.left && !s.session && s.pane === t.pane && now - Date.parse(s.joined) < IDENTIFY_WITHIN_MS));
+      if (i < 0) continue;
+      // No wait in the tab: a busy store is tried again with the next reload.
+      try { this.topics[i] = this.topicStore.identify(this.topics[i].id, askerOf(t), 0); } catch {}
+    }
     for (const [index, topic] of this.topics.entries()) {
       const title = cleanTitle(this.leads.get(topic.id)?.title ?? "");
       if (title && !topic.closed_at && topic.title_by === "auto" && title !== topic.title) {
