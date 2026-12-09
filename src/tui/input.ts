@@ -33,7 +33,8 @@ export type KeyName =
 
 /** `paste`: the text came as one bracketed paste (a pasted picture arrives as its path). */
 export type Key = { text: string; paste?: true } | { name: KeyName };
-export type Mouse = { mouse: "press" | "wheel-up" | "wheel-down"; x: number; y: number; button: number };
+/** The left button's press, its moves while held (`drag`, with button-motion reporting on) and its release; the wheel. */
+export type Mouse = { mouse: "press" | "drag" | "release" | "wheel-up" | "wheel-down"; x: number; y: number; button: number };
 export type Event = Key | Mouse;
 
 const csi: Record<string, KeyName> = {
@@ -126,7 +127,9 @@ export class InputParser {
           if (b === 64) out.push({ mouse: "wheel-up", x, y, button: b });
           else if (b === 65) out.push({ mouse: "wheel-down", x, y, button: b });
           else if ((b & 3) === 0 && b < 32) out.push({ mouse: "press", x, y, button: b });
-        }
+          // Motion with the left button held: bit 32 set, no wheel or extra-button bits.
+          else if ((b & 3) === 0 && b >= 32 && b < 64) out.push({ mouse: "drag", x, y, button: b });
+        } else if ((b & 3) === 0 && b < 32) out.push({ mouse: "release", x, y, button: b });
         s = s.slice(mouse[0].length);
         continue;
       }

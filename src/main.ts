@@ -15,6 +15,7 @@ import { fakeModel } from "./fake_model";
 import { CARD_COMMANDS, runCardCommand } from "./ask";
 import { CardStore } from "./cards";
 import { clipboardPictures } from "./clipboard";
+import { copier } from "./copy";
 import { migrate, migrateText, migrateUsage } from "./migrate";
 
 function model(): ModelFn {
@@ -131,6 +132,7 @@ async function main(argv: string[]) {
     stdin: process.stdin,
     stdout: process.stdout,
     clipboard: state => clipboardPictures(state),
+    copy: copier({ out: process.stdout }),
   });
   process.on("uncaughtException", e => {
     app?.quit(1);

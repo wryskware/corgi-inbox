@@ -24,6 +24,8 @@ export const palette = {
   magenta: [255, 79, 216],
   warm: [255, 180, 84],
   selBg: [32, 27, 62],
+  /** The mouse selection's background, painted over whatever is drawn. */
+  select: [74, 66, 150],
 } as const;
 
 const fgc = (c: Rgb) => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
@@ -115,6 +117,8 @@ export interface Frame {
   scroll: number;
   /** The rows the open card takes on screen, for the wheel. */
   card: { y0: number; y1: number } | null;
+  /** The open card's text area (its rows between the borders and the columns inside its margins), for a mouse selection. */
+  cardText?: { y0: number; y1: number; x0: number; x1: number } | null;
 }
 
 /** "claude-sonnet-5-5", "medium" → "Sonnet med". */
@@ -143,6 +147,8 @@ interface BodyLine {
   hits?: Hit[];
   /** The cursor, when this line holds it. */
   cursorX?: number;
+  /** The open card's text columns on this line, `[x0, x1)`, for a mouse selection. */
+  inner?: [number, number];
 }
 
 const ageOf = (now: number, iso: string) => {
@@ -524,18 +530,19 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
   const out: BodyLine[] = [];
   const key = o.key;
   out.push({ text: line([[" ┌" + "─".repeat(Math.max(0, w - 3)) + "┐", { fg: border }]], w), key });
-  const framed = (segs: Seg[], hit?: string, cursorX?: number) => {
+  const framed = (segs: Seg[], hit?: string, cursorX?: number, text = true) => {
     const body = line(segs, inner);
     out.push({
       text: line([[" │ ", { fg: border }]], 3).replace(/\x1b\[0m$/, "") + body.replace(/\x1b\[0m$/, "") + line([[" │", { fg: border }]], 2),
       key,
       hits: hit ? [{ x0: 0, x1: w, key: hit }] : [{ x0: 0, x1: w, key: `in:${key}` }],
       cursorX: cursorX === undefined ? undefined : 3 + cursorX,
+      ...(text ? { inner: [3, 3 + inner] as [number, number] } : {}),
     });
   };
-  if (above) framed([[`↑ ${start} more line${start === 1 ? "" : "s"} above · PgUp`, { fg: palette.faint }]]);
+  if (above) framed([[`↑ ${start} more line${start === 1 ? "" : "s"} above · PgUp`, { fg: palette.faint }]], undefined, undefined, false);
   for (let i = start; i < end; i++) framed(rows[i].segs, rows[i].hit, cursor && cursor.row === i ? cursor.x : undefined);
-  if (below) framed([[`↓ ${rows.length - end} more below · PgDn`, { fg: palette.faint }]]);
+  if (below) framed([[`↓ ${rows.length - end} more below · PgDn`, { fg: palette.faint }]], undefined, undefined, false);
   out.push({ text: line([[" └" + "─".repeat(Math.max(0, w - 3)) + "┘", { fg: border }]], w), key });
   return out;
 }
@@ -723,6 +730,7 @@ export function render(v: View, w: number, h: number): Frame {
   }
   scroll = Math.max(0, Math.min(scroll, Math.max(0, body.length - room)));
   let cardRange: Frame["card"] = null;
+  let cardText = null as Frame["cardText"];
   for (let i = 0; i < room; i++) {
     const l = body[scroll + i];
     const y = lines.length;
@@ -731,6 +739,7 @@ export function render(v: View, w: number, h: number): Frame {
       else if (l.key) hits.set(y, [{ x0: 0, x1: w, key: l.key }]);
       if (l.cursorX !== undefined) cursor = { x: l.cursorX, y };
       if (v.open && l.key === v.open.key) cardRange = cardRange ? { y0: cardRange.y0, y1: y } : { y0: y, y1: y };
+      if (v.open && l.key === v.open.key && l.inner) cardText = { y0: cardText?.y0 ?? y, y1: y, x0: l.inner[0], x1: Math.min(w, l.inner[1]) };
     }
     lines.push(l ? l.text : line([], w));
   }
@@ -740,7 +749,7 @@ export function render(v: View, w: number, h: number): Frame {
     if (l.cursorX !== undefined && !v.open) cursor = { x: l.cursorX, y };
     lines.push(l.text);
   }
-  return { lines: lines.slice(0, h), hits, cursor: cursor && cursor.y < h ? cursor : null, scroll, card: cardRange };
+  return { lines: lines.slice(0, h), hits, cursor: cursor && cursor.y < h ? cursor : null, scroll, card: cardRange, cardText };
 }
 
 /** Which folds are open, from what the entries list under them. */

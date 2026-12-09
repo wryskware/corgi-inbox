@@ -51,7 +51,8 @@ Press Ctrl+V with a screenshot on the clipboard and it is attached to what you a
 input. Whistle keeps its own copy, shows it above the input, lets the dispatcher look at it, and gives
 its path to whichever thread your words go to. Backspace in an empty input takes the newest one off
 again. (Ctrl+V reads the clipboard with `wl-paste`, so it needs Wayland for now; an image pasted with
-your terminal's own paste key is attached the same way.)
+your terminal's own paste key is attached the same way.) To copy text out of Whistle, drag over it with the
+mouse: it is copied when you let go, and a double click copies one word.
 
 ### New threads name their model
 

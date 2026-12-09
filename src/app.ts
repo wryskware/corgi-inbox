@@ -18,8 +18,9 @@ import { buildQueue, type Queue } from "./queue";
 import { CARD, DRAFT, atMatches, Screen, type Effect, type World } from "./screen";
 import { endedTurnWithoutReply, noReplyNote } from "./turn_end";
 import { readLaunched, type Launched } from "./launched";
-import { InputParser, type Event } from "./tui/input";
-import { diff, render, shortModel, type Frame, type OpenCard, type View } from "./tui/render";
+import { InputParser, type Event, type Mouse } from "./tui/input";
+import { diff, palette, render, shortModel, type Frame, type OpenCard, type View } from "./tui/render";
+import { paint, selectedText, spans, wordAt, type Point, type Selection } from "./tui/select";
 
 export interface AppDeps {
   corgi: CorgiRunner;
@@ -39,7 +40,12 @@ export interface AppDeps {
   now?: () => number;
   /** Ctrl+V: the clipboard's pictures, kept in the given state folder. Ctrl+V does nothing when not given. */
   clipboard?: (state: string) => { pictures: string[] } | { error: string };
+  /** A mouse selection's text to the clipboard. With none given a selection still draws and nothing is copied. */
+  copy?: (text: string) => void;
 }
+
+/** Two clicks on the same cell this close together are a double click. */
+export const DOUBLE_CLICK_MS = 400;
 
 const fail = (error: string, message: string, mayHaveArrived = false): Extract<Outcome, { ok: false }> => ({ ok: false, error, message, mayHaveArrived });
 
@@ -84,6 +90,12 @@ export class App {
   private presetsError: string | null = null;
   private launched = new Map<number, Launched>();
   private models = new Map<string, { size: number; model: string | null }>();
+  /** The mouse selection, in screen cells; drawn until the next key, click or wheel turn. */
+  private mouseSel: Selection | null = null;
+  /** Where the left button went down, while it is held. */
+  private pressAt: Point | null = null;
+  /** The last click, for telling a double click; on the real clock. */
+  private lastClick: { x: number; y: number; at: number } | null = null;
 
   constructor(readonly d: AppDeps) {
     if (d.presets) this.presets = d.presets;
@@ -101,9 +113,10 @@ export class App {
   start() {
     const out = this.d.stdout;
     if (this.d.stdin.isTTY) this.d.stdin.setRawMode(true);
-    out.write("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[2J");
+    out.write("\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[2J");
     this.d.stdin.on("data", (b: Buffer) => this.onInput(b.toString("utf8")));
     out.on("resize", () => {
+      this.clearSelection();
       this.shown = [];
       out.write("\x1b[2J");
       this.draw();
@@ -134,7 +147,7 @@ export class App {
     this.stopCardsWatch?.();
     if (this.tick) clearInterval(this.tick);
     for (const l of this.looking.values()) l.ac.abort();
-    this.d.stdout.write("\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+    this.d.stdout.write("\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     if (this.d.stdin.isTTY) this.d.stdin.setRawMode(false);
     if (code === 0) process.exit(0);
     process.exitCode = code;
@@ -524,8 +537,10 @@ export class App {
       h = this.d.stdout.rows || 30;
     this.frame = render(this.view(), w, h);
     this.screen.scroll = this.frame.scroll;
-    this.d.stdout.write(diff(this.shown, this.frame.lines, this.frame.cursor));
-    this.shown = this.frame.lines;
+    // The selection is painted over the frame as drawn; the frame keeps the lines as drawn, for copying.
+    const lines = this.mouseSel ? paint(this.frame.lines, this.covered(this.mouseSel, w), palette.select) : this.frame.lines;
+    this.d.stdout.write(diff(this.shown, lines, this.frame.cursor));
+    this.shown = lines;
   }
 
   // ---- input ----
@@ -538,15 +553,77 @@ export class App {
   onEvent(e: Event) {
     if ("mouse" in e) {
       if (e.mouse === "wheel-up" || e.mouse === "wheel-down") {
+        this.clearSelection();
         const c = this.frame?.card;
         this.screen.wheel(e.mouse === "wheel-up" ? -1 : 1, !!c && e.y >= c.y0 && e.y <= c.y1);
         return;
       }
-      const hit = this.frame?.hits.get(e.y)?.find(h => e.x >= h.x0 && e.x < h.x1);
-      if (hit) this.run(this.screen.click(hit.key, this.world()));
+      return this.onMouse(e);
+    }
+    this.clearSelection();
+    this.run(this.screen.key(e, this.world()));
+  }
+
+  // ---- the mouse: a click, or a selection copied ----
+
+  private clearSelection() {
+    this.mouseSel = null;
+    this.pressAt = null;
+    this.lastClick = null;
+  }
+
+  /** The cells a selection covers on the frame as drawn. */
+  private covered(sel: Selection, w: number) {
+    const f = this.frame;
+    return spans(sel, w, f?.card ? { y0: f.card.y0, y1: f.card.y1, inner: f.cardText ?? null } : null);
+  }
+
+  /** Press, drag and release of the left button. A press and release on one cell is a click, run on release; a drag selects and its release copies. */
+  private onMouse(e: Mouse) {
+    const w = this.d.stdout.columns || 100,
+      h = this.d.stdout.rows || 30;
+    const at = { x: Math.max(0, Math.min(w - 1, e.x)), y: Math.max(0, Math.min(h - 1, e.y)) };
+    if (e.mouse === "press") {
+      this.mouseSel = null;
+      this.pressAt = at;
       return;
     }
-    this.run(this.screen.key(e, this.world()));
+    const from = this.pressAt;
+    if (!from) return;
+    const moved = at.x !== from.x || at.y !== from.y;
+    if (e.mouse === "drag") {
+      if (moved || this.mouseSel) this.mouseSel = { a: from, b: at };
+      return;
+    }
+    // The release.
+    this.pressAt = null;
+    if (this.mouseSel || moved) {
+      this.lastClick = null;
+      this.mouseSel = { a: from, b: at };
+      return this.copySelection(w);
+    }
+    const now = performance.now();
+    const last = this.lastClick;
+    if (last && last.x === at.x && last.y === at.y && now - last.at <= DOUBLE_CLICK_MS) {
+      // The second click of a double click selects the word; it does not click again.
+      this.lastClick = null;
+      this.mouseSel = this.frame ? wordAt(this.frame.lines, at) : null;
+      if (this.mouseSel) this.copySelection(w);
+      return;
+    }
+    this.lastClick = { ...at, at: now };
+    const hit = this.frame?.hits.get(at.y)?.find(h => at.x >= h.x0 && at.x < h.x1);
+    if (hit) this.run(this.screen.click(hit.key, this.world()));
+  }
+
+  /** The selection's text, as drawn now, to the clipboard; the status line says so. Nothing is copied or said for an empty one. */
+  private copySelection(w: number) {
+    if (!this.mouseSel || !this.frame) return;
+    const text = selectedText(this.frame.lines, this.covered(this.mouseSel, w));
+    if (!text || !this.d.copy) return;
+    this.d.copy(text);
+    const n = [...text].length;
+    this.status = `copied ${n} character${n === 1 ? "" : "s"}`;
   }
 
   private run(effects: Effect[]) {
