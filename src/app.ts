@@ -94,8 +94,8 @@ export class App {
   private mouseSel: Selection | null = null;
   /** Where the left button went down, while it is held. */
   private pressAt: Point | null = null;
-  /** The last click, for telling a double click; on the real clock. */
-  private lastClick: { x: number; y: number; at: number } | null = null;
+  /** The last click, for telling a double click; on the real clock. `key`: what it clicked, null for plain text. */
+  private lastClick: { x: number; y: number; at: number; key: string | null } | null = null;
 
   constructor(readonly d: AppDeps) {
     if (d.presets) this.presets = d.presets;
@@ -604,15 +604,23 @@ export class App {
     }
     const now = performance.now();
     const last = this.lastClick;
-    if (last && last.x === at.x && last.y === at.y && now - last.at <= DOUBLE_CLICK_MS) {
-      // The second click of a double click selects the word; it does not click again.
-      this.lastClick = null;
-      this.mouseSel = this.frame ? wordAt(this.frame.lines, at) : null;
-      if (this.mouseSel) this.copySelection(w);
-      return;
-    }
-    this.lastClick = { ...at, at: now };
     const hit = this.frame?.hits.get(at.y)?.find(h => at.x >= h.x0 && at.x < h.x1);
+    // What a click here does: the text inside the open card does nothing, so it is plain text.
+    const key = hit && !hit.key.startsWith("in:") ? hit.key : null;
+    if (last && last.x === at.x && last.y === at.y && now - last.at <= DOUBLE_CLICK_MS) {
+      this.lastClick = null;
+      if (last.key === null && key === null) {
+        // A double click on plain text selects the word and copies it.
+        this.mouseSel = this.frame ? wordAt(this.frame.lines, at) : null;
+        if (this.mouseSel) this.copySelection(w);
+        return;
+      }
+      // The first click changed what is under the pointer (a row became its open card): the second does nothing,
+      // so a double click on a row never picks or opens what happens to be drawn there next, nor copies it.
+      if (last.key !== null && last.key !== key) return;
+      // The same thing clicked twice (the sort, a fold) is two clicks.
+    }
+    this.lastClick = { ...at, at: now, key };
     if (hit) this.run(this.screen.click(hit.key, this.world()));
   }
 

@@ -32,37 +32,40 @@ test("a drag inside the open card copies its text, without the border, and says 
   expect(h.corgi.writes()).toEqual([]);
 });
 
-test("a click acts on release, and a double click copies the word instead of clicking again", async () => {
+test("a click acts on release; a double click on a control is two clicks, on a row is one, and on plain text copies the word", async () => {
   const copied: string[] = [];
   const h = harness({ copy: t => copied.push(t) });
   const c = h.file(7, { question: "Marsh or meadow?" });
   await h.ready();
   await h.keys(ESC);
   expect(h.openId()).toBeNull();
+  // The same control clicked twice is two clicks, and nothing is copied.
+  const fresh = new Screen();
+  fresh.cycleSort();
+  fresh.cycleSort();
+  const xs = h.sink.lines[0].indexOf("sort:") + 1;
+  await h.keys(press(xs, 0) + release(xs, 0) + press(xs, 0) + release(xs, 0));
+  expect(h.app.screen.sort).toBe(fresh.sort);
+  expect(copied).toEqual([]);
+  // A click acts on release, not on press.
   const y = h.sink.row("Marsh or meadow?");
   const x = h.sink.lines[y].indexOf("Marsh");
   await h.keys(press(x, y));
   expect(h.openId()).toBeNull();
-  await h.keys(release(x, y));
+  // A double click on a row opens its card once: the second click, on whatever the card drew there, does nothing.
+  await h.keys(release(x, y) + press(x, y) + release(x, y));
   expect(h.openId()).toBe(c.id);
-  // Two clicks on different cells are two clicks, not a double click.
-  const y2 = h.sink.row("Marsh or meadow?");
-  const x2 = h.sink.lines[y2].indexOf("meadow");
-  await h.keys(press(x2, y2) + release(x2, y2));
   expect(copied).toEqual([]);
-  // A double click on the sort in the header: one click changes it, the second copies the word.
-  const fresh = new Screen();
-  fresh.cycleSort();
-  const xs = h.sink.lines[0].indexOf("sort:") + 1;
-  await h.keys(press(xs, 0) + release(xs, 0) + press(xs, 0) + release(xs, 0));
-  expect(copied).toEqual(["sort:"]);
-  expect(h.app.screen.sort).toBe(fresh.sort);
-  // The next key clears the selection; a click after it is a click again.
+  expect(h.app.screen.ui(`card:${c.id}`).pick).toBeNull();
+  // A double click on the card's own text copies the word under the pointer.
+  const y2 = h.sink.row("Marsh or meadow?");
+  const x2 = h.sink.lines[y2].indexOf("meadow") + 1;
+  await h.keys(press(x2, y2) + release(x2, y2) + press(x2, y2) + release(x2, y2));
+  expect(copied).toEqual(["meadow?"]);
+  expect(h.openId()).toBe(c.id);
+  // The next key clears the selection.
   await h.keys(ESC);
-  await h.keys(press(xs, 0) + release(xs, 0));
-  fresh.cycleSort();
-  expect(h.app.screen.sort).toBe(fresh.sort);
-  expect(copied).toEqual(["sort:"]);
+  expect(copied).toEqual(["meadow?"]);
 });
 
 test("without a copier a drag still draws and copies nothing", async () => {

@@ -188,8 +188,10 @@ wheel scrolls the list, or the card under the pointer. A click acts when the but
 selects itself, as a terminal does: drag with the left button and the text between the two points is
 highlighted, row by row in reading order; let go and it is copied, and the status line says how many
 characters. Inside the open card only the card's text is taken, without its border or margin. A double
-click copies the word under the pointer (a run of characters that are not spaces or box drawing); its
-first click still does what a click does, and its second only selects. The highlight stays until the next
+click on plain text, such as the words inside the open card, copies the word under the pointer (a run of
+characters that are not spaces or box drawing). On something a click acts on, a double click never
+copies: the same control clicked twice (the sort, a fold) is two clicks, and a double click on a row
+opens it once. The highlight stays until the next
 key, click or wheel turn. What is copied is the text as drawn, without colours or trailing spaces, rows
 joined with new lines. It goes to the clipboard with `wl-copy` when that is on the PATH, and to the
 terminal as an OSC 52 sequence, which carries it over SSH where the terminal allows it.

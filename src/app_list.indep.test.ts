@@ -174,8 +174,7 @@ describe("quiet threads fold into one line", () => {
     await h.keys(click(p.x + 2, p.row + 1));
     for (const t of QUIET) expect(h.sink.text()).toContain(t);
     p = at();
-    // Another cell of the words: two quick clicks on one cell are a double click, which selects a word.
-    await h.keys(click(p.x + 3, p.row + 1));
+    await h.keys(click(p.x + 2, p.row + 1));
     for (const t of QUIET) expect(h.sink.text()).not.toContain(t);
     expect(h.corgi.writes()).toEqual([]);
   });
