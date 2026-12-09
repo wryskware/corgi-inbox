@@ -1,0 +1,132 @@
+//! Presets: a named agent, model and effort for a new thread, plus the models
+//! the dispatcher runs on. The list is a small file Wrysk can edit
+//! (`$XDG_CONFIG_HOME/whistle/presets.json`); without it, or with a bad one,
+//! the built-in list is used. No thread ever starts without a preset.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { setting } from "./paths";
+
+export type Agent = "claude" | "codex";
+export interface Preset {
+  name: string;
+  agent: Agent;
+  model: string;
+  effort: string;
+}
+export interface ModelChoice {
+  model: string;
+  effort: string;
+}
+export interface PresetFile {
+  presets: Preset[];
+  /** The name of the preset a new thread starts on unless another is picked. */
+  default: string;
+  dispatcher: ModelChoice;
+  escalate: ModelChoice;
+}
+
+/** Checked on 2026-12-08 with `corgi launcher models claude --json` and
+ * `corgi launcher models codex --json`. Codex's effort is the config key
+ * `model_reasoning_effort` (~/.codex/config.toml), which `-c` overrides. */
+export const BUILTIN: PresetFile = {
+  presets: [
+    { name: "Opus high", agent: "claude", model: "claude-opus-5-5", effort: "high" },
+    { name: "Opus xhigh", agent: "claude", model: "claude-opus-5-5", effort: "xhigh" },
+    { name: "Fable high", agent: "claude", model: "claude-fable-5-2", effort: "high" },
+    { name: "Fable xhigh", agent: "claude", model: "claude-fable-5-2", effort: "xhigh" },
+    { name: "Sol high", agent: "codex", model: "gpt-6.2-sol", effort: "high" },
+    { name: "Astra high", agent: "codex", model: "gpt-6.2-astra", effort: "high" },
+  ],
+  default: "Opus high",
+  dispatcher: { model: "claude-sonnet-5-5", effort: "medium" },
+  escalate: { model: "claude-opus-5-5", effort: "medium" },
+};
+
+/** Model ids and efforts go onto a command line (and, for Codex, into a TOML
+ * value), so only plain words are taken. */
+const word = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+type Env = Record<string, string | undefined>;
+
+/** `WHISTLE_PRESETS`, else `$XDG_CONFIG_HOME/whistle/presets.json`. */
+export function presetsPath(env: Env = process.env): string {
+  return setting("PRESETS", "PRESETS", env) || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "whistle", "presets.json");
+}
+
+function modelChoice(v: any, what: string, fallback: ModelChoice): ModelChoice {
+  if (v === undefined) return fallback;
+  if (!v || typeof v !== "object" || !word.test(String(v.model ?? "")) || !word.test(String(v.effort ?? "")))
+    throw Error(`${what} needs a model and an effort, plain words`);
+  return { model: v.model, effort: v.effort };
+}
+
+/** Checks a parsed file; throws with a plain reason. `dispatcher` and
+ * `escalate` may be left out and take the built-in values. */
+export function validatePresets(v: any): PresetFile {
+  if (!v || typeof v !== "object") throw Error("the file is not a JSON object");
+  if (!Array.isArray(v.presets) || v.presets.length === 0) throw Error("presets must be a non-empty list");
+  const presets: Preset[] = [];
+  for (const [i, p] of v.presets.entries()) {
+    const at = `preset ${i + 1}`;
+    if (!p || typeof p !== "object") throw Error(`${at} is not an object`);
+    const name = typeof p.name === "string" ? p.name.trim() : "";
+    if (!name || name.length > 40) throw Error(`${at} needs a name of 1 to 40 characters`);
+    if (presets.some(q => q.name === name)) throw Error(`two presets are called "${name}"`);
+    if (p.agent !== "claude" && p.agent !== "codex") throw Error(`${at} ("${name}"): agent must be "claude" or "codex"`);
+    if (!word.test(String(p.model ?? ""))) throw Error(`${at} ("${name}"): model must be a plain id`);
+    if (!word.test(String(p.effort ?? ""))) throw Error(`${at} ("${name}"): effort must be a plain word`);
+    presets.push({ name, agent: p.agent, model: p.model, effort: p.effort });
+  }
+  const def = typeof v.default === "string" ? v.default : presets[0].name;
+  if (!presets.some(p => p.name === def)) throw Error(`default "${def}" is not one of the presets`);
+  return {
+    presets,
+    default: def,
+    dispatcher: modelChoice(v.dispatcher, "dispatcher", BUILTIN.dispatcher),
+    escalate: modelChoice(v.escalate, "escalate", BUILTIN.escalate),
+  };
+}
+
+export interface LoadedPresets {
+  file: string;
+  /** Where the list came from. */
+  source: "file" | "builtin";
+  /** Why the file was not used, when it exists and is bad. */
+  error: string | null;
+  presets: PresetFile;
+}
+
+export function loadPresets(file = presetsPath()): LoadedPresets {
+  if (!existsSync(file)) return { file, source: "builtin", error: null, presets: BUILTIN };
+  try {
+    return { file, source: "file", error: null, presets: validatePresets(JSON.parse(readFileSync(file, "utf8"))) };
+  } catch (e) {
+    return { file, source: "builtin", error: (e as Error).message, presets: BUILTIN };
+  }
+}
+
+/** Writes the built-in list to `file`; refuses to overwrite one that exists. */
+export function initPresets(file = presetsPath()): { ok: true } | { ok: false; why: string } {
+  if (existsSync(file)) return { ok: false, why: `${file} already exists; edit it, or remove it first` };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(BUILTIN, null, 2) + "\n");
+  return { ok: true };
+}
+
+export function defaultPreset(pf: PresetFile = loadPresets().presets): Preset {
+  return pf.presets.find(p => p.name === pf.default) ?? pf.presets[0];
+}
+
+/** The flags that put an agent on a preset's model and effort. */
+export function presetArgs(p: Preset): string[] {
+  if (!word.test(p.model) || !word.test(p.effort)) throw Error("UnsafePreset");
+  if (p.agent === "claude") return ["--model", p.model, "--effort", p.effort];
+  if (p.agent === "codex") return ["-m", p.model, "-c", `model_reasoning_effort="${p.effort}"`];
+  throw Error("UnknownAgent");
+}
+
+/** "Opus high: claude-opus-5-5, high" for the screen and the command line. */
+export function describePreset(p: Preset): string {
+  return `${p.name}: ${p.agent} ${p.model}, effort ${p.effort}`;
+}

@@ -1,10 +1,18 @@
 //! A model that makes no call, for tests and read-only runs
 //! (WHISTLE_MODEL=fake): summaries say what they were made from, routing
-//! ranks the first three threads.
+//! ranks the first three threads, the dispatcher forwards to the first thread.
 import type { ModelRequest } from "./model";
 
 export async function fakeModel(r: ModelRequest): Promise<unknown> {
-  if ("ranked" in ((r.schema as any).properties ?? {})) {
+  const props = (r.schema as any).properties ?? {};
+  if ("proposals" in props) {
+    const first = /^(T\d+):/m.exec(r.prompt)?.[1];
+    return {
+      say: `fake dispatcher (${r.prompt.length} chars of prompt)`,
+      proposals: first ? [{ kind: "forward", target: first, workspace: "", folder: "", preset: "", text: "", reason: "fake" }] : [],
+    };
+  }
+  if ("ranked" in props) {
     const ids = [...r.prompt.matchAll(/^(T\d+):/gm)].map(m => m[1]).slice(0, 3);
     const ws = /^W(\d+):/m.exec(r.prompt);
     return {

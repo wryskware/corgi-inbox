@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { errorName, parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
 import type { Thread } from "./threads";
-import type { WorkspaceInfo } from "./router";
+import type { WorkspaceInfo } from "./dispatch";
+import { presetArgs, type Agent, type Preset } from "./presets";
 
 export type Outcome =
   | { ok: true; reply: string }
@@ -32,6 +33,9 @@ export const errorText: Record<string, string> = {
   WakeTimeout: "it did not wake in time; nothing was sent",
   WakeFailed: "it could not be woken; nothing was sent",
   ReadOnlyMode: "read-only mode (WHISTLE_READONLY=1); nothing was changed",
+  NoPreset: "a new thread needs a preset; nothing was started",
+  UnsafePreset: "the preset's model or effort is not a plain word; nothing was started",
+  UnknownAgent: "the preset names an agent Whistle cannot start; nothing was started",
 };
 
 function failed(error: string, raw = ""): Outcome {
@@ -152,13 +156,34 @@ export interface NewThreadOptions {
   outbox: string;
 }
 
-/** Opens a tab in `ws` running Claude with `text` as its first prompt. The
- * text goes through a file, never a command line, so no shell touches it. */
-export async function startNewThread(corgi: CorgiRunner, ws: WorkspaceInfo, text: string, o: NewThreadOptions): Promise<Outcome> {
+/** What waits in the outbox for a new tab: which agent, its flags, and the prompt. */
+export interface Launch {
+  agent: Agent;
+  args: string[];
+  prompt: string;
+}
+
+/** Opens a tab in `ws` (in the folder `ws.cwd`) running the preset's agent on
+ * its model and effort, with `text` as the first prompt. The text and the
+ * flags go through a file, never a command line, so no shell touches them. */
+export async function startNewThread(
+  corgi: CorgiRunner,
+  ws: WorkspaceInfo,
+  text: string,
+  preset: Preset,
+  o: NewThreadOptions,
+): Promise<Outcome> {
+  if (!preset) return failed("NoPreset", "a new thread needs a preset");
+  let launch: Launch;
+  try {
+    launch = { agent: preset.agent, args: presetArgs(preset), prompt: text };
+  } catch (e) {
+    return failed((e as Error).message);
+  }
   mkdirSync(o.outbox, { recursive: true, mode: 0o700 });
-  const file = join(o.outbox, `${randomUUID()}.txt`);
+  const file = join(o.outbox, `${randomUUID()}.json`);
   if (!quotable(file) || !quotable(o.exe)) return failed("UnsafePath", `${o.exe} or ${file}`);
-  writeFileSync(file, text, { mode: 0o600 });
+  writeFileSync(file, JSON.stringify(launch), { mode: 0o600 });
   chmodSync(file, 0o600);
   const command = `'${o.exe}' launch-new '${file}'`;
   const r = await corgi.run(["tab", "new", "--workspace", String(ws.id), "--cwd", ws.cwd, "--command", command]);
@@ -171,20 +196,41 @@ export async function startNewThread(corgi: CorgiRunner, ws: WorkspaceInfo, text
   return { ok: true, reply: r.stdout.trim() || "opened a new tab" };
 }
 
-/** Claude's arguments for a first prompt: a prompt that starts with `-`
+/** An agent's arguments for a first prompt: a prompt that starts with `-`
  * goes after `--` so it is not read as an option. */
 export function claudePromptArgs(text: string): string[] {
   return text.startsWith("-") ? ["--", text] : [text];
 }
 
-/** In the new tab: read the prompt, remove the file, and become
- * `corgi agent claude PROMPT` (Corgi's discovered Claude). */
+/** Reads an outbox file. Throws on anything but a launch this program wrote:
+ * an old plain-text prompt has no preset, and nothing starts on a default. */
+export function readLaunch(raw: string): Launch {
+  let v: any;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw Error("NoPreset: the prompt file names no agent, model or effort; nothing was started");
+  }
+  if (!v || (v.agent !== "claude" && v.agent !== "codex")) throw Error("BadLaunch: unknown agent");
+  if (!Array.isArray(v.args) || !v.args.every((a: unknown) => typeof a === "string")) throw Error("BadLaunch: bad arguments");
+  if (typeof v.prompt !== "string") throw Error("BadLaunch: no prompt");
+  return { agent: v.agent, args: v.args, prompt: v.prompt };
+}
+
+/** `corgi agent AGENT FLAGS… PROMPT`. */
+export function launchArgv(corgiBin: string, l: Launch): string[] {
+  return [corgiBin, "agent", l.agent, ...l.args, ...claudePromptArgs(l.prompt)];
+}
+
+/** In the new tab: read the launch, remove the file, and become
+ * `corgi agent AGENT FLAGS… PROMPT` (Corgi's discovered agent). A file that
+ * cannot be read as a launch is left in place and nothing starts. */
 export function launchNew(file: string, corgiBin: string): never {
-  const text = readFileSync(file, "utf8");
+  const launch = readLaunch(readFileSync(file, "utf8"));
   try {
     unlinkSync(file);
   } catch {}
-  const argv = [corgiBin, "agent", "claude", ...claudePromptArgs(text)];
+  const argv = launchArgv(corgiBin, launch);
   const path = corgiBin.includes("/") ? corgiBin : (Bun.which(corgiBin) ?? corgiBin);
   (process as any).execve(path, argv, process.env);
   throw Error("ExecFailed");

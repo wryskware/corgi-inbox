@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { claudePromptArgs, deliver, findViewer, goTo, startNewThread } from "./send";
+import { claudePromptArgs, deliver, findViewer, goTo, launchArgv, readLaunch, startNewThread } from "./send";
 import { ReadOnlyCorgi } from "./corgi";
-import { fakeCorgi, listJson, thread } from "../test/helpers";
+import { FAKE_CORGI, fakeCorgi, listJson, thread } from "../test/helpers";
 
 const nasty = "line one\n  'quoted' \"double\" $(rm -rf ~) `x` \\ back\ttab — ünïcødé 🐕\r\n--flag\n\n";
 
@@ -89,10 +89,13 @@ describe("going to a thread", () => {
 });
 
 describe("a new thread", () => {
-  test("opens a tab that starts Claude with the exact text, which never passes through a shell", async () => {
+  const opus = { name: "Opus high", agent: "claude" as const, model: "claude-opus-5-5", effort: "high" };
+  const sol = { name: "Sol high", agent: "codex" as const, model: "gpt-6.2-sol", effort: "high" };
+
+  test("opens a tab whose launch file holds the agent, the preset's flags and the exact text; no shell sees them", async () => {
     const f = fakeCorgi({ "tab new": { code: 0, stdout: "pane 200 (tab 201, workspace 2)\n" } });
     const outbox = join(f.dir, "outbox");
-    const r = await startNewThread(f.runner, { id: 2, name: "cub", cwd: "/home/x/cub" }, nasty, { exe: "/opt/whistle/whistle", outbox });
+    const r = await startNewThread(f.runner, { id: 2, name: "cub", cwd: "/home/x/cub" }, nasty, opus, { exe: "/opt/whistle/whistle", outbox });
     expect(r).toEqual({ ok: true, reply: "pane 200 (tab 201, workspace 2)" });
     const args = f.calls()[0].args;
     expect(args.slice(0, 6)).toEqual(["tab", "new", "--workspace", "2", "--cwd", "/home/x/cub"]);
@@ -100,18 +103,57 @@ describe("a new thread", () => {
     expect(args[6]).toBe("--command");
     expect(m).not.toBeNull();
     const file = m![1];
-    expect(readFileSync(file).equals(Buffer.from(nasty, "utf8"))).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+    const launch = readLaunch(readFileSync(file, "utf8"));
+    expect(launch).toEqual({ agent: "claude", args: ["--model", "claude-opus-5-5", "--effort", "high"], prompt: nasty });
     expect(claudePromptArgs("--x")).toEqual(["--", "--x"]);
     expect(claudePromptArgs("x")).toEqual(["x"]);
   });
-  test("a refused tab removes the waiting prompt file", async () => {
+
+  test("a Codex preset starts Codex on its model and effort", async () => {
+    const f = fakeCorgi({ "tab new": { code: 0, stdout: "ok\n" } });
+    await startNewThread(f.runner, { id: 1, name: "w", cwd: "/w" }, "-starts with a dash", sol, { exe: "/e/whistle", outbox: join(f.dir, "outbox") });
+    const file = /'([^']+\.json)'$/.exec(f.calls()[0].args[7])![1];
+    const launch = readLaunch(readFileSync(file, "utf8"));
+    expect(launchArgv("corgi", launch)).toEqual(["corgi", "agent", "codex", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"', "--", "-starts with a dash"]);
+  });
+
+  test("no preset, no thread: nothing is opened", async () => {
+    const f = fakeCorgi({});
+    const r = await startNewThread(f.runner, { id: 1, name: "w", cwd: "/w" }, "t", undefined as any, { exe: "/e/whistle", outbox: join(f.dir, "outbox") });
+    expect(r).toMatchObject({ ok: false, error: "NoPreset" });
+    expect(f.calls()).toEqual([]);
+  });
+
+  test("a refused tab removes the waiting launch file", async () => {
     const f = fakeCorgi({ "tab new": { code: 1, stderr: "corgi: NoWorkspace\n" } });
     const outbox = join(f.dir, "outbox");
-    const r = await startNewThread(f.runner, { id: 9, name: "x", cwd: "/x" }, "t", { exe: "/e/whistle", outbox });
+    const r = await startNewThread(f.runner, { id: 9, name: "x", cwd: "/x" }, "t", opus, { exe: "/e/whistle", outbox });
     expect(r).toMatchObject({ ok: false, error: "NoWorkspace" });
-    const file = /'([^']+\.txt)'$/.exec(f.calls()[0].args[7])![1];
+    const file = /'([^']+\.json)'$/.exec(f.calls()[0].args[7])![1];
     expect(existsSync(file)).toBe(false);
+  });
+
+  test("an old plain-text prompt file starts nothing", () => {
+    expect(() => readLaunch("just a prompt")).toThrow("NoPreset");
+    expect(() => readLaunch(JSON.stringify({ agent: "sh", args: [], prompt: "x" }))).toThrow("BadLaunch");
+    expect(() => readLaunch(JSON.stringify({ agent: "claude", args: [1], prompt: "x" }))).toThrow("BadLaunch");
+  });
+
+  test("launch-new reads the file, removes it, and becomes corgi agent AGENT FLAGS PROMPT", async () => {
+    const f = fakeCorgi({ "tab new": { code: 0, stdout: "ok\n" } });
+    await startNewThread(f.runner, { id: 1, name: "w", cwd: "/w" }, nasty, opus, { exe: "/e/whistle", outbox: join(f.dir, "outbox") });
+    const file = /'([^']+\.json)'$/.exec(f.calls()[0].args[7])![1];
+    const send = join(import.meta.dir, "send.ts");
+    const p = Bun.spawn(["bun", "-e", `const { launchNew } = await import(${JSON.stringify(send)}); launchNew(${JSON.stringify(file)}, ${JSON.stringify(FAKE_CORGI)});`], {
+      env: process.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await p.exited).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    const last = f.calls().at(-1)!;
+    expect(last.args).toEqual(["agent", "claude", "--model", "claude-opus-5-5", "--effort", "high", nasty]);
   });
 });
 

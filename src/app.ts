@@ -624,7 +624,11 @@ export class App {
       if (e.choice.kind === "thread") {
         const fresh = this.threads.find(t => t.key === (e.choice as any).thread.key) ?? e.choice.thread;
         outcome = await deliver(this.d.corgi, fresh, e.text);
-      } else outcome = await startNewThread(this.d.corgi, e.choice.workspace, e.text, { exe: this.d.exe, outbox: this.d.outbox });
+      } else {
+        // The old router box has no preset choice: it starts on the presets file's default (DISPATCH).
+        const { defaultPreset } = await import("./presets");
+        outcome = await startNewThread(this.d.corgi, e.choice.workspace, e.text, defaultPreset(), { exe: this.d.exe, outbox: this.d.outbox });
+      }
     } catch (err) {
       outcome = { ok: false, error: "SendFailed", message: String((err as Error).message), mayHaveArrived: true };
     }
