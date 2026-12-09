@@ -1,6 +1,8 @@
 {
   "name": "whistle",
   "version": "0.1.0",
+  "description": "Whistle: an inbox for the agents you run in Corgi",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "bin": {

@@ -88,10 +88,15 @@ There is nothing to build and no service to run. The tab is the program.
 
 ## Teach your agents
 
-**Claude Code** threads get native tools from the `whistle` mod in
-[wryskware/claude-mods](https://github.com/wryskware/claude-mods/tree/main/mods/whistle): `whistle_ask`,
-`whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules for when to ask and when to reply are
-in the tools' descriptions, so no project needs them in its agent rules.
+**Claude Code** threads get native tools from the mod in [`mod/`](mod): `whistle_ask`, `whistle_reply`,
+`whistle_mine` and `whistle_withdraw`. The rules for when to ask and when to reply are in the tools'
+descriptions, so no project needs them in its agent rules, and the mod reminds a thread once if it ends
+a turn without the reply a card asked for.
+
+```sh
+claude plugin marketplace add wryskware/corgi-whistle
+claude plugin install whistle@corgi-whistle --scope user
+```
 
 **Any other agent with a shell** (Codex, Pi, OpenCode and the rest) uses the command line. Put this in
 the project's agent rules:
@@ -156,5 +161,10 @@ Whistle is new. It grew out of a smaller tool, corgi-inbox, and the `corgi-inbox
 - [docs/design/](docs/design/): the plans this was built from.
 - `bun install`, then `bun test` and `bun run check`, run the tests and the type check. They use a fake
   `corgi` and a fake model.
+- `claude plugin validate mod` and `claude plugin test mod` check the mod.
 - `bun docs/shots.ts` redraws the pictures on this page from a made-up project (it needs
   `rsvg-convert`).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

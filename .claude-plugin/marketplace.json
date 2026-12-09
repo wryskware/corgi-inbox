@@ -1,0 +1,13 @@
+{
+  "name": "corgi-whistle",
+  "description": "The Claude Code mod for Whistle, an inbox for the agents you run in Corgi",
+  "owner": {
+    "name": "Wrysk"
+  },
+  "plugins": [
+    {
+      "name": "whistle",
+      "source": "./mod"
+    }
+  ]
+}

@@ -359,13 +359,13 @@ state, with `WHISTLE_STATE` pointing at the copy and `WHISTLE_READONLY=1`.
 
 ## The Claude mod
 
-The `whistle` mod for Claude Code (`mods/whistle/` in the claude-mods repository) gives Claude threads
-native tools for cards: `whistle_ask`, `whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules
-for when to ask and when to reply sit in the tools' descriptions, so no project needs them in its agent
+The `whistle` mod for Claude Code ([`mod/`](../mod) in this repository) gives Claude threads native
+tools for cards: `whistle_ask`, `whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules for
+when to ask and when to reply sit in the tools' descriptions, so no project needs them in its agent
 rules. At the end of a turn it checks that a card which asked for a reply got one, and tells the agent
 once if not. Each tool runs this program with the session's own environment, so who is asking is still
-taken from the environment. The command line and the tab work without it. See the mod's own README for
-installing it.
+taken from the environment. The command line and the tab work without it. The mod's own
+[README](../mod/README.md) says how to install it; `claude plugin test mod` runs its tests.
 
 ## Tests
 
