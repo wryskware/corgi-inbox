@@ -172,7 +172,8 @@ nothing, and says so.
   it blocks, its question or report, its options with the agent's pick, its pictures' paths, and its
   back-and-forth with who said what. A topic gives its lead session's last message, or, when that cannot be
   read, the topic's title and what it is about. The proposal shows the first rows of the brief, as many as
-  fit the screen (24 at most); it is sent whole, with your pictures' paths after it.
+  fit the screen (24 at most); it is sent whole, with your pictures' paths after it. When a card has
+  several proposals, only the highlighted one shows its brief; a new topic's title shows on each.
 - **The title** is the first line of your words, else the card's first line, else "from TITLE" for a topic;
   at most 80 characters. It is automatic: the new session's own title takes over when it has one, and Ctrl+N
   makes it yours.
