@@ -43,6 +43,11 @@ topic gets worked on, and it can end, be replaced or be joined by another withou
   on the one before it, reading order wins and it has to flow the way the text does"). Earlier items
   folded at the top, then the history, then the cards that wait, the session's last message, and the
   input at the bottom. The mock-up is `docs/design/mock/topic-a-thread-order.png`.
+- **A new topic can be started from a card** (2026-12-09, card 20261209-btuve): "can we spawn new
+  topics/threads easily from existing topics? like if im in a card, could i type /<some command> or just
+  ask it to make a new topic. use case is: just had a card report back to me and was like 'that sounds
+  like another design discussion ill leave for you, but i wrote it in a doc for the new thread'. would be
+  really cool if now i could say 'start that as a new topic'". Package 4, SPAWN, below.
 - **A standalone version that does not need Corgi is a later ticket** (2026-12-09: "i wonder if we even
   really need corgi or could host a standalone version at some point like as its own harness essentially.
   this would be a later ticket though").
@@ -216,7 +221,37 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
 - **A closed topic is not a deleted one.** Its file, its cards and its history stay. `/reopen` undoes
   the last close, a topic's included.
 
-### The words, and the end of the new card to a thread (package 4, TOPIC-WORDS)
+### A new topic from a card (package 4, SPAWN)
+
+- **`/new [PRESET] [WORDS]` works inside a card and inside an open topic**, where it means "start this as
+  a new topic". On the bottom line it stays what it is: a new thread from your words alone. Inside a card
+  only Whistle's own command names are taken: any other `/word` goes to the agent as typed, and `//new`
+  sends a literal `/new`.
+- **What it starts from.** In a card: that card. In an open topic: the lead session's last message, which
+  is what you were reading. Your words are optional.
+- **You confirm it** as `/new` is confirmed today: the proposal shows on the card (in the topic: on a new
+  card of yours in that topic), ← → change the preset, Enter starts it, Esc drops it. It starts in the
+  source's workspace and folder. Nothing is sent to the source's agent, and the source card is not closed.
+- **The brief** is written by Whistle, not by a model: that this is a new topic started by the user, the
+  topic and session it came from (title, provider and session id, folder), the user's words when there
+  are any, and the source's text in full (a card: its question or report and its back-and-forth, with the
+  paths of its pictures), so a doc the agent named is in the brief.
+- **The new topic exists from the start.** Its file is made when the pane is started, with the pane as its
+  session (the session id completes it at the first sight, as for any session), titled from your words'
+  first line, else the source card's first line; the title is automatic, so the session's own title takes
+  over when it has one, and Ctrl+N makes it yours.
+- **The two are linked, and the link is stored once**: the new topic's file says where it came from
+  (`from: { topic, card? }`). The new topic's history opens with "started from TITLE"; the old topic's
+  history shows "started a topic: TITLE" at that time, found by reading the files. Enter on either line
+  opens the other topic.
+- **Plain words** ("start that as a new topic") come with DISPATCH-TOPICS: Ctrl+O in a thread's card asks
+  the dispatcher with that card in view, and a new topic is one of the things it proposes.
+- **Asked, not yet answered** (card 20261209-btuve; the planner's pick is yes): an agent may offer a new
+  topic on its own card, a title and the doc it wrote as the brief; the card shows the offer and one key
+  starts it through the same confirm step. If yes it is its own package after this one, since it adds a
+  field to what agents file.
+
+### The words, and the end of the new card to a thread (package 5, TOPIC-WORDS)
 
 - **Words.** The sort "by thread" is "by topic"; the view "this thread" is "this topic"; `@name` matches
   topic titles; the bottom line says "send to a topic (@name)"; `/filter` and the help say "topic".
@@ -236,11 +271,13 @@ independent pass, and merged to main when it stands on its own.
 2. **TOPIC-VIEW.** Enter on a topic's line opens the topic: its history, the cards that wait, the
    session's last message and the input, as "The open topic, in full" says.
 3. **TOPIC-CLOSE.** Naming a topic, closing it and its coming back.
-4. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
+4. **SPAWN.** `/new` inside a card or a topic starts a new topic from it, briefed from the card and linked
+   both ways. (The user's request of 2026-12-09, ahead of the rest.)
+5. **TOPIC-WORDS.** The words that say "topic"; typing on a session's row and `@name` open the topic, and
    the new card to a thread is removed.
-5. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
+6. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
    to the topic and hands it the topic's open cards; `whistle topic` and its native tool.
-6. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
+7. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title, move a card or a session, merge.
 
 Later tickets: two sessions side by side on one topic; a session Whistle runs itself, without Corgi.
