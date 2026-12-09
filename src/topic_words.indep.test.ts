@@ -401,7 +401,7 @@ describe("@name on the bottom line (R3, R4, R5, R6, R10)", () => {
     expect(h.corgi.writes()).toEqual([]);
   });
 
-  test("a topic no agent is on, reached by @name WORDS and Enter, opens; the words stay on the bottom line, the screen says why, and nothing is sent, filed or started", async () => {
+  test("a topic no agent is on, reached by @name WORDS and Enter, opens with the words in its input; nothing is sent, filed or started", async () => {
     const h = harness({ now: () => T0, threads: WAITING });
     const gone = new TopicStore(h.state).ensureFor({ ...h.asker(99), title: "Old survey" }, "Old survey", at(400));
     await h.ready();
@@ -411,11 +411,12 @@ describe("@name on the bottom line (R3, R4, R5, R6, R10)", () => {
     await h.keys(ENTER);
     expect(topicOpen(h)?.key).toBe(`topic:${gone.id}`);
     expect(topicOpen(h)?.lead ?? null).toBeNull();
-    expect(h.app.view().bottom.editor.text).toContain("check the gauges");
-    expect(h.sink.text()).toMatch(/bottom line/);
+    expect(inputText(h)).toBe("check the gauges");
+    expect(h.app.view().bottom.editor.text).toBe("");
     await h.keys(ESC);
     expect(opened(h)).toBeNull();
-    expect(h.app.view().bottom.editor.text).toContain("check the gauges");
+    expect(h.app.view().bottom.editor.text).toBe("");
+    expect(h.app.screen.keptTopics()).toEqual([`topic:${gone.id}`]);
     expect(h.corgi.writes()).toEqual([]);
     expect(h.modelCalls).toEqual([]);
     expect(ownerCards(h)).toEqual([]);
