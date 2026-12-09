@@ -48,6 +48,10 @@ export interface CardUi {
   presets: Map<number, number>;
   /** Lines scrolled up from the newest part, when the card is taller than the screen. */
   scroll: number;
+  /** On a card with proposals that is taller than the screen: what the drawing last brought into view (the
+   * highlighted proposal's own line, or the input once you type). It is brought into view again only when that
+   * changes, so PgUp and PgDn stay yours in between. Set by the drawing. */
+  shown?: string;
   note: string;
   /** Pictures pasted into the input, oldest first; they go with its words. */
   pictures: string[];

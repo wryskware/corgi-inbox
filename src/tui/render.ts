@@ -923,13 +923,31 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
         if (selected >= start + win) o.ui.scroll = rows.length - selected - 1;
       }
     }
+    if (!o.topic && o.proposals.length) {
+      // A card with proposals that is taller than the screen: the highlighted proposal's own line (what would be
+      // sent or started, and where) is brought into view, and the input once you type. Only when that changes:
+      // in between, PgUp and PgDn scroll as you like.
+      const own = rows.findIndex(r => r.hit === `proposal:${o.ui.proposal}`);
+      const typing = !o.ui.editor.empty || o.ui.pictures.length > 0;
+      const want = typing || own < 0 ? "input" : `${o.ui.proposal}@${own}`;
+      if (o.ui.shown !== want) {
+        o.ui.shown = want;
+        const first = maxScroll - Math.min(o.ui.scroll, maxScroll);
+        if (want === "input") o.ui.scroll = 0;
+        else if (own < first) o.ui.scroll = maxScroll - own;
+        else if (own >= first + win) o.ui.scroll = rows.length - own - 1;
+      }
+    }
     const scroll = Math.min(o.ui.scroll, maxScroll);
     o.ui.scroll = scroll;
     start = rows.length - win - scroll;
     end = start + win;
     above = start > 0;
     below = end < rows.length;
-  } else o.ui.scroll = 0;
+  } else {
+    o.ui.scroll = 0;
+    delete o.ui.shown;
+  }
   if (o.topic) o.topic.reading.reveal = false;
   const border = palette.indigo;
   const out: BodyLine[] = [];
