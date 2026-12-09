@@ -30,7 +30,8 @@ export type KeyName =
   | "ctrl-r"
   | "ctrl-v";
 
-export type Key = { text: string } | { name: KeyName };
+/** `paste`: the text came as one bracketed paste (a pasted picture arrives as its path). */
+export type Key = { text: string; paste?: true } | { name: KeyName };
 export type Mouse = { mouse: "press" | "wheel-up" | "wheel-down"; x: number; y: number; button: number };
 export type Event = Key | Mouse;
 
@@ -103,7 +104,7 @@ export class InputParser {
         this.paste += s.slice(0, end);
         s = s.slice(end + 6);
         // A paste is text, new lines and all: it never presses Enter.
-        out.push({ text: this.paste.replace(/\r\n?/g, "\n") });
+        out.push({ text: this.paste.replace(/\r\n?/g, "\n"), paste: true });
         this.paste = null;
         continue;
       }

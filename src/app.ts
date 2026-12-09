@@ -9,10 +9,11 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { parserFor, transcriptExcerpt, transcriptModel } from "./transcript";
-import { askerOf, cardMessage, threadFor, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
 import { nextCard } from "./order";
+import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
-import { activeProposals, type Shown } from "./proposals";
+import { activeProposals, carriedPictures, type Shown } from "./proposals";
 import { buildQueue, type Queue } from "./queue";
 import { CARD, DRAFT, atMatches, Screen, type Effect, type World } from "./screen";
 import { endedTurnWithoutReply, noReplyNote } from "./turn_end";
@@ -394,6 +395,8 @@ export class App {
       threads: this.threads,
       looking: id => this.looking.has(id),
       presets: this.presets,
+      // Pasted pictures are kept in the state folder the cards are in.
+      attach: text => attachPaste(this.d.cards.dir, text),
     };
   }
 
@@ -421,7 +424,7 @@ export class App {
     // The selected row, for the list; the open card is drawn in its place.
     const selected = s.focus.kind === "list" ? s.focus.key : null;
     const drafted = new Set<string>();
-    for (const e of q.entries) if ((e.t === "card" || e.t === "draft") && s.hasUi(e.key) && !s.ui(e.key).editor.empty) drafted.add(e.key);
+    for (const e of q.entries) if ((e.t === "card" || e.t === "draft") && s.hasUi(e.key) && (!s.ui(e.key).editor.empty || s.ui(e.key).pictures.length)) drafted.add(e.key);
     const at = !key ? atMatches(s.bottom.text, this.threads) : null;
     if (at && s.match >= at.threads.length) s.match = Math.max(0, at.threads.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
@@ -442,7 +445,7 @@ export class App {
       viewLabel: this.viewLabel(),
       sortLabel: SORT_LABEL[s.sort] ?? s.sort,
       counts: { open: q.waiting.length, high, oldest },
-      bottom: { editor: s.bottom, focused: !key, matches: at && !at.rest ? at.threads : [], match: s.match, addressed: !!at },
+      bottom: { editor: s.bottom, pictures: s.bottomPictures, focused: !key, matches: at && !at.rest ? at.threads : [], match: s.match, addressed: !!at },
       hint: this.hint(),
       status,
       connected: this.connected,
@@ -484,7 +487,7 @@ export class App {
       const c = s.openKey.startsWith(CARD) ? this.cards.find(x => CARD + x.id === s.openKey) : null;
       return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll the card · Esc back to the list`;
     }
-    if (!s.bottom.empty) {
+    if (!s.bottom.empty || s.bottomPictures.length) {
       const at = atMatches(s.bottom.text, this.threads);
       if (at) return "Enter open a card to the highlighted thread · ↑ ↓ choose · nothing is sent yet · Ctrl+C clear";
       return "Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear";
@@ -547,13 +550,13 @@ export class App {
   private async apply(e: Effect): Promise<void> {
     switch (e.type) {
       case "send":
-        return this.send(e.id, e.words, e.wantsReply, e.resolve);
+        return this.send(e.id, e.words, e.wantsReply, e.resolve, e.pictures ?? []);
       case "send-new":
-        return this.sendNew(e.thread, e.words, e.wantsReply, e.resolve);
+        return this.sendNew(e.thread, e.words, e.wantsReply, e.resolve, e.pictures ?? []);
       case "ask":
-        return this.ask(e.text);
+        return this.ask(e.text, e.pictures ?? []);
       case "dispatch":
-        return this.runDispatch(e.id, e.text, e.record, e.escalate, e.before);
+        return this.runDispatch(e.id, e.text, e.record, e.escalate, e.before, e.pictures ?? []);
       case "cancel":
         return this.cancel(e.id);
       case "carry":
@@ -592,17 +595,19 @@ export class App {
     }
   }
 
-  /** The owner's words to a card's live thread, once. */
-  private async send(id: string, words: string, wantsReply: boolean, resolve: boolean) {
+  /** The owner's words (and pictures) to a card's live thread, once. */
+  private async send(id: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[]) {
     const key = CARD + id;
     const card = this.d.cards.get(id);
     if (!card) return this.finish(key, fail("NotOpen", "that card is no longer open; nothing was sent"), null);
     if (!this.list) return this.finish(key, fail("NotReady", "the threads are not known yet; nothing was sent"), null);
     const t = threadFor(card, this.threads);
     if (!t) return this.finish(key, fail("Gone", "its thread is gone; nothing was sent"), null);
-    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply }));
+    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply, pictures }));
     if (!outcome.ok) return this.finish(key, outcome, null);
-    const r = this.d.cards.say(id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
+    // A card the owner opened whose first send failed already holds its first words' pictures: they are not stored twice.
+    const own = card.origin === "owner" && !card.messages.some(m => m.from === "owner") ? card.pictures : [];
+    const r = this.d.cards.say(id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve, pictures: pictures.filter(p => !own.includes(p)) });
     this.loadCards();
     const note = r.ok
       ? `${resolve ? "sent and resolved" : "sent; waiting for its reply"} · ${outcome.reply}`
@@ -611,7 +616,7 @@ export class App {
   }
 
   /** A card the owner opened to a thread: filed, then its first words sent. */
-  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean) {
+  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[]) {
     const key = DRAFT + threadKey;
     const t = this.threads.find(x => x.key === threadKey);
     if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
@@ -627,14 +632,15 @@ export class App {
         options: [],
         pick: null,
         blocks: "",
-        pictures: [],
+        // The first words' pictures are the card's own; the message that records the send does not repeat them.
+        pictures: [...pictures],
         ships_unless: false,
         turn: "owner",
       });
     } catch (e) {
       return this.finish(key, fail("FileFailed", `could not file the card: ${(e as Error).message}; nothing was sent`), null);
     }
-    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply }));
+    const outcome = await this.deliverTo(t, cardMessage(card, words, { wantsReply, pictures }));
     this.loadCards();
     if (!outcome.ok) {
       // The card stays, with the words kept in its input; nothing is sent again by itself.
@@ -653,7 +659,7 @@ export class App {
   }
 
   /** The bottom line: an owner's card, with the dispatcher. */
-  private async ask(text: string) {
+  private async ask(text: string, pictures: string[]) {
     let card: Card;
     try {
       card = this.d.cards.file({
@@ -666,18 +672,19 @@ export class App {
         options: [],
         pick: null,
         blocks: "",
-        pictures: [],
+        pictures: [...pictures],
         ships_unless: false,
         turn: "dispatcher",
       });
     } catch (e) {
       this.screen.bottom.set(text);
+      this.screen.bottomPictures = [...pictures];
       this.status = `could not file the card: ${(e as Error).message}`;
       return this.draw();
     }
     this.loadCards();
     this.screen.openCard(card.id);
-    await this.runDispatch(card.id, text, false, false, null);
+    await this.runDispatch(card.id, text, false, false, null, pictures);
   }
 
   /** The cards and threads the dispatcher is shown, from what the tab already holds. */
@@ -697,11 +704,12 @@ export class App {
     };
   }
 
-  /** One dispatcher call on a card; the keys stay free while it runs. Its answer is stored on the card. */
-  private async runDispatch(id: string, text: string, record: boolean, escalate: boolean, before: Card | null) {
+  /** One dispatcher call on a card; the keys stay free while it runs. Its answer is stored on the card.
+   * `pictures`: those pasted with `text`; each proposal keeps them, as a gone thread's answer is not stored. */
+  private async runDispatch(id: string, text: string, record: boolean, escalate: boolean, before: Card | null, pictures: string[]) {
     if (this.looking.has(id)) return;
     if (record) {
-      const r = this.d.cards.say(id, text);
+      const r = this.d.cards.say(id, text, { pictures });
       if (!r.ok) {
         this.status = "that card is no longer open";
         return this.draw();
@@ -714,7 +722,7 @@ export class App {
     this.draw();
     const m = escalate ? this.presets.escalate : this.presets.dispatcher;
     try {
-      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal });
+      const reply = await dispatch(this.d.model, before, text, this.context(), { model: m.model, effort: m.effort, signal: ac.signal, pictures });
       if (this.looking.get(id)?.n !== n) return;
       this.looking.delete(id);
       const r = this.d.cards.dispatcherSaid(id, {
@@ -722,7 +730,7 @@ export class App {
         model: reply.model,
         effort: reply.effort,
         // dispatch.ts stores a proposal's workspace as its id; proposals.ts reads either shape.
-        proposals: reply.proposals.map(toStored),
+        proposals: reply.proposals.map(p => ({ ...toStored(p), ...(pictures.length ? { pictures: [...pictures] } : {}) })),
       });
       if (!r.ok) this.status = "the dispatcher answered on a card that has since closed";
       if (this.screen.hasUi(CARD + id)) this.screen.ui(CARD + id).proposal = 0;
@@ -751,13 +759,17 @@ export class App {
     const card = this.d.cards.get(id);
     if (!card) return this.finish(key, fail("NotOpen", "that card is no longer open; nothing was sent"), null);
     if (!this.list) return this.finish(key, fail("NotReady", "the threads are not known yet; nothing was sent"), null);
+    // Every picture the owner put on this card goes with the words, whoever wrote them.
+    const pictures = carriedPictures(card, p);
     if (p.kind === "forward") {
       const t = this.threads.find(x => x.key === p.thread);
       if (!t) return this.finish(key, fail("Gone", `${p.title} is no longer running; nothing was sent. Type to ask the dispatcher again`), null);
-      const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true }));
+      const outcome = await this.deliverTo(t, cardMessage(card, p.text, { wantsReply: true, pictures }));
       if (!outcome.ok) return this.finish(key, outcome, null);
       this.d.cards.handTo(id, askerOf(t));
-      this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t) });
+      // Stored are only the pictures not yet on the card (a gone thread's answer's).
+      const had = ownerPictures(card);
+      this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures: pictures.filter(x => !had.includes(x)) });
       this.loadCards();
       return this.finish(key, { ok: true, reply: `sent to ${t.title || t.key}; the card waits for its reply under it · ${outcome.reply}` }, this.nextAfter(null) ?? key);
     }
@@ -768,7 +780,7 @@ export class App {
       if (!where.cwd) return this.finish(key, fail("NoFolder", `workspace ${where.name} is not known now; nothing was started`), null);
       let outcome: Outcome;
       try {
-        outcome = await startNewThread(this.d.corgi, where, p.text, preset, { exe: this.d.exe, outbox: this.d.outbox });
+        outcome = await startNewThread(this.d.corgi, where, withPictures(p.text, pictures), preset, { exe: this.d.exe, outbox: this.d.outbox });
       } catch (err) {
         outcome = fail("StartFailed", String((err as Error).message), true);
       }
@@ -783,10 +795,10 @@ export class App {
     if (!found || found.where === "withdrawn") return this.finish(key, fail("NotFound", "that card is gone; nothing was sent"), null);
     const t = threadFor(found.card, this.threads);
     if (!t) return this.finish(key, fail("Gone", `the thread that asked "${found.card.question}" is gone; nothing was sent`), null);
-    const outcome = await this.deliverTo(t, cardMessage(found.card, p.text, { wantsReply: true }));
+    const outcome = await this.deliverTo(t, cardMessage(found.card, p.text, { wantsReply: true, pictures }));
     if (!outcome.ok) return this.finish(key, outcome, null);
     this.d.cards.reopen(p.card);
-    this.d.cards.say(p.card, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t) });
+    this.d.cards.say(p.card, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures });
     this.d.cards.note(id, `reopened "${found.card.question}" and sent your words to ${t.title || t.key}`);
     this.d.cards.resolve(id);
     this.loadCards();

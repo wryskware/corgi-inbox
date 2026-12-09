@@ -2,9 +2,9 @@
 //! indigo / violet / cyan / magenta accents, one warm accent for what waits
 //! on an answer. The queue is the screen: threads are the groups, cards the
 //! lines, and the open card shows everything, wrapped and never cut.
-import { currentChoices, type Card, type Message } from "../cards";
+import { currentChoices, withPictures, type Card, type Message } from "../cards";
 import type { Preset, PresetFile } from "../presets";
-import type { Shown } from "../proposals";
+import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
 import type { CardUi } from "../screen";
 import { ago, isWaiting, type Thread } from "../threads";
@@ -89,7 +89,8 @@ export interface View {
   viewLabel: string;
   sortLabel: string;
   counts: { open: number; high: number; oldest: number | null };
-  bottom: { editor: Editor; focused: boolean; matches: Thread[]; match: number; addressed: boolean };
+  /** `pictures`: pasted into the bottom line, drawn above it. */
+  bottom: { editor: Editor; pictures?: string[]; focused: boolean; matches: Thread[]; match: number; addressed: boolean };
   hint: string;
   status: string;
   connected: boolean;
@@ -191,7 +192,9 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
   if (e.place) left.push([pad(e.place, Math.min(22, Math.max(10, Math.floor(w * 0.22)))) + " ", { fg: palette.dim, bg }]);
   if (theirs) left.push(["waiting for its reply · ", { fg: palette.faint, bg }]);
   if (v.drafted.has(e.key)) left.push(["✎ ", { fg: palette.warm, bg }]);
-  left.push([c.question, { fg: theirs ? palette.faint : palette.fg, bold: sel, bg }]);
+  // A card opened with pictures and no words is named by them.
+  const what = c.question || (c.pictures.length ? (c.pictures.length === 1 ? "a picture" : `${c.pictures.length} pictures`) : "");
+  left.push([what, { fg: theirs ? palette.faint : palette.fg, bold: sel, bg }]);
   return row(left, [[ageOf(v.now, c.created) + " ", { fg: palette.dim, bg }]], w, bg);
 }
 
@@ -290,8 +293,9 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   };
   const c = o.card;
   const u = o.ui;
-  const pictures = (paths: string[], start: number) =>
-    paths.forEach((p, i) => para([["picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], 8, `picture:${o.key}:${start + i}`));
+  const pictureRows = (paths: readonly string[], hit: (i: number) => string) =>
+    paths.forEach((p, i) => para([["picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], 8, hit(i)));
+  const pictures = (paths: string[], start: number) => pictureRows(paths, i => `picture:${o.key}:${start + i}`);
 
   // The head.
   if (!c) {
@@ -378,6 +382,8 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       });
       if (textRows.length === 1 && sub) add([[pad(sub, lw), { fg: palette.faint }]]);
       if (extra.length) para([[" ".repeat(lw) + extra.join(" · "), { fg: palette.faint }]], lw);
+      // A card the owner opened: its own pictures came with its first words.
+      if (i === 0 && c.origin === "owner" && c.pictures.length) pictures(c.pictures, 0);
       if (m.pictures?.length) {
         pictures(m.pictures, pic);
         pic += m.pictures.length;
@@ -413,6 +419,8 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       if (sel && (!p.verbatim || c?.party === "thread")) {
         para([["    " + (p.verbatim ? "sends your words: " : "sends the dispatcher's words: "), { fg: palette.faint }], [p.text, { fg: palette.dim }]], 4, `proposal:${i}`);
       }
+      const n = sel && c ? carriedPictures(c, p).length : 0;
+      if (n) para([[`    and your ${n === 1 ? "picture" : `${n} pictures`}`, { fg: palette.faint }]], 4, `proposal:${i}`);
     });
   }
 
@@ -428,7 +436,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   if (m.kind === "confirm") {
     const p = o.proposals[m.index];
     para([["This exact text goes, in the dispatcher's words:", { fg: palette.warm, bold: true }]]);
-    if (p) for (const r of wrap(p.text, inner - 2)) add([["  " + r, { fg: palette.fg }]]);
+    if (p) for (const r of wrap(withPictures(p.text, c ? carriedPictures(c, p) : []), inner - 2)) add([["  " + r, { fg: palette.fg }]]);
     blank();
     para([["Enter send it · Esc back", { fg: palette.dim }]]);
     return { rows, cursor };
@@ -437,6 +445,8 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     const opt = choices.options[u.pick];
     para([[`picked ${u.pick + 1}: `, { fg: palette.dim }], [opt.label, { fg: palette.magenta, bold: true }], [opt.line ? ` ${opt.line}` : "", { fg: palette.fg }], ["  (Backspace drops it)", { fg: palette.faint }]], 2);
   }
+  // Pictures pasted into the input, not sent yet: directly above it.
+  pictureRows(u.pictures, i => `attached:${o.key}:${i}`);
   const prompt = "> ";
   const pw = width(prompt);
   const ed = u.editor;
@@ -583,6 +593,10 @@ export function render(v: View, w: number, h: number): Frame {
     });
     if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
   }
+  // Pictures pasted into the bottom line, not sent yet: directly above it, drawn as a card's are.
+  (b.pictures ?? []).forEach((p, i) => {
+    for (const r of wrapSegs([["   picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], w, 11)) bot.push({ text: line(r, w), hit: `attached:bottom:${i}` });
+  });
   const prompt = " + ";
   const pw = width(prompt);
   b.editor.width = Math.max(4, w - pw - 1);

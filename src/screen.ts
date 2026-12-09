@@ -13,7 +13,7 @@
 import { composeAnswer, currentChoices, PRIORITIES, type Card, type Priority } from "./cards";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
-import { activeProposals, beforeLastOwner, lastOwnerWords, type Shown } from "./proposals";
+import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
 import { FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type Queue } from "./queue";
 import type { Outcome } from "./send";
 import type { Thread } from "./threads";
@@ -44,18 +44,21 @@ export interface CardUi {
   /** Lines scrolled up from the newest part, when the card is taller than the screen. */
   scroll: number;
   note: string;
+  /** Pictures pasted into the input, oldest first; they go with its words. */
+  pictures: string[];
 }
 
+/** `pictures` on an effect: the pictures that go with the words, left out when there are none. */
 export type Effect =
   /** The owner's words to the card's live thread. */
-  | { type: "send"; id: string; words: string; wantsReply: boolean; resolve: boolean }
+  | { type: "send"; id: string; words: string; wantsReply: boolean; resolve: boolean; pictures?: string[] }
   /** The first words of a card the owner opens to a thread: file it, then send. */
-  | { type: "send-new"; thread: string; words: string; wantsReply: boolean; resolve: boolean }
+  | { type: "send-new"; thread: string; words: string; wantsReply: boolean; resolve: boolean; pictures?: string[] }
   /** The bottom line: file an owner's card and ask the dispatcher. */
-  | { type: "ask"; text: string }
+  | { type: "ask"; text: string; pictures?: string[] }
   /** Ask the dispatcher on a card. `record`: the words are the owner's new message, stored first.
    * `before`: the card as the dispatcher is to see it (without the words). */
-  | { type: "dispatch"; id: string; text: string; record: boolean; escalate: boolean; before: Card | null }
+  | { type: "dispatch"; id: string; text: string; record: boolean; escalate: boolean; before: Card | null; pictures?: string[] }
   | { type: "cancel"; id: string }
   | { type: "carry"; id: string; proposal: Shown; preset: Preset | null }
   | { type: "close"; id: string }
@@ -78,7 +81,11 @@ export interface World {
   /** Cards whose dispatcher call is running. */
   looking(id: string): boolean;
   presets: PresetFile;
+  /** A paste: the kept copies of the pictures it names, a refusal, or null when it is text. Without it every paste is text. */
+  attach?(text: string): { pictures: string[] } | { error: string } | null;
 }
+
+const withPics = (p: readonly string[]) => (p.length ? { pictures: [...p] } : {});
 
 export const DRAFT = "draft:";
 export const CARD = "card:";
@@ -107,6 +114,8 @@ export class Screen {
   focus: Focus = { kind: "list", key: null };
   /** The line at the bottom: typing with no card open goes here. */
   bottom = new Editor();
+  /** Pictures pasted into the bottom line. */
+  bottomPictures: string[] = [];
   /** The highlighted `@` match. */
   match = 0;
   view: CardView = { all: true };
@@ -124,7 +133,7 @@ export class Screen {
   ui(key: string): CardUi {
     let u = this.uis.get(key);
     if (!u) {
-      u = { editor: new Editor(), pick: null, choicesSig: "", mode: { kind: "edit" }, proposal: 0, presets: new Map(), scroll: 0, note: "" };
+      u = { editor: new Editor(), pick: null, choicesSig: "", mode: { kind: "edit" }, proposal: 0, presets: new Map(), scroll: 0, note: "", pictures: [] };
       this.uis.set(key, u);
     }
     return u;
@@ -203,6 +212,13 @@ export class Screen {
       const [, key, i] = /^picture:(.+):(\d+)$/.exec(hit) ?? [];
       const c = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
       const path = c ? allPictures(c)[Number(i)] : undefined;
+      return path ? [{ type: "picture", path }] : [];
+    }
+    if (hit.startsWith("attached:")) {
+      // A picture pasted into an input, not sent yet: `attached:bottom:I` or `attached:ROWKEY:I`.
+      const [, key, i] = /^attached:(.+):(\d+)$/.exec(hit) ?? [];
+      const list = key === "bottom" ? this.bottomPictures : key && this.hasUi(key) ? this.ui(key).pictures : [];
+      const path = list[Number(i)];
       return path ? [{ type: "picture", path }] : [];
     }
     if (hit.startsWith("proposal:")) {
@@ -298,20 +314,36 @@ export class Screen {
     this.select(order[next]);
   }
 
+  /** A paste of pictures into an input: they join `to` (each once) and true is returned; anything else is text (false). */
+  private attached(e: Key, to: string[], w: World, say: (note: string) => void): boolean {
+    if (!("text" in e) || !e.paste || !w.attach) return false;
+    const r = w.attach(e.text);
+    if (!r) return false;
+    if ("error" in r) say(r.error);
+    else {
+      for (const p of r.pictures) if (!to.includes(p)) to.push(p);
+      say("");
+    }
+    return true;
+  }
+
   private listKey(e: Key, w: World): Effect[] {
     const sel = this.focus.kind === "list" ? this.focus.key : null;
     const b = this.bottom;
     const at = atMatches(b.text, w.threads);
+    const bottomEmpty = b.empty && !this.bottomPictures.length;
     if ("text" in e) {
       // Typing on a thread's line that has no card opens a card to that thread.
-      if (b.empty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w)) {
+      if (bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w)) {
         const tk = sel.slice(THREAD.length);
         if (!this.drafts.includes(tk)) this.drafts.push(tk);
         const key = DRAFT + tk;
-        this.ui(key).editor.insert(e.text);
+        const u = this.ui(key);
+        if (!this.attached(e, u.pictures, w, n => (u.note = n))) u.editor.insert(e.text);
         this.open(key);
         return [];
       }
+      if (this.attached(e, this.bottomPictures, w, n => (this.note = n))) return [];
       b.insert(e.text);
       this.match = 0;
       this.note = "";
@@ -319,11 +351,13 @@ export class Screen {
     }
     switch (e.name) {
       case "enter":
-        if (b.text.trim()) {
+        if (b.text.trim() || this.bottomPictures.length) {
           if (at) return this.addressed(at, w);
-          const text = b.text;
+          const text = b.text.trim() ? b.text : "";
+          const pictures = this.bottomPictures;
           b.clear();
-          return [{ type: "ask", text }];
+          this.bottomPictures = [];
+          return [{ type: "ask", text, ...withPics(pictures) }];
         }
         if (!sel) return [];
         if (sel.startsWith(CARD) || sel.startsWith(DRAFT)) this.open(sel);
@@ -347,16 +381,22 @@ export class Screen {
         return [];
       }
       case "esc":
-        if (!b.empty) return [];
+        if (!bottomEmpty) return [];
         this.select(null);
         this.note = "";
         return [];
       case "ctrl-c":
-        if (!b.empty) {
+        if (!bottomEmpty) {
           b.clear();
+          this.bottomPictures = [];
           return [];
         }
         return [{ type: "quit" }];
+      case "backspace":
+        // On an empty line Backspace drops the newest picture.
+        if (b.empty) this.bottomPictures.pop();
+        else b.key(e);
+        return [];
       case "ctrl-v":
         this.cycleView(w);
         return [];
@@ -392,8 +432,11 @@ export class Screen {
     }
     if (!this.drafts.includes(t.key)) this.drafts.push(t.key);
     const key = DRAFT + t.key;
-    const ed = this.ui(key).editor;
+    const u = this.ui(key);
+    const ed = u.editor;
     if (at.rest) ed.set(ed.empty ? at.rest : `${ed.text}\n${at.rest}`);
+    for (const p of this.bottomPictures) if (!u.pictures.includes(p)) u.pictures.push(p);
+    this.bottomPictures = [];
     this.bottom.clear();
     this.match = 0;
     this.open(key);
@@ -462,7 +505,7 @@ export class Screen {
 
   /** Esc out of a card: back to the list, its row selected. An empty unfiled card goes away. */
   private leave(key: string, u: CardUi) {
-    if (key.startsWith(DRAFT) && u.editor.empty && u.mode.kind === "edit") {
+    if (key.startsWith(DRAFT) && u.editor.empty && !u.pictures.length && u.mode.kind === "edit") {
       this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
       this.dropUi(key);
       this.select(null);
@@ -474,6 +517,7 @@ export class Screen {
   /** Keys every card's input shares. Returns null when the key is not one of them. */
   private common(e: Key, key: string, u: CardUi, card: Card | null, w: World): Effect[] | null {
     if ("text" in e) {
+      if (this.attached(e, u.pictures, w, n => (u.note = n))) return [];
       u.editor.insert(e.text);
       u.note = "";
       return [];
@@ -482,9 +526,17 @@ export class Screen {
       case "esc":
         this.leave(key, u);
         return [];
+      case "backspace":
+        // On an empty input Backspace drops the newest picture first (then, on an agent's card, the pick).
+        if (u.editor.empty && u.pictures.length) {
+          u.pictures.pop();
+          return [];
+        }
+        break;
       case "ctrl-c":
-        if (!u.editor.empty) {
+        if (!u.editor.empty || u.pictures.length) {
           u.editor.clear();
+          u.pictures = [];
           return [];
         }
         if (u.pick !== null) {
@@ -513,7 +565,7 @@ export class Screen {
     if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
       // The words go exactly as typed; only an input of nothing but spaces counts as empty.
       const words = u.editor.text.trim() ? u.editor.text : "";
-      if (!words) {
+      if (!words && !u.pictures.length) {
         u.note = "type what to send";
         return [];
       }
@@ -524,7 +576,7 @@ export class Screen {
       u.mode = { kind: "sending" };
       u.note = "";
       const keep = e.name !== "enter";
-      return [{ type: "send-new", thread: tk, words: u.editor.text, wantsReply: keep, resolve: !keep }];
+      return [{ type: "send-new", thread: tk, words, wantsReply: keep, resolve: !keep, ...withPics(u.pictures) }];
     }
     u.editor.key(e);
     return [];
@@ -555,7 +607,7 @@ export class Screen {
         // Never send a pick made among other choices than the card shows now.
         if (u.pick !== null && u.choicesSig !== choicesSig(card)) u.pick = null;
         const words = composeAnswer(card, u.pick, u.editor.text);
-        if (!words) {
+        if (!words && !u.pictures.length) {
           u.note = choices.options.length ? `pick an option (1–${choices.options.length}) or type an answer` : "type an answer";
           return [];
         }
@@ -570,14 +622,16 @@ export class Screen {
             u.note = "the dispatcher is still looking; Esc cancels";
             return [];
           }
+          const pictures = u.pictures;
           u.editor.clear();
           u.pick = null;
-          return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: false, before: card }];
+          u.pictures = [];
+          return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: false, before: card, ...withPics(pictures) }];
         }
         u.mode = { kind: "sending" };
         u.note = "";
         const keep = e.name !== "enter";
-        return [{ type: "send", id: card.id, words, wantsReply: keep, resolve: !keep }];
+        return [{ type: "send", id: card.id, words, wantsReply: keep, resolve: !keep, ...withPics(u.pictures) }];
       }
       case "backspace":
         if (u.editor.empty && u.pick !== null) u.pick = null;
@@ -602,17 +656,19 @@ export class Screen {
       case "enter":
       case "alt-enter":
       case "ctrl-s": {
-        if (!u.editor.empty) {
+        if (!u.editor.empty || u.pictures.length) {
           if (w.looking(card.id)) {
             u.note = "the dispatcher is still looking; Esc cancels it";
             return [];
           }
           const text = u.editor.text;
+          const pics = withPics(u.pictures);
           u.editor.clear();
+          u.pictures = [];
           u.note = "";
           // A card whose thread is gone: the words are its answer, not a message to store.
-          if (card.party === "thread") return [{ type: "dispatch", id: card.id, text, record: false, escalate: false, before: card }];
-          return [{ type: "dispatch", id: card.id, text, record: true, escalate: false, before: card }];
+          if (card.party === "thread") return [{ type: "dispatch", id: card.id, text, record: false, escalate: false, before: card, ...pics }];
+          return [{ type: "dispatch", id: card.id, text, record: true, escalate: false, before: card, ...pics }];
         }
         if (w.looking(card.id)) {
           u.note = "the dispatcher is still looking; Esc cancels it";
@@ -626,7 +682,9 @@ export class Screen {
         if (p) return this.carry(card, u, u.proposal, w, false);
         // No proposal: the newest words were never answered (a failed or cancelled call): ask again.
         const words = lastOwnerWords(card);
-        if (words && card.turn !== "owner") return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: false, before: beforeLastOwner(card) }];
+        const pictures = lastOwnerPictures(card);
+        if ((words || pictures.length) && card.turn !== "owner")
+          return [{ type: "dispatch", id: card.id, text: words ?? "", record: false, escalate: false, before: beforeLastOwner(card), ...withPics(pictures) }];
         u.note = "type to talk to the dispatcher";
         return [];
       }
@@ -635,13 +693,16 @@ export class Screen {
           u.note = "the dispatcher is still looking; Esc cancels it";
           return [];
         }
-        const words = lastOwnerWords(card) ?? proposals[0]?.text ?? null;
-        if (!words) {
+        // A gone thread's answer is not stored: its words and pictures are the proposal's.
+        const last = lastOwnerWords(card);
+        const words = last ?? proposals[0]?.text ?? null;
+        const pictures = last !== null ? lastOwnerPictures(card) : (proposals[0]?.pictures ?? []);
+        if (!words && !pictures.length) {
           u.note = "nothing to ask again yet";
           return [];
         }
         const before = card.party === "thread" ? card : beforeLastOwner(card);
-        return [{ type: "dispatch", id: card.id, text: words, record: false, escalate: true, before }];
+        return [{ type: "dispatch", id: card.id, text: words ?? "", record: false, escalate: true, before, ...withPics(pictures) }];
       }
       case "up":
       case "down":

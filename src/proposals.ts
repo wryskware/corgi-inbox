@@ -3,19 +3,22 @@
 //! object, so a restart shows it again; carrying one out looks the target up
 //! fresh. Reads the shape `toStored` (dispatch.ts) writes and the one
 //! `StoredProposal` in cards.ts describes.
-import type { Card, Message } from "./cards";
+import { ownerPictures, type Card, type Message } from "./cards";
 import type { Preset } from "./presets";
 
+/** `pictures`: the answered message's own, when it had any (see `StoredProposal`). */
+type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
 export type Shown =
-  | { kind: "forward"; thread: string; title: string; text: string; verbatim: boolean; reason: string }
-  | { kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; text: string; verbatim: boolean; reason: string }
-  | { kind: "reopen"; card: string; question: string; text: string; verbatim: boolean; reason: string };
+  | ({ kind: "forward"; thread: string; title: string } & Base)
+  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset } & Base)
+  | ({ kind: "reopen"; card: string; question: string } & Base);
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export function readStored(v: any): Shown | null {
   if (!v || typeof v !== "object" || typeof v.text !== "string") return null;
-  const base = { text: v.text, verbatim: v.verbatim === true, reason: str(v.reason) };
+  const pictures = Array.isArray(v.pictures) ? v.pictures.filter((p: unknown): p is string => typeof p === "string") : [];
+  const base: Base = { text: v.text, verbatim: v.verbatim === true, reason: str(v.reason), ...(pictures.length ? { pictures } : {}) };
   if (v.kind === "forward" && typeof v.thread === "string") return { kind: "forward", thread: v.thread, title: str(v.title) || v.thread, ...base };
   if (v.kind === "reopen" && typeof v.card === "string") return { kind: "reopen", card: v.card, question: str(v.question), ...base };
   if (v.kind === "new_thread") {
@@ -51,6 +54,17 @@ export function activeProposals(card: Card): Shown[] {
 export function lastOwnerWords(card: Card): string | null {
   for (let i = card.messages.length - 1; i >= 0; i--) if (card.messages[i].from === "owner") return card.messages[i].text;
   return card.origin === "owner" ? card.question : null;
+}
+
+/** The pictures that came with `lastOwnerWords`. */
+export function lastOwnerPictures(card: Card): string[] {
+  for (let i = card.messages.length - 1; i >= 0; i--) if (card.messages[i].from === "owner") return card.messages[i].pictures ?? [];
+  return card.origin === "owner" ? card.pictures : [];
+}
+
+/** The pictures a carried proposal sends: every picture the owner put on the card, then the proposal's own, each once. */
+export function carriedPictures(card: Card, p: Shown): string[] {
+  return [...new Set([...ownerPictures(card), ...(p.pictures ?? [])])];
 }
 
 /** The card as it was before the owner's newest message, for asking the dispatcher about that message again. */

@@ -10,7 +10,7 @@ test("keys, mouse and paste", () => {
     { mouse: "wheel-down", x: 0, y: 0, button: 65 },
   ]);
   expect(p.feed("\x1b[200~line1\rline2")).toEqual([]);
-  expect(p.feed("\x1b[201~")).toEqual([{ text: "line1\nline2" }]);
+  expect(p.feed("\x1b[201~")).toEqual([{ text: "line1\nline2", paste: true }]);
   // Function keys do nothing.
   expect(p.feed("\x1bOP\x1b[15~")).toEqual([]);
   // A sequence split across reads.
@@ -37,5 +37,5 @@ test("Alt+Enter (Escape then Enter in one read) is its own key; Ctrl+J is a new 
 
 test("a paste with new lines and Enter in it is text: it never presses Enter", () => {
   const p = new InputParser();
-  expect(p.feed("\x1b[200~one\r\ntwo\rthree\n\x1b[201~")).toEqual([{ text: "one\ntwo\nthree\n" }]);
+  expect(p.feed("\x1b[200~one\r\ntwo\rthree\n\x1b[201~")).toEqual([{ text: "one\ntwo\nthree\n", paste: true }]);
 });

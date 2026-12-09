@@ -41,7 +41,15 @@ export interface CardOption {
 
 /** A dispatcher proposal as stored on its message, so a restart shows it
  * again. Things are named by plain keys and ids, never by live objects. */
-export type StoredProposal = { text: string; verbatim: boolean; reason: string } & (
+export type StoredProposal = {
+  text: string;
+  verbatim: boolean;
+  reason: string;
+  /** The pictures of the message the dispatcher answered, kept here because a
+   * gone thread's answer is not stored as a message. Carrying it sends these
+   * with every picture the owner put on the card (`carriedPictures`). */
+  pictures?: string[];
+} & (
   | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
   | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: { name: string; agent: "claude" | "codex"; model: string; effort: string } }
   | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
@@ -396,6 +404,8 @@ export interface SayOptions {
   sentTo?: string;
   /** Enter: the card moves to `resolved/`. */
   resolve?: boolean;
+  /** Pictures the owner pasted with the words. */
+  pictures?: string[];
 }
 
 export class CardStore {
@@ -664,6 +674,7 @@ export class CardStore {
     const at = now.toISOString();
     return this.changeOpen(id, c => {
       const m: Message = { at, from: "owner", text };
+      if (o.pictures?.length) m.pictures = [...o.pictures];
       if (o.wantsReply !== undefined) m.wants_reply = o.wantsReply;
       if (o.reached !== undefined) m.reached = o.reached;
       if (o.sentTo !== undefined) m.sent_to = o.sentTo;
@@ -822,12 +833,27 @@ export function replyLine(id: string, wantsReply: boolean): string {
     : `(Resolved, no reply needed. To come back on it: whistle reply ${id} "…")`;
 }
 
+/** The owner's words as a thread receives them: unchanged, then one
+ * `Picture: PATH` line per picture. Every route to a thread goes through it. */
+export function withPictures(words: string, pictures: readonly string[] = []): string {
+  return [...(words ? [words] : []), ...pictures.map(p => `Picture: ${p}`)].join("\n");
+}
+
+/** Every picture the owner put on a card, each once: the card's own on a card
+ * the owner opened (an agent's card's own are the agent's), then each owner message's. */
+export function ownerPictures(card: Card): string[] {
+  // The dispatcher also reads old item files as they are, without `messages` or `pictures`.
+  const own = card.origin === "owner" ? (card.pictures ?? []) : [];
+  return [...new Set([...own, ...(card.messages ?? []).flatMap(m => (m.from === "owner" ? (m.pictures ?? []) : []))])];
+}
+
 /** Every message a card sends to a thread: the label line, the owner's words
- * unchanged, and the line on how to reply. The first owner message on an
- * agent's card names the question (or, after an objection to a shipped pick,
- * says so); later ones, and an owner's card handed to a thread, carry the
- * words alone. Call it before the message is recorded with `say`. */
-export function cardMessage(card: Card, words: string, o: { wantsReply: boolean }): string {
+ * unchanged with their pictures (`withPictures`), and the line on how to
+ * reply. The first owner message on an agent's card names the question (or,
+ * after an objection to a shipped pick, says so); later ones, and an owner's
+ * card handed to a thread, carry the words alone. Call it before the message
+ * is recorded with `say`. */
+export function cardMessage(card: Card, words: string, o: { wantsReply: boolean; pictures?: readonly string[] }): string {
   const first = card.origin === "agent" && !card.messages.some(m => m.from === "owner");
   let head = "";
   if (first)
@@ -835,7 +861,10 @@ export function cardMessage(card: Card, words: string, o: { wantsReply: boolean 
       card.objected_at && card.pick
         ? `Objection to what you shipped for "${card.question}" (you went ahead with ${card.pick.label}): `
         : `Answer to your question "${card.question}": `;
-  return `[whistle card ${card.id}] ${head}${words}\n${replyLine(card.id, o.wantsReply)}`;
+  const label = `[whistle card ${card.id}] ${head}`;
+  // Pictures with no words: the label line ends there, and the pictures follow on their own lines.
+  const body = words || !o.pictures?.length ? label + withPictures(words, o.pictures) : `${label.trimEnd()}\n${withPictures("", o.pictures)}`;
+  return `${body}\n${replyLine(card.id, o.wantsReply)}`;
 }
 
 /** The live thread a card is with, or null when it no longer exists (or the
