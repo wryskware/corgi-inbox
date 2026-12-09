@@ -98,6 +98,11 @@ export function atMatches(text: string, threads: Thread[]): { name: string; rest
   return { name: m[1], rest: m[2] ?? "", threads: hits };
 }
 
+/** Names the set of choices a card shows now, so a pick can be tied to the set it was made among. */
+function choicesSig(c: Card): string {
+  return currentChoices(c).options.map(o => o.label).join("\u0000");
+}
+
 export class Screen {
   focus: Focus = { kind: "list", key: null };
   /** The line at the bottom: typing with no card open goes here. */
@@ -159,8 +164,9 @@ export class Screen {
           continue;
         }
         const u = this.uis.get(k)!;
-        const sig = currentChoices(c).options.map(o => o.label).join("\u0000");
-        if (u.choicesSig && u.choicesSig !== sig) u.pick = null;
+        // A pick belongs to the set of choices it was made among: a new set drops it.
+        const sig = choicesSig(c);
+        if (u.pick !== null && u.choicesSig !== sig) u.pick = null;
         u.choicesSig = sig;
         const n = activeProposals(c).length;
         if (u.proposal >= n) u.proposal = Math.max(0, n - 1);
@@ -206,7 +212,11 @@ export class Screen {
     }
     if (hit.startsWith("option:")) {
       const k = this.openKey;
-      if (k && this.ui(k).editor.empty) this.ui(k).pick = Number(hit.slice(7));
+      const c = k?.startsWith(CARD) ? w.card(k.slice(CARD.length)) : null;
+      if (k && c && this.ui(k).editor.empty) {
+        this.ui(k).pick = Number(hit.slice(7));
+        this.ui(k).choicesSig = choicesSig(c);
+      }
       return [];
     }
     if (hit.startsWith("in:")) return []; // inside the open card
@@ -501,7 +511,8 @@ export class Screen {
     if (!("name" in e)) return [];
     const tk = key.slice(DRAFT.length);
     if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
-      const words = u.editor.text.trim();
+      // The words go exactly as typed; only an input of nothing but spaces counts as empty.
+      const words = u.editor.text.trim() ? u.editor.text : "";
       if (!words) {
         u.note = "type what to send";
         return [];
@@ -528,6 +539,7 @@ export class Screen {
         if (digit > choices.options.length) u.note = `there is no option ${digit}`;
         else {
           u.pick = digit - 1;
+          u.choicesSig = choicesSig(card);
           u.note = "";
         }
         return [];
@@ -540,6 +552,8 @@ export class Screen {
       case "enter":
       case "alt-enter":
       case "ctrl-s": {
+        // Never send a pick made among other choices than the card shows now.
+        if (u.pick !== null && u.choicesSig !== choicesSig(card)) u.pick = null;
         const words = composeAnswer(card, u.pick, u.editor.text);
         if (!words) {
           u.note = choices.options.length ? `pick an option (1–${choices.options.length}) or type an answer` : "type an answer";
@@ -602,6 +616,11 @@ export class Screen {
         }
         if (w.looking(card.id)) {
           u.note = "the dispatcher is still looking; Esc cancels it";
+          return [];
+        }
+        // Only plain Enter carries out a proposal: the other send keys do nothing on an empty input.
+        if (e.name !== "enter") {
+          u.note = p ? "Enter takes the highlighted proposal" : "type to talk to the dispatcher";
           return [];
         }
         if (p) return this.carry(card, u, u.proposal, w, false);

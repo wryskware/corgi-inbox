@@ -59,6 +59,34 @@ describe("summaries", () => {
     }
   });
 
+  test("a summary file corgi-inbox wrote (under `card`) is read, costs no call while its thread is unchanged, and is rewritten under `summary`", async () => {
+    const d = tmpDir();
+    try {
+      const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+      const { join } = require("node:path");
+      mkdirSync(join(d, "summaries"), { recursive: true });
+      const f = join(d, "summaries", "claude_old1.json");
+      const old = toSummary({ about: "the old tab wrote this", inflight: "waiting", needs: { kind: "question", line: "which one?" } });
+      writeFileSync(f, JSON.stringify({ key: "claude:old1", card: old, excerptHash: "", size: 10, mtimeMs: 1, updatedAt: 5 }));
+      const m = counting();
+      const summaries = new Summaries(new SummaryStore(d), m.fn);
+      expect(summaries.get("claude:old1")).toEqual(old);
+      // The thread has not changed since: no call, and the summary is still there.
+      const st = { size: 10, mtimeMs: 1 };
+      await summaries.refresh(job("claude:old1", () => ({ text: "x", size: 10, mtimeMs: 1 }), () => st));
+      expect(m.seen.length).toBe(0);
+      expect(summaries.get("claude:old1")).toEqual(old);
+      // The thread changed: one call, and the file is now in the new shape only.
+      await summaries.refresh(job("claude:old1", () => ({ text: "new words", size: 20, mtimeMs: 2 }), () => ({ size: 20, mtimeMs: 2 })));
+      expect(m.seen.length).toBe(1);
+      const stored = JSON.parse(readFileSync(f, "utf8"));
+      expect(stored.summary).toEqual(toSummary(reply));
+      expect("card" in stored).toBe(false);
+    } finally {
+      cleanup(d);
+    }
+  });
+
   test("at most two calls at once", async () => {
     const d = tmpDir();
     try {

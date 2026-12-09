@@ -3,7 +3,7 @@
 //! here before it becomes the agent, so the tab can show a thread's model and
 //! effort as started rather than guess them.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Launch } from "./send";
 
 export interface Launched {
@@ -29,6 +29,14 @@ export function launchedFrom(l: Launch, pane: number, now = new Date()): Launche
   }
   if (!model) return null;
   return { pane, agent: l.agent, model, effort, at: now.toISOString() };
+}
+
+/** The state folder a launch file belongs to: launch files are written to `STATE/outbox/`,
+ * and the new tab does not inherit the tab's settings, so the record goes beside the file
+ * and not wherever this process's own settings point. */
+export function stateOfLaunchFile(file: string, fallback: string): string {
+  const dir = dirname(resolve(file));
+  return basename(dir) === "outbox" ? dirname(dir) : fallback;
 }
 
 export function writeLaunched(state: string, r: Launched): void {

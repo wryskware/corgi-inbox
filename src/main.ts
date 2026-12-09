@@ -8,7 +8,7 @@ import { claudeCli, type ModelFn } from "./model";
 import { setting, stateDir, selfExe } from "./paths";
 import { launchNew, readLaunch } from "./send";
 import { readFileSync } from "node:fs";
-import { launchedFrom, writeLaunched } from "./launched";
+import { launchedFrom, stateOfLaunchFile, writeLaunched } from "./launched";
 import { runDispatchCommand, runPresetsCommand } from "./dispatch_cli";
 import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
@@ -76,7 +76,7 @@ async function main(argv: string[]) {
     if (Number.isInteger(pane) && pane >= 0)
       try {
         const rec = launchedFrom(readLaunch(readFileSync(rest[0], "utf8")), pane);
-        if (rec) writeLaunched(stateDir(), rec);
+        if (rec) writeLaunched(stateOfLaunchFile(rest[0], stateDir()), rec);
       } catch {}
     launchNew(rest[0], corgiBin());
   }

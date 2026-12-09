@@ -695,6 +695,8 @@ export function render(v: View, w: number, h: number): Frame {
     const first = body.findIndex(l => l.key === focusKey);
     let last = first;
     for (let i = first; i >= 0 && i < body.length && body[i].key === focusKey; i++) last = i;
+    // On an opened fold, show the rows it opened: as many of the lines under it as fit.
+    if (first >= 0 && focusKey.startsWith("fold:") && foldState(v.entries)[focusKey]) last = Math.min(body.length - 1, first + room - 1);
     if (first >= 0) {
       // Show the line above the card too (its thread), when it fits.
       const want = first > 0 && body[first - 1].key !== null && last - first + 2 <= room ? first - 1 : first;

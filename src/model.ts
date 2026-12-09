@@ -36,7 +36,6 @@ const DENIED_TOOLS = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Web
 export type ModelFn = (r: ModelRequest) => Promise<unknown>;
 
 export const SUMMARY_MODEL = setting("SUMMARY_MODEL", "CARD_MODEL") || "claude-haiku-5-5";
-export const DISPATCH_MODEL = setting("DISPATCH_MODEL", "ROUTE_MODEL") || "claude-sonnet-5-5";
 
 /** Variables that tie a process to a Corgi pane or a Claude Code session.
  * With them the call could report to Corgi as an agent or nest under a session. */

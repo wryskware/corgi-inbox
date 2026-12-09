@@ -3,8 +3,9 @@
 //! a cursor that moves through wrapped lines).
 import type { Key } from "./input";
 
+/** Cells on screen. A tab is kept in the text as typed and drawn as one space, so it measures one cell. */
 export function width(s: string): number {
-  return Bun.stringWidth(s);
+  return Bun.stringWidth(s.includes("\t") ? s.replaceAll("\t", " ") : s);
 }
 
 /** `s` cut to `w` cells with an ellipsis. Only for one-line summaries in the list. */

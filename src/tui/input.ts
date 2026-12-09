@@ -103,7 +103,7 @@ export class InputParser {
         this.paste += s.slice(0, end);
         s = s.slice(end + 6);
         // A paste is text, new lines and all: it never presses Enter.
-        out.push({ text: this.paste.replace(/\r\n?/g, "\n").replace(/\t/g, "  ") });
+        out.push({ text: this.paste.replace(/\r\n?/g, "\n") });
         this.paste = null;
         continue;
       }

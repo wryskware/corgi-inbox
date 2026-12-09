@@ -71,7 +71,13 @@ export class SummaryStore {
   get(key: string): StoredSummary | null {
     try {
       const v = JSON.parse(readFileSync(this.file(key), "utf8"));
-      return v && v.key === key ? v : null;
+      if (!v || v.key !== key) return null;
+      // A file corgi-inbox wrote keeps the summary under `card`: read it as it is, and the next write renames it.
+      if (!v.summary && v.card) {
+        const { card, ...rest } = v;
+        return { ...rest, summary: card };
+      }
+      return v.summary ? v : null;
     } catch {
       return null;
     }

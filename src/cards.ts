@@ -882,11 +882,12 @@ export function sameAsker(a: Asker, b: Asker): boolean {
 
 /** The owner's answer: the picked option, a typed note after it, or the typed text alone. */
 export function composeAnswer(card: Card, pick: number | null, text: string): string {
-  const note = text.trim();
   const o = pick !== null ? currentChoices(card).options[pick] : undefined;
   const chosen = o ? (o.line ? `${o.label}: ${o.line}` : o.label) : "";
-  if (chosen && note) return `${chosen} — ${note}`;
-  return chosen || note;
+  // Words added to a pick are joined to it, so the spaces around them go ("2", space, words).
+  if (chosen) return text.trim() ? `${chosen} — ${text.trim()}` : chosen;
+  // Words alone go exactly as typed; an input of nothing but spaces counts as empty.
+  return text.trim() ? text : "";
 }
 
 /** Where a card came from, for the screen. */
