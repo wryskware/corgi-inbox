@@ -54,7 +54,9 @@ export type StoredProposal = {
    * with every picture the owner put on the card (`carriedPictures`). */
   pictures?: string[];
 } & (
-  | { kind: "forward"; /** The thread's key and title when it was offered. */ thread: string; title: string }
+  | { kind: "forward"; /** The thread's key and title when it was offered (its topic's title, when it is on one). */ thread: string; title: string;
+      /** The topic the dispatcher sent it to, by id: checked again at your key (gone, closed since, the thread no longer on it). */
+      topic?: string }
   | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset;
       /** A new topic started from a card or a topic (`/new` there): its title and where it came from. `text` is its brief.
        * `offer`: it takes the offer on the card it came from (`from.card`), which is marked started when it starts.
@@ -124,6 +126,9 @@ export interface Card {
   objected_at?: string;
   /** A new topic the agent offers on this card; absent on a card that offers none. */
   offer?: Offer;
+  /** On a card of yours made by Ctrl+O in an agent's card: that card's id, the card your words are about. The dispatcher
+   * is shown it every time it is asked on this card. */
+  about?: string;
   /** Everything after the question, oldest first. */
   messages: Message[];
   /** Whose move it is, on an open card. */
@@ -505,6 +510,7 @@ export function normalize(v: unknown): Card | null {
     turn: oneOf(v.turn, ["owner", "agent", "dispatcher"] as const, "owner"),
   };
   if (typeof card.topic !== "string" || !ID_RE.test(card.topic)) delete card.topic;
+  if ("about" in card && (typeof card.about !== "string" || !ID_RE.test(card.about))) delete card.about;
   if ("offer" in card) {
     const offer = readOffer(v.offer);
     if (offer) card.offer = offer;

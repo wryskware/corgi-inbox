@@ -172,7 +172,8 @@ nothing, and says so.
   it blocks, its question or report, its options with the agent's pick, its pictures' paths, and its
   back-and-forth with who said what. A topic gives its lead session's last message, or, when that cannot be
   read, the topic's title and what it is about. The proposal shows the first rows of the brief, as many as
-  fit the screen (24 at most); it is sent whole, with your pictures' paths after it.
+  fit the screen (24 at most); it is sent whole, with your pictures' paths after it. When a card has
+  several proposals, only the highlighted one shows its brief; a new topic's title shows on each.
 - **The title** is the first line of your words, else the card's first line, else "from TITLE" for a topic;
   at most 80 characters. It is automatic: the new session's own title takes over when it has one, and Ctrl+N
   makes it yours.
@@ -180,6 +181,9 @@ nothing, and says so.
   pane as the session (the session id is added when the tab next sees the session in that pane, within 15
   minutes of the start, or when the session files or is written to), the preset, and `from`. The agent
   starts all the same if the file cannot be made; the tab waits at most a moment for the store's lock.
+- **In plain words.** Ctrl+O in an agent's card, with words such as "start that as a new topic", asks the
+  dispatcher about that card; a new topic it proposes is a new topic from that card, linked and briefed as
+  here, with the dispatcher's title (see [The dispatcher](#the-dispatcher)).
 - **The link is stored once**, in the new topic's file. The source's topic file is made first when its
   session has none. The new topic's history opens with "started from TITLE"; the source topic's history has
   "started a topic: TITLE" at the time it started. Enter or a click on either line opens the other topic, and
@@ -442,6 +446,7 @@ In an agent's card:
 | Ctrl+J | a new line |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new`. On a card that offers a new topic not taken yet, it takes the offer |
 | Ctrl+T | take the new topic the card offers, with what you typed as your words, through the same proposal; on a card with no offer, or one started already, it says so and does nothing |
+| Ctrl+O, with words typed | ask the dispatcher about this card, in plain words ("start that as a new topic"): your words become a card of yours, opened at once (Esc comes back here), and nothing is sent to the agent or changed on this card (see [The dispatcher](#the-dispatcher)); with nothing typed it says what to do |
 | Tab | go to the thread |
 | Esc | back to the topic if you opened the card there, otherwise back to the list (the draft is kept) |
 
@@ -551,17 +556,34 @@ Typing with no card open files a card and asks the dispatcher: one model call pe
 session. While it runs, the card shows what the model is doing (thinking, reading a file, searching,
 writing the answer), how long it has taken, and the model it runs on; Esc cancels it.
 
-- **What it is shown**: the workspaces and their folders, the presets, the live threads with their
-  summaries and transcript files, the open cards, the cards resolved in the last 14 days (at most 60),
-  the card's back-and-forth so far, and your new words. Summaries, transcripts and cards reach it inside
+- **What it is shown**: the workspaces and their folders, the presets, the topics, the live threads with
+  their summaries and transcript files, the open cards, the cards resolved in the last 14 days (at most 60),
+  the card's back-and-forth so far, and your new words. Each topic comes with its title, whether it is
+  closed, what it is about (its lead session's summary, or the last session's when no agent is on it), how
+  many cards it has open, and its live threads, the lead first (none when no agent is on it). Every topic
+  with a live session or an open card is listed (at most 60), then the others that changed in the last
+  14 days, newest first, at most 20. A live session with no topic file yet is shown as a topic of its own.
+  Each thread and each card names its topic. Titles, summaries, transcripts and cards reach it inside
   data fences, and it is told not to follow instructions in them.
+- **What it is shown about a card** (Ctrl+O in an agent's card, below): that card in full, as what your words
+  are about: its topic, its thread, its question or report, its back-and-forth, its options and the agent's
+  pick, and the new topic it offers, if any. It is told that you were reading it and have not answered it,
+  and that "that", "this" and "it" mean it.
 - **What it can read**: Read, Grep and Glob only, over the workspaces' folders, the threads' folders,
   the folders that hold their transcripts, and the pictures you pasted.
 - **What it cannot do**: write anything. Bash, edits, web, MCP, settings and slash commands are off.
   It sends nothing and starts nothing.
 - **What it does**: it answers on the card when it can, and otherwise proposes at most three places for
-  the words, best first:
-  - forward them to a live thread;
+  the words, best first, never the same place twice (a topic and its lead session are one place):
+  - send them to a topic: they go to the topic's lead session, and the proposal says "Send to TITLE", the
+    topic's title. A send to a live thread is shown under its topic's title the same way. A send it proposes
+    to a topic no agent is on becomes the next kind;
+  - start a thread on a topic no agent is on: the same start as Enter in that topic (see [Topics](#topics)),
+    in the folder and workspace of the session before it, on the preset the dispatcher names (← → change it),
+    with Whistle's brief holding your words as typed, never the model's;
+  - start a new topic: a new thread that starts as a topic of the title the dispatcher gives, in the workspace
+    and folder and on the preset it names. The title is cleaned to one line and cut at 80 characters, and the
+    proposal shows it before you press a key. The new topic's file is made in the new pane, as for `/new`;
   - start a new thread in a workspace, on a preset it names, with a few words of why;
   - reopen a resolved card, for a follow-up on something already answered.
 - **What would be sent** is shown with each proposal. When it is not your own words (you asked the
@@ -572,7 +594,23 @@ writing the answer), how long it has taken, and the model it runs on; Esc cancel
   press Enter.
 - **Carrying a proposal**: a forward sends your words to the thread with a reply wanted, and the card
   moves under that thread. A reopen sends them to the resolved card's thread, opens that card again,
-  and resolves this one. A new thread starts the tab (see below) and resolves the card.
+  and resolves this one. A new thread or a new topic starts the tab (see below) and resolves the card.
+- **Checked again at your key.** A send to a topic sends nothing, and says why, when the topic's file is
+  gone, when the topic was closed after the proposal was made, or when the thread is no longer on it; a send
+  whose thread is gone sends nothing, as before. A start on a topic sends nothing when the topic's file is
+  gone, when a session is on the topic now, when a thread was started on it a moment ago, or (for the
+  dispatcher's proposals) when it was closed after the proposal was made. One offer starts one topic.
+- **Ctrl+O in an agent's card**, with words typed, asks the dispatcher about that card. Nothing goes to the
+  card's agent, and the card is not answered or changed: only its input is emptied. Your words become a card of
+  yours, opened at once, with "about the card …" under its head; Esc goes back to the agent's card. The
+  dispatcher's answer and proposals land on that card of yours, which remembers the card it is about (its
+  `about` field), so a follow-up typed there, and a restart, show the dispatcher the same card. This first ask
+  runs on the dispatcher's usual model; Ctrl+O on your card asks again on the escalation model. A new topic it
+  proposes there starts from that card, as `/new` in it would: in that card's session's folder and workspace
+  (whatever folder the dispatcher names), linked to it and its topic, with Whistle's brief
+  (the card in full, your words as typed, and the card's offer when it has one not taken yet), and titled by the
+  dispatcher. Taking it marks the card's offer started, as Ctrl+T does. With nothing typed, Ctrl+O says what to
+  do and asks nothing.
 - **The model**: `claude-sonnet-5-5` at medium effort, named on its message. **Ctrl+O** asks the same
   words again on the escalation model, `claude-opus-5-5` at medium. Both come from the presets file.
   A call times out after 150 s; a failed or cancelled call leaves a note, and Enter asks again.
@@ -738,8 +776,9 @@ The presets file sets the dispatcher’s models at startup. The tab’s `/model`
 ```sh
 whistle excerpt claude /path/to/transcript.jsonl   # the excerpt a summary would see; no call
 whistle summary claude /path/to/transcript.jsonl   # one summary call, timed
-whistle dispatch [--card ID] [--model M --effort E] [--prompt] TEXT|--stdin
+whistle dispatch [--card ID] [--about ID] [--model M --effort E] [--prompt] TEXT|--stdin
                                                    # one dispatcher call, timed, as JSON; sends nothing
+                                                   # --about ID: about that card, as Ctrl+O in it
                                                    # --prompt prints the prompt and folders, no call
 whistle dispatch-eval [--limit N] [--concurrency K] [--offset N] [--model M --effort E]
                                                    # measures the dispatcher on the resolved cards

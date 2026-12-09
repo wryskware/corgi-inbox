@@ -97,6 +97,8 @@ export interface OpenCard {
   wait?: LiveState | null;
   /** A card whose thread is gone, in a topic no agent is on: Enter proposes a new thread on the topic. */
   noAgent?: boolean;
+  /** A card of yours made by Ctrl+O in an agent's card: that card's first line and its topic's title (agent text). */
+  about?: { line: string; place: string } | null;
 }
 
 export interface View {
@@ -682,6 +684,10 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
     }
   } else if (c && (c.party === "dispatcher" || !c.from)) {
     para([["you asked", { fg: palette.warm, bold: true }], [` · ${ageOf(now, c.created)}`, { fg: palette.dim }]]);
+    // Asked with Ctrl+O in an agent's card: which card the words are about.
+    if (o.about?.line) para([["about the card ", { fg: palette.faint }], [`"${truncate(printable(o.about.line), Math.max(8, inner - 40))}"`, { fg: palette.dim }],
+      ...(o.about.place ? [[` · ${truncate(printable(o.about.place), 30)}`, { fg: palette.faint }] as Seg] : [])]);
+    else if (o.about) para([["about a card that is no longer open", { fg: palette.faint }]]);
   } else if (c?.from) {
     const head: Seg[] = [];
     if (c.origin === "owner") head.push(["you", { fg: palette.warm, bold: true }], [" · to", { fg: palette.dim }]);
@@ -707,7 +713,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
         const preset = o.presetFor(i, p);
         segs.push([p.topic?.join ? `Start a thread on ${printable(p.topic.title)}` : p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
         segs.push([`  ‹ ${preset?.name ?? "no preset"} ›`, { fg: palette.magenta, bold: sel }]);
-      } else if (p.kind === "forward") segs.push([`Send to ${p.title}`, { fg: palette.fg, bold: sel }]);
+      } else if (p.kind === "forward") segs.push([`Send to ${printable(p.title)}`, { fg: palette.fg, bold: sel }]);
       else segs.push([`Reopen "${p.question || p.card}" and send it there`, { fg: palette.fg, bold: sel }]);
       if (p.reason) segs.push([`   ${p.reason}`, { fg: palette.dim }]);
       para(segs, 2, `proposal:${i}`);
@@ -717,10 +723,12 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
         const what = preset ? `${preset.model}, effort ${preset.effort}${preset.agent === "claude" ? "" : ` (${preset.agent})`}` : "no preset: nothing can start";
         para([["    " + what + (p.workspace.cwd ? ` · in ${p.workspace.cwd}` : ""), { fg: palette.faint }]], 4, `proposal:${i}`);
       }
-      if (p.kind === "new_thread" && p.topic) {
-        // What the new session is told, written by Whistle: shown here, cut when long, and sent whole.
+      // A new topic's title shows on every proposal for one: it is the one thing a model may have written.
+      if (p.kind === "new_thread" && p.topic && !p.topic.join) para([["    titled ", { fg: palette.faint }], [printable(p.topic.title), { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
+      if (sel && p.kind === "new_thread" && p.topic) {
+        // What the new session is told, written by Whistle: shown for the highlighted proposal, cut when long, and sent
+        // whole. The others keep to their own line, so several proposals with briefs do not push each other off the screen.
         if (p.topic.join) para([[`    it joins the topic in ${p.workspace.name}, whose sessions are gone; the topic's open cards become its own`, { fg: palette.faint }]], 4, `proposal:${i}`);
-        else para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
         para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
         const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
         let shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
@@ -862,16 +870,18 @@ function hintFor(o: OpenCard, options: number): string {
     return `Enter send to the dispatcher · Ctrl+J new line · Ctrl+O ask again on ${o.escalate} · Ctrl+D close · Esc back to the list`;
   // An offer of a new topic not taken yet: Ctrl+T takes it (what is typed goes with it as your words).
   const offer = o.card.origin === "agent" && untakenOffer(o.card) ? " · Ctrl+T start it as a new topic" : "";
+  // Your words to the dispatcher about this card, sent nowhere else: they become a card of yours.
+  const ask = " · Ctrl+O ask the dispatcher about this card";
   // A report with nothing typed: Enter closes it as seen, and sends nothing.
   if (seenCloses(o.card) && u.editor.empty && !u.pictures.length)
-    return `Enter seen, close${offer} · type to reply${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
+    return `Enter seen, close${offer} · type to reply, or type and Ctrl+O to ask the dispatcher about it${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
   if (o.threadState === "gone") return o.noAgent
     ? `the thread is gone and no agent is on its topic: Enter proposes a new thread on the topic with your answer, then Ctrl+O there asks the dispatcher${offer} · Ctrl+D close · Esc back to the list`
-    : `the thread is gone: Enter asks the dispatcher where your answer should go${offer} · Ctrl+D close · Esc back to the list`;
+    : `the thread is gone: Enter asks the dispatcher where your answer should go${offer}${ask} · Ctrl+D close · Esc back to the list`;
   const pick = options ? "digit pick · " : "";
   // Ctrl+D is named only where it works: not on a question its thread still waits on.
   const close = closable(o.card, true) ? " · Ctrl+D close, nothing sent" : "";
-  return `${pick}Enter send and resolve${offer} · Alt+Enter or Ctrl+S send and keep open · Ctrl+J new line · Tab go to the thread${close} · Esc back to the list`;
+  return `${pick}Enter send and resolve${offer} · Alt+Enter or Ctrl+S send and keep open${ask} · Ctrl+J new line · Tab go to the thread${close} · Esc back to the list`;
 }
 
 /** The open card in its box, at most `maxH` lines; a taller card scrolls inside itself, newest part showing. */

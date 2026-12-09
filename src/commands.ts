@@ -146,6 +146,7 @@ export const keyHelp = [
   "Alt+Enter or Ctrl+S send and ask for a reply on the card",
   "/new [PRESET] [WORDS] start a new topic from this card (you confirm it on a card of yours; nothing goes to the agent)",
   "Ctrl+T start the new topic an agent's card offers, what you typed going with it (confirmed the same way; /new there takes it too)",
+  "Ctrl+O ask the dispatcher about this card, with what you typed (\"start that as a new topic\"); nothing goes to the agent",
   "Other /words go to the agent as typed · //new sends a literal /new",
   "Ctrl+D close a card that can be closed silently · Tab go to the thread",
   "Its thread gone and no agent on its topic: Enter proposes a new thread on the topic with your answer · Ctrl+O there asks the dispatcher",

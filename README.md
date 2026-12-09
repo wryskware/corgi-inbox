@@ -46,10 +46,11 @@ The card draws markdown in replies from the agent and the dispatcher. Your words
 
 ### One input for everything else
 
-Typing on the bottom line asks the **dispatcher**: a small, read-only model call that is shown your live
-threads, a summary of each, and your open and recent cards. It answers when it can. When your words
-belong somewhere, it proposes where: send them to a live thread, start a new thread, or reopen a card
-you already answered. Enter takes the highlighted proposal. Nothing is sent, and no thread is started,
+Typing on the bottom line asks the **dispatcher**: a small, read-only model call that is shown your
+topics, your live threads with a summary of each, and your open and recent cards. It answers when it can.
+When your words belong somewhere, it proposes where: send them to a topic, start a thread on a topic no
+agent is on, start a new topic with a title it gives, start a new thread, or reopen a card you already
+answered. Enter takes the highlighted proposal. Nothing is sent, and no thread is started,
 without your key. While it works, the card shows what its model is doing (thinking, reading a file,
 searching, writing the answer), how long it has taken, and the model it runs on.
 
@@ -78,6 +79,11 @@ Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
 An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card
 shows the offer, and Ctrl+T starts it through the same confirm step.
+
+In plain words works too: type in an agent's card, for example "start that as a new topic", and press
+Ctrl+O. Nothing goes to the agent. Your words go to the dispatcher with that card in view, on a card of
+yours (Esc goes back), and a new topic it proposes starts from that card, with Whistle's brief and the
+dispatcher's title, after you confirm it.
 
 ![A report that offers a new topic: its title, the doc the agent wrote, and Ctrl+T to start it](docs/img/offer.png)
 

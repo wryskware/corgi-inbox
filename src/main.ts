@@ -42,7 +42,7 @@ whistle hook prompt|stop --agent codex|antigravity   remember requested replies 
 whistle migrate --from DIR            move the corgi-inbox state folder DIR into Whistle's
 whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call
 whistle summary PROVIDER TRANSCRIPT   make one summary (one model call) and print it
-whistle dispatch [--card ID] [--model M --effort E] TEXT   one dispatcher call, timed; sends nothing
+whistle dispatch [--card ID] [--about ID] [--model M --effort E] TEXT   one dispatcher call, timed; sends nothing
 whistle dispatch-eval [--limit N] [--concurrency K] [--offset N] [--model M --effort E]
                                       measure the dispatcher on the state folder's resolved cards
 whistle presets [--init]              the presets in use and where the file is; --init writes the default file
