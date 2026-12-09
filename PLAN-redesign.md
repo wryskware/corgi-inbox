@@ -1,11 +1,11 @@
 # Plan: the inbox redesign (started 2026-12-08)
 
-A working plan, filled in as Wrysk decides each topic. It is not a spec: where it is silent, do the
+A working plan, filled in as the user decides each topic. It is not a spec: where it is silent, do the
 plain thing. `PLAN-decisions.md` is the earlier plan this builds on.
 
 ## Where this comes from
 
-Wrysk used the inbox for a full round and wrote notes. The round's own files (57 answered items) say:
+The user used the inbox for a full round and wrote notes. The round's own files (57 answered items) say:
 
 - 56 of 57 answers were typed sentences, not a bare option pick. Median answer about 120 characters,
   longest about 700, typed into a one-line box.
@@ -19,11 +19,11 @@ Everything on screen is a **topic card**: one topic, one party on the other end,
 and an end (resolved, or handed to a thread).
 
 - An agent opens a card by filing a question. The other party is the thread that asked.
-- Wrysk opens a card by typing with no card focused. The other party is the dispatcher, until the card
+- The user opens a card by typing with no card focused. The other party is the dispatcher, until the card
   is handed to a thread.
 - Typing happens in the card. Text typed in a card goes to that card's party, with no routing call.
 
-## Decided by Wrysk
+## Decided by the user
 
 - **The dispatcher is a small agent with read-only tools, with a fast lane** (2026-12-08: "C"). It
   answers on the card when it can, and otherwise proposes one action to confirm: forward the words to a
@@ -46,7 +46,7 @@ and an end (resolved, or handed to a thread).
   effort are on screen before anything starts.
   - Starting list: Opus high, Opus xhigh, Fable high, Fable xhigh. Codex presets join once its model and
     effort flags are checked through `corgi agent codex`, as Claude's were.
-  - The list is a small file Wrysk can edit.
+  - The list is a small file the user can edit.
   - The dispatcher itself runs on Sonnet 5.5 at medium, named on the card, with one key to ask again on
     Opus when an answer is thin.
 - **The next card stays with the thread** (2026-12-08: "B. maybe we should keep kind tho, at least as a
@@ -59,17 +59,17 @@ and an end (resolved, or handed to a thread).
   share this. it should have generic wording and also not gender the user"). Everything the program, its
   help, its messages to threads, the dispatcher's prompt, the mod and the README say is about "the user"
   (to an agent) or "you" (on the screen). No text names a person or uses he or she for the user. The plan
-  files keep Wrysk's own words as the record of the decisions.
+  files keep the user's own words as the record of the decisions.
 - **The name is Whistle** (2026-12-08: "whistle"). A herding dog works to its handler's whistle. The
   rename lands with the mod's native tools, so agents' rules change once, and `corgi-inbox` stays as an
   alias for a while.
 
-## Called by the planner; Wrysk can veto
+## Called by the planner; the user can veto
 
 - Wrapping text and inputs that grow go first, as their own small fix, before the redesign.
 - No back or history button. Resolved topics stay on disk, and the dispatcher is shown the recent ones,
   so a plain sentence reopens one.
-- Nothing is sent to a thread, and no thread is started, without a key from Wrysk. Enter in a card is
+- Nothing is sent to a thread, and no thread is started, without a key from the user. Enter in a card is
   that key. A dispatcher proposal needs its own confirming key, as the router box does today.
 - Every message from a card carries the card's label, so a thread with several open cards can tell
   them apart.
@@ -77,11 +77,11 @@ and an end (resolved, or handed to a thread).
   jumped to. One key narrows the view to everything, this workspace or this thread, with counts. Another
   changes the sort (the default above, priority, kind, workspace, age).
 - Three priorities: high, normal, low. An agent files low or normal, and high only when it says what is
-  blocked; an approval counts as high. Wrysk can retag any card with a key, and that tag sticks.
-- **The Claude mod is built, as a layer over the command** (Wrysk, 2026-12-08: "this seems like the use
+  blocked; an approval counts as high. The user can retag any card with a key, and that tag sticks.
+- **The Claude mod is built, as a layer over the command** (the user, 2026-12-08: "this seems like the use
   case for the claude mod"). This reverses the same day's "not wanted now" in `PLAN-decisions.md`,
   because cards that hold a back-and-forth are what it is for. The mod lives in
-  `/home/wrysk/wryskware/claude-mods/mods/`, as `labd-watch` does, and for Claude threads it:
+  `~/wryskware/claude-mods/mods/`, as `labd-watch` does, and for Claude threads it:
   - offers `ask` and `reply` as native tools, so the rules sit in the tool's own description and no
     project needs a line in its agent rules;
   - knows which card's message started a turn, and at the end of that turn tells the agent when the
@@ -99,13 +99,13 @@ and an end (resolved, or handed to a thread).
 
 ## To check before building
 
-- **Corgi's side panel for the inbox tab** (Wrysk, 2026-12-08: "if inbox has new messages, i can click
+- **Corgi's side panel for the inbox tab** (the user, 2026-12-08: "if inbox has new messages, i can click
   or see it in the corgi side panel to go to that tab/pane"). Corgi's help shows `corgi claim PROVIDER
   --pane ID` and an `attention` field on every pane, but not how a program that is not an agent raises
   it. Find out from Corgi's own documentation or author; do not guess at its hook sender.
 - How long a dispatcher answer takes, measured in the tab.
 
-## The screen (a mock-up for Wrysk to react to, not yet agreed)
+## The screen (a mock-up for the user to react to, not yet agreed)
 
 The queue is the screen. Threads are the groups, cards are the lines, and the focused card opens in
 place with its own input. The colours are today's.
@@ -160,11 +160,11 @@ place with its own input. The colours are today's.
   pick, each picture's path, and the back-and-forth so far. Its input grows as the text wraps.
 - **A thread that waits but filed no card** has a line with its summary. Enter goes to it; typing opens
   a card to it.
-- **Cards Wrysk opened** sit in their own group.
+- **Cards the user opened** sit in their own group.
 - **Shipped without you, working, and idle or asleep** are three folds on one line.
 - **The line at the bottom** opens a new card. Typing with no card open goes there.
 
-A card Wrysk opened, with the dispatcher's answer and its proposal:
+A card the user opened, with the dispatcher's answer and its proposal:
 
 ```
  You asked                                                                              
@@ -183,19 +183,19 @@ A card Wrysk opened, with the dispatcher's answer and its proposal:
  └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Keys, all open to change once Wrysk has used them:
+Keys, all open to change once the user has used them:
 
 - In the list: ↑ ↓ move, Enter opens a card, any typing starts a new card.
 - In an agent's card: a digit picks an option while the input is empty; Enter sends and resolves;
   Alt+Enter sends and keeps the card open, and tells the agent a reply is wanted; Ctrl+J is a new line;
   Tab goes to the thread; Esc goes back to the list.
-- In a card Wrysk opened: Enter sends to the dispatcher, or takes the highlighted proposal; ← → change
+- In a card the user opened: Enter sends to the dispatcher, or takes the highlighted proposal; ← → change
   the preset; Ctrl+O asks again on Opus; Ctrl+D closes the card.
 - Anywhere in the list: one key changes the view, one the sort, one the focused card's priority.
 
 ## Order of work
 
-Wrysk, 2026-12-08: "i wouldnt worry about making the work incremental. basically just do everything with
+The user, 2026-12-08: "i wouldnt worry about making the work incremental. basically just do everything with
 no intermediate requirement. so like if 1 is a temp fix, dont waste time on it. just lmk when everything
 is done. 6 is the only piece that we should split out and do after."
 
@@ -204,9 +204,9 @@ So it is one build, with nothing temporary. The side panel is the only piece lef
 1. **RENAME.** The code takes the new words, with no change in behaviour.
 2. **CORE** and **DISPATCH**, side by side.
 3. **SCREEN** and **MOD**, side by side, with independent tests of CORE and DISPATCH.
-4. Independent tests of SCREEN, a drive of the real tab, the README, and the report to Wrysk.
+4. Independent tests of SCREEN, a drive of the real tab, the README, and the report to the user.
 
-Afterwards, on Wrysk's go: the cut-over, then **SIDE PANEL**.
+Afterwards, on the user's go: the cut-over, then **SIDE PANEL**.
 
 # Build contract
 
@@ -214,8 +214,8 @@ What every package builds against. Where it is silent, do the plain thing and sa
 
 ## Rules for every worker
 
-- **Work only in this working copy**: `/home/wrysk/wryskware/corgi-inbox/.claude/worktrees/whistle`
-  (branch `whistle`). The checkout above it, `/home/wrysk/wryskware/corgi-inbox`, is the live tool that
+- **Work only in this working copy**: `~/wryskware/corgi-inbox/.claude/worktrees/whistle`
+  (branch `whistle`). The checkout above it, `~/wryskware/corgi-inbox`, is the live tool that
   about twenty agent threads call right now. Never write there.
 - **Several workers share this folder.** Edit only the files your brief names. Never run a git command
   that changes the tree or the index (`commit`, `stash`, `checkout`, `restore`, `reset`, `clean`, `add`,
@@ -483,7 +483,7 @@ The mock-up and the keys above are the target. Beyond them:
 - Alt+Enter reaches a program as Escape then Enter. Ctrl+S does the same thing, for terminals that keep
   Alt+Enter for themselves.
 
-## The mod (`/home/wrysk/wryskware/claude-mods`, branch `whistle`, `mods/whistle/`)
+## The mod (`~/wryskware/claude-mods`, branch `whistle`, `mods/whistle/`)
 
 - Native tools `whistle_ask`, `whistle_reply`, `whistle_mine`, `whistle_withdraw` that run the `whistle`
   program (`WHISTLE_EXE`, else `whistle` on PATH) with the session's own environment, so who is asking is

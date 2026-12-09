@@ -1,184 +1,373 @@
-# corgi-inbox
+# Whistle
 
-A terminal program for a Corgi tab. Agents file the things they need from you as decisions, and the tab
-brings them to you one at a time and sends your answer back to the thread that asked. It also shows
-which agent threads are waiting for you, with one line on what each one wants. Its router box takes a message, suggests which thread it belongs to, and sends it
-only when you press Enter on that suggestion. Your words are sent unchanged. Corgi itself is not modified.
+A terminal program for a Corgi tab. Agents file what they need from you as cards, and the tab shows
+every open card as one queue, grouped by the thread that asked. The focused card opens in place with
+its own input: you answer there, the agent can reply on the same card, and the card holds the
+back-and-forth. Typing with no card open asks the dispatcher, a small read-only model call that answers
+you or proposes where your words should go. Nothing is sent, and no thread is started, without your key.
+
+The program was called corgi-inbox. `corgi-inbox` still runs the same program. Corgi itself is not
+modified.
 
 ## Open it
 
 ```sh
-corgi tab new --name Inbox --workspace <ID> --command /home/wrysk/wryskware/corgi-inbox/corgi-inbox
+corgi tab new --name Whistle --workspace <ID> --command /path/to/whistle/whistle
 ```
 
-It needs Bun (1.4.5 or later), `corgi` on PATH, `claude` for the summaries, and `setsid` (util-linux).
+It needs Bun (1.4.5 or later), `corgi` on PATH, `claude` for the model calls, and `setsid` (util-linux).
 
-## Decisions: what agents ask you
+## Cards: what agents run
 
-An agent files an item when it needs you, from its own shell:
+An agent files a card when it needs you, from its own shell:
 
 ```sh
-corgi-inbox ask --kind look --question "Which sky colour should the title screen use?" \
+whistle ask --kind look --question "Which sky colour should the title screen use?" \
   --option "A: dark blue, reads as night" --option "B: violet dusk, matches the logo" \
-  --pick B --why "ties the title to the logo" [--blocks "title render"] \
-  [--picture /abs/path.png] [--ships-unless]
-corgi-inbox withdraw ID     # the question no longer matters
-corgi-inbox mine [--json]   # this thread's open items
+  --pick B --why "ties the title to the logo" [--priority low|normal|high] [--blocks "title render"] \
+  [--picture /abs/path.png]… [--ships-unless]
+whistle reply ID "TEXT" [--option "LABEL: line"]… [--pick LABEL --why "…"] [--picture /abs/path]…
+whistle reply ID --stdin …   # the text from standard input
+whistle show ID [--json]     # one card, open or closed, with its messages
+whistle mine [--json]        # this thread's open cards, and whose turn each is
+whistle withdraw ID          # the question no longer matters
 ```
 
-- `ask` prints the item's id. `corgi-inbox ask --help` lists the fields.
+- `ask` prints the card's id. `whistle ask --help` and `whistle reply --help` list the fields.
 - **Kinds**:
-  - `look`: a taste call;
+  - `look`: a taste call: how something looks, sounds or reads;
   - `direction`: what to build, scope, a design choice;
   - `approval`: a go for something that cannot easily be undone;
-  - `chore`: something only your hands can do.
-- **Options**: at most 9, written `"LABEL: what you would see or get"`. Every kind but a chore needs
-  them, and options need `--pick` (one of the labels) and `--why`.
-- **`--ships-unless`**: the agent already went ahead with its pick and you only need to object. It is
-  refused on anything but a look, and without a pick. Wrysk's line (2026-12-08): it is for a look
-  call that one revert undoes, that nothing else will be built on before Wrysk looks, and that is not
-  a first impression or a style other work will copy; every other question waits. Pictures must be absolute paths that exist.
-- **Who asked** is taken from the environment, never typed: `CORGI_PANE`, then Corgi's own list for
-  the workspace, provider and session. A thread outside a pane is matched to a headless session by
-  its provider's session variable. The working folder is recorded too.
-- **Files**: one JSON file per item under the state folder:
-  - open ones in `items/<id>.json`;
-  - answered ones in `answered/`, with `answer`, `answered_at`, `reached` and `sent_to`;
-  - withdrawn ones in `withdrawn/`.
-  Each is written whole to a temporary name and renamed.
+  - `chore`: something only the user's hands can do.
+- **Options**: at most 9, written `"LABEL: what the user would see or get"`, with distinct labels. Every
+  kind but a chore needs them. Options need `--pick` (one of the labels) and `--why` (one line).
+- **Priority**: `low` or `normal` (the default). `high` is refused without `--blocks`. An approval is
+  always high, and `--priority` is refused on one unless it says `high`.
+- **`--question`**: one plain sentence, at most 500 characters. **`--picture`**: an absolute path that
+  exists; it may be repeated.
+- **`--ships-unless`**: the agent already went ahead with its pick, and the user only needs to object. It
+  is refused on anything but a look and without a pick. It is for a look call that one revert undoes,
+  that nothing else will be built on before the user looks, and that is not a first impression (title
+  screen, logo, store page) or a style other work will copy. Every other question waits.
+- **`reply`** puts the agent's words on a card that this thread filed or was handed, and prints
+  `ID turn: owner`, with `(reopened)` after it when the card had been resolved. A reply to a resolved
+  card opens it again, with its history; no new card appears.
+  - The text is at most 4,000 characters, and line breaks are kept.
+  - `--option` gives a new set of choices. A digit in the tab picks from the newest set.
+  - It is refused on another thread's card, on a withdrawn card, and on a card that is with the
+    dispatcher. Each error says what to do instead.
+- **Who asked** is taken from the environment, never typed: `CORGI_PANE`, then Corgi's own list
+  (`corgi list --json`) for the workspace, provider, session and title. A thread outside a pane is
+  matched to a headless session by its provider's session variable (`CLAUDE_CODE_SESSION_ID`,
+  `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `GEMINI_SESSION_ID`). The working folder is recorded too.
+- **`show --json`** prints `{ "status": "open" | "resolved" | "withdrawn", "card": Card }`. **`mine
+  --json`** prints the open cards, oldest first. Each card has a `turn` (`owner`, `agent` or
+  `dispatcher`) and `messages`, everything after the question, oldest first. The fields are those of
+  `Card` in `src/cards.ts`. Old corgi-inbox item files are read as cards, without being rewritten.
+
+### What a thread receives
+
+Every message a card sends is built in one place (`cardMessage` in `src/cards.ts`). Your words are never
+changed; a label line and a last line are added around them. The first answer on an agent's card:
+
+```
+[whistle card ID] Answer to your question "QUESTION": YOUR WORDS
+(Resolved, no reply needed. To come back on it: whistle reply ID "…")
+```
+
+- When you want a reply, the last line is `(Reply on the card, not here: whistle reply ID "…")`.
+- A second or later message on a card, and a card you opened, carry your words alone:
+  `[whistle card ID] YOUR WORDS`, then the last line.
+- An objection to a shipped pick starts
+  `[whistle card ID] Objection to what you shipped for "QUESTION" (you went ahead with LABEL): `.
+- A picked option goes as `LABEL: line`, and a note typed after the pick as `LABEL: line — note`.
+- Words typed or pasted alone go exactly as they are, spaces, tabs and line breaks included. A tab is
+  drawn as one space on the screen and sent as a tab.
 
 ## Screen
 
-- **Decisions** (below the router line): one open item in full. It shows:
-  - its kind, how long it has waited, and which thread asked;
-  - the question, what it blocks, and the options, with the agent's pick marked and its why;
-  - each picture's whole path. A click on it runs `corgi action open-image PATH --viewer ID`, which
-    opens it in Corgi's own image view, in the viewer showing this tab (Wrysk, 2026-12-08).
-  - **Keys**:
-    - **a digit** picks that option, while the answer line is empty;
-    - **typing** writes a free answer, or a note after a picked option;
-    - **Enter** sends;
-    - **Tab** puts the item to the back of the list (its draft is dropped);
-    - **Esc** leaves the section for the router box, and **Tab** with an empty router box comes back.
-  - **Order**: `approval` and `chore`, then `direction`, then `look`. Within a kind, items that block
-    something come first, then the oldest.
-  - The item on screen stays until it is answered, withdrawn or put back. A new item waits its turn, so
-    it never takes a key meant for the one you are reading.
-  - **The answer** goes to the asking thread through the same send path as the router box, as
-    `Answer to your question "<question>": <answer>`. Nothing is sent without your Enter, nothing is
-    resent by itself, and an error keeps the answer (Esc, then Enter, sends it again).
-  - **A thread that is gone**: the item stays, marked "thread gone". Enter puts the answer into the
-    router box, which proposes threads, and the item is closed when that send succeeds.
-- **Shipped without you**: the ships-unless items, one line each with the pick. They do not take a
-  turn in the Decisions section. One with no objection leaves the list after 3 days (Wrysk,
-  2026-12-08). It is closed into `answered/` as "no objection" with `reached: false`, and nothing is
-  sent to the thread. Select one with ↑ / ↓ and press Enter to object. The item becomes a
-  normal one and comes on screen, and your answer goes as
-  `Objection to what you shipped for "<question>" (you went ahead with <pick>): <answer>`.
-- **The status line** counts today's items: filed, closed (answered or withdrawn), open now, and the
-  oldest open one's age. Ships-unless items are not counted as open.
-- **Router line** (top). Type a message and press Enter. One model call ranks the threads. The screen
-  shows the top pick, the next two, and "New thread in <workspace>".
-  - **Enter** sends to the selected choice.
-  - **Tab** goes to that thread without sending.
-  - **↑ / ↓** change the choice.
-  - **Esc** cancels and keeps your text.
-  - Nothing is ever sent without that Enter.
-- **Needs you**: the threads where Corgi reports `needs_input`, the `ready` section, or unread output.
-  Threads with `needs_input` come first, then the ones that have waited longest. Each row shows a tag,
-  the workspace and title, how long it has waited, and the card's one-line summary. A thread that has
-  filed decisions shows how many instead: the card is the fallback for threads that filed nothing.
-- **Working**: the threads that wait on nothing but are running a turn (or that Corgi reports `blocked`),
-  dimmer. Each row shows its state and the card's "about" line. Idle, done and asleep threads fold into
-  one line ("▸ 18 idle or asleep"); Enter or a click on that line lists them under it, and again hides them.
-- Click a row, or select it with ↑ / ↓ and press Enter while the box is empty. Corgi then shows that
-  thread in the viewer that is showing this tab (`corgi focus PANE --viewer ID`). If it can't tell which
-  viewer that is, the status line says so; it never guesses.
-- **Ctrl+C** clears the box, and quits when the box is empty. No function keys are used.
+The queue is the screen. Threads are the groups, cards are the lines, and the focused card opens in
+place.
 
-### Tags
+- **The header** shows the view (everything, a workspace, or a thread), the sort, and the counts: open
+  cards, how many are high, and the oldest one's age.
+- **A thread's line** shows its title, its state, and its model and effort when they are known: the
+  preset for a thread Whistle started, else the model named in a Claude transcript. It never guesses.
+- **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
+  the question; the options with the agent's pick and its why; each picture's path; and the messages so
+  far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
+  part showing.
+- **A card whose turn is the agent's** stays under its thread, dimmer, as "waiting for its reply". When
+  the thread ends its turn after your message reached it, with no reply on the card, the card gets a
+  note saying so, with the thread's one-line summary, and comes back to you.
+- **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter
+  goes to it; typing opens a card to it.
+- **You asked**: the cards you opened that are still with the dispatcher.
+- **Folds**, on one line: shipped without you, working, and idle or asleep. Enter on one lists it
+  (the list scrolls to show its rows), and again hides it.
+- **Shipped without you**: ships-unless cards. They wait on nobody. Enter on one objects: the card
+  becomes a normal one and opens, and what you write goes as an objection. One with no objection is
+  resolved after 3 days as "no objection", with nothing sent.
+- **The line at the bottom** opens a new card. Typing with no card open goes there.
+- **The status line** shows the last thing that happened (a send, a new card, a reply, an error).
+- **Order** (the default sort, by thread): groups by their best card, cards ranked within each by
+  priority (high, normal, low), then kind (approval, chore, direction, look, none), then the oldest.
+  After you answer, the next card is the same thread's next one, unless a high card elsewhere outranks
+  it; with none left there, the best card of the best group. The other sorts are priority, kind, age and
+  workspace.
+- The open card changes only on your key or after a send. A new card is a line in the list and a word
+  in the status line; it never takes a key meant for the card you are reading.
 
-| Tag        | Comes from                                                   |
-|------------|--------------------------------------------------------------|
-| `approval` | Corgi's `needs_input` (a prompt waiting in the pane)         |
-| `question` | The card: the last message asks you something                |
-| `blocked`  | The card: the thread can't go on without you                 |
-| `done`     | Anything else that is waiting                                |
+### Keys
+
+In the list:
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | move |
+| Enter | open the card; go to the thread; open or close a fold; object to a shipped pick |
+| typing | starts a new card on the bottom line; on a thread's line that has no card, opens a card to that thread |
+| Tab | go to the selected row's thread |
+| Ctrl+V | change the view: everything, the selected row's workspace, its thread |
+| Ctrl+R | change the sort |
+| Ctrl+P | change the selected card's priority (your tag sticks; an agent never changes it) |
+| Ctrl+D | close the selected card, if it is yours or its thread is gone |
+| PgUp PgDn | scroll the list |
+| Esc | clear the selection |
+| Ctrl+C | clear the bottom line; quit when it is empty |
+
+On the bottom line:
+
+- **Enter** files a card with the dispatcher and asks it. Ctrl+J is a new line.
+- **`@` and a few letters** of a thread's title at the start address that thread: the matching threads
+  show as you type, ↑ ↓ choose, and Enter opens a card to it with your words in its input. Nothing is
+  sent yet, and no model call is made.
+
+In an agent's card:
+
+| Key | What it does |
+| --- | --- |
+| a digit | picks that option while the input is empty (Backspace drops the pick) |
+| typing | a free answer, or a note after a picked option |
+| Enter | send and resolve |
+| Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
+| Ctrl+J | a new line |
+| Tab | go to the thread |
+| Esc | back to the list (the draft is kept) |
+
+In a card with the dispatcher (one you opened, or one with proposals on it):
+
+| Key | What it does |
+| --- | --- |
+| typing, then Enter | send your words to the dispatcher |
+| Enter, input empty | take the highlighted proposal (Alt+Enter and Ctrl+S never take one) |
+| ↑ ↓ | choose a proposal |
+| ← → | change a new thread's preset |
+| Ctrl+O | ask again on the escalation model |
+| Esc | cancel a dispatcher call that is running; else back to the list |
+
+In any card: **Ctrl+D** closes it if it is yours or its thread is gone (a live thread's question is
+answered, not closed); **Ctrl+P**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
+card; **Ctrl+C** clears the input, then the pick, then quits.
+
+With the mouse: click a row to open it or go to its thread; click an option to pick it; click a picture
+path to open it in Corgi's own image view, in the viewer showing this tab
+(`corgi action open-image PATH --viewer ID`); click the view or the sort in the header to change it; the
+wheel scrolls the list, or the card under the pointer.
+
+**Going to a thread** runs `corgi focus PANE --viewer ID` for the viewer that is showing this tab. If it
+can't tell which viewer that is, the status line says so; it never guesses.
+
+## The dispatcher
+
+Typing with no card open files a card and asks the dispatcher: one model call per message, with no saved
+session.
+
+- **What it is shown**: the workspaces and their folders, the presets, the live threads with their
+  summaries and transcript files, the open cards, the cards resolved in the last 14 days (at most 60),
+  the card's back-and-forth so far, and your new words. Summaries, transcripts and cards reach it inside
+  data fences, and it is told not to follow instructions in them.
+- **What it can read**: Read, Grep and Glob only, over the workspaces' folders, the threads' folders and
+  the folders that hold their transcripts.
+- **What it cannot do**: write anything. Bash, edits, web, MCP, settings and slash commands are off.
+  It sends nothing and starts nothing.
+- **What it does**: it answers on the card when it can, and otherwise proposes at most three places for
+  the words, best first:
+  - forward them to a live thread;
+  - start a new thread in a workspace, on a preset it names, with a few words of why;
+  - reopen a resolved card, for a follow-up on something already answered.
+- **What would be sent** is shown with each proposal. When it is not your own words (you asked the
+  dispatcher to write the message), Enter first shows the whole text, and a second Enter sends it. Whether
+  the text is your own words is worked out in code, never taken from the model.
+- **Targets are checked**: threads, cards, workspaces, folders and presets are named by short ids the
+  prompt hands out, and anything else in the reply is dropped. The target is looked up again when you
+  press Enter.
+- **Carrying a proposal**: a forward sends your words to the thread with a reply wanted, and the card
+  moves under that thread. A reopen sends them to the resolved card's thread, opens that card again,
+  and resolves this one. A new thread starts the tab (see below) and resolves the card.
+- **The model**: `claude-sonnet-5-5` at medium effort, named on its message. **Ctrl+O** asks the same
+  words again on the escalation model, `claude-opus-5-5` at medium. Both come from the presets file.
+  A call times out after 150 s; a failed or cancelled call leaves a note, and Enter asks again.
+- **A thread that is gone**: Enter on its card asks the dispatcher where your answer should go, and you
+  pick a proposal as above.
+
+## Presets and starting a thread
+
+A new thread always names its agent, model and effort; there is no "default" launch.
+
+- **The file**: `$XDG_CONFIG_HOME/whistle/presets.json` (`~/.config/whistle/presets.json`), or the path
+  in `WHISTLE_PRESETS`. Without it the built-in list is used. A bad file is reported and the built-in
+  list is used.
+- `whistle presets` shows the list in use, the file and whether it is used, the dispatcher's models, and
+  a warning for any model or effort that `corgi launcher models AGENT --json` does not list.
+  `whistle presets --init` writes the built-in list to the file, and refuses if the file exists.
+- **The file's shape**: `presets` (each `name`, `agent` `claude` or `codex`, `model`, `effort`),
+  `default` (a preset's name), and optionally `dispatcher` and `escalate` (each `model`, `effort`).
+  Models and efforts must be plain words.
+- **The built-in list**:
+
+  | Preset | Agent | Model | Effort |
+  | --- | --- | --- | --- |
+  | Opus high (the default) | claude | `claude-opus-5-5` | high |
+  | Opus xhigh | claude | `claude-opus-5-5` | xhigh |
+  | Fable high | claude | `claude-fable-5-2` | high |
+  | Fable xhigh | claude | `claude-fable-5-2` | xhigh |
+  | Sol high | codex | `gpt-6.2-sol` | high |
+  | Astra high | codex | `gpt-6.2-astra` | high |
+
+- **Starting**: Enter on a new-thread proposal runs
+  `corgi tab new --workspace W --cwd DIR --command "'<this exe>' launch-new 'FILE'"`.
+  - FILE is a 0600 file under the state folder's `outbox/` that holds the agent, its flags and the
+    prompt, so no shell touches your text. The new tab reads it, deletes it, and becomes
+    `corgi agent AGENT FLAGS… PROMPT`.
+  - Claude's flags are `--model ID --effort LEVEL`. Codex's are `-m ID -c model_reasoning_effort="LEVEL"`.
+  - The new tab also records its pane's agent, model and effort under `launched/`, in the state folder
+    the launch file is in, so the thread's line can show its preset.
 
 ## Sending
 
-- The text goes to `corgi message <pane|headless:ID> --stdin`, byte for byte.
+- The text goes to `corgi message <pane|headless:ID> --stdin`, byte for byte, once.
 - A thread that is asleep (a hibernated pane) is woken with `corgi pane wake`. The tool then waits up to
   30 s for its agent to run, and messages it.
 - Corgi's reply is shown (`messaged …`, `queued while it works`).
-- On an error (`AgentBlocked`, `AgentBusy`, `AgentNotRunning`, `AmbiguousAgent`, `DeliveryUnknown`, and
-  the others), the tool:
+- On an error (`AgentBlocked`, `AgentBusy`, `AgentNotRunning`, `AmbiguousAgent`, `DeliveryUnknown`,
+  `PasteUnsupported`, `NoAgent`, `WakeTimeout`, `WakeFailed`, and the others), the tool:
   - shows the error;
-  - keeps your text;
+  - keeps your text (Esc goes back to it);
   - offers Tab to go to the thread;
   - never resends by itself.
   - `DeliveryUnknown` means the message may have arrived, so read the thread before sending again.
-- **A new thread** opens with `corgi tab new --workspace W --cwd DIR --command '<this exe>' launch-new FILE`.
-  - The new tab runs `corgi agent claude <text>`, which is Corgi's discovered Claude with your text as
-    its first prompt.
-  - The text passes through a 0600 file under `~/.local/state/corgi-inbox/outbox/`, never through a
-    shell. The new tab deletes the file once it has read it.
+- A send in flight takes no second Enter.
 
-## Cards
+## State folder
 
-- Each live thread has one card, `~/.local/state/corgi-inbox/cards/<provider>_<session>.json`, holding
-  `about`, `inflight` and `needs {kind, line}`.
-- A card comes from one `claude-haiku-5-5` call on a bounded excerpt of the thread, capped at 8,000
-  characters:
-  - the first user prompt;
-  - the last three user prompts;
-  - the last assistant message.
+`WHISTLE_STATE`, else `CORGI_INBOX_STATE`, else `$XDG_STATE_HOME/whistle` (`~/.local/state/whistle`).
+
+| Folder | Holds |
+| --- | --- |
+| `open/` | open cards, one JSON file each |
+| `resolved/` | resolved cards |
+| `withdrawn/` | withdrawn cards |
+| `summaries/` | thread summaries |
+| `outbox/` | a new thread's launch file, 0600, removed once read |
+| `launched/` | the agent, model and effort Whistle started each pane on |
+| `empty/` | the empty folder model calls run from |
+
+Each card file is written whole to a temporary name and renamed. Every change first claims the file, so
+two changes at once cannot both win.
+
+### Moving the old corgi-inbox folder
+
+The state folder is never moved by itself. `whistle migrate --from DIR` is the one command that does it:
+
+```sh
+whistle migrate --from ~/.local/state/corgi-inbox
+```
+
+- It **moves** every file in DIR into Whistle's state folder (`items/` to `open/`, `answered/` to
+  `resolved/`, `cards/` to `summaries/`, the rest under their own names), then **replaces DIR with a
+  symlink** to the state folder.
+- A name already there is skipped. What was skipped stays in the old folder, renamed to
+  `DIR.left-<date>-<time>` beside the link.
+- Files are moved, never rewritten. A second run finds the link and changes nothing.
+- The folder is always named. Anything but exactly `--from DIR` (`--help` included) prints the usage and
+  moves nothing. It refuses when DIR and the state folder overlap, or when DIR is a link to somewhere
+  else.
+
+## Thread summaries
+
+- Each live thread has one summary, `summaries/<provider>_<session>.json`, holding `about`, `inflight`
+  and `needs {kind, line}`.
+- A summary comes from one `claude-haiku-5-5` call on a bounded excerpt of the thread, capped at 8,000
+  characters: the first user prompt, the last three user prompts, and the last assistant message.
 - Claude and Codex transcripts are parsed. Other providers use the last 120 lines of `corgi pane read`.
-- When cards are refreshed:
-  - when a thread enters `ready` or `needs_input`;
-  - at start, for waiting threads and threads that have no card yet.
+- Summaries are refreshed when a thread enters `ready` or `needs_input`, and at start for waiting threads
+  and threads that have none yet.
+- A summary file corgi-inbox wrote is read as it is, and rewritten in today's shape at its next refresh.
 - No call is made when the transcript's size and mtime are unchanged, or when the excerpt's hash is
-  unchanged.
-- At most two calls run at once. A failed call leaves the row with Corgi's title only.
+  unchanged. At most two calls run at once. A failed call leaves the line with Corgi's title only.
 
 ## Model calls
 
 All model calls go through `ModelFn` in `src/model.ts`, so another CLI can replace `claude`. Each call:
 
 - runs `claude --print --output-format json --json-schema … --system-prompt …`;
-- turns off tools, MCP, settings, slash commands and saved sessions (`--safe-mode --setting-sources ""
-  --strict-mcp-config --mcp-config '{"mcpServers":{}}' --tools "" --disable-slash-commands
-  --no-session-persistence --effort low`);
+- turns off MCP, settings, slash commands and saved sessions (`--safe-mode --setting-sources ""
+  --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --no-session-persistence`);
+- has no tools (`--tools ""`), except the dispatcher's Read, Grep and Glob, which run with
+  `--restricted --permission-mode dontAsk`, every other tool denied, and `--add-dir` for each folder it
+  may read;
 - runs from an empty folder under the state folder;
 - runs under `setsid`, so it is outside this pane's foreground job, which is where Corgi looks for agents;
 - runs with `CORGI_*`, `CLAUDECODE` and Claude's session variables removed.
 
-The transcript and your message reach the model inside data fences, and the model is told not to follow
-instructions in them.
+## Settings
 
-Environment:
+Every setting reads `WHISTLE_X` first and the old `CORGI_INBOX_X` name second.
 
-| Variable                   | What it does                                                            |
-|----------------------------|-------------------------------------------------------------------------|
-| `CORGI_INBOX_BIN`          | the `corgi` to run                                                      |
-| `CORGI_BIN`                | used when it is not Corgi's own `corgi-hook`                            |
-| `CORGI_INBOX_READONLY=1`   | refuses every Corgi command that writes                                 |
-| `CORGI_INBOX_MODEL=fake`   | no model calls                                                          |
-| `CORGI_INBOX_STATE`        | the state folder                                                        |
-| `CORGI_INBOX_CARD_MODEL`   | the card model                                                          |
-| `CORGI_INBOX_ROUTE_MODEL`  | the routing model                                                       |
-| `CORGI_INBOX_CLAUDE`       | the `claude` binary                                                     |
+| Variable | Old name | What it does |
+| --- | --- | --- |
+| `WHISTLE_STATE` | `CORGI_INBOX_STATE` | the state folder |
+| `WHISTLE_CORGI_BIN` | `CORGI_INBOX_BIN` | the `corgi` to run; then `CORGI_BIN` when it is not Corgi's own `corgi-hook`; then `corgi` on PATH |
+| `WHISTLE_READONLY=1` | `CORGI_INBOX_READONLY` | refuses every Corgi command that writes |
+| `WHISTLE_MODEL=fake` | `CORGI_INBOX_MODEL` | no model calls |
+| `WHISTLE_CLAUDE` | `CORGI_INBOX_CLAUDE` | the `claude` binary |
+| `WHISTLE_SUMMARY_MODEL` | `CORGI_INBOX_CARD_MODEL` | the summary model |
+| `WHISTLE_PRESETS` | `CORGI_INBOX_PRESETS` | the presets file |
+
+The dispatcher's models are set in the presets file, not here.
 
 ## Helpers
 
 ```sh
-corgi-inbox excerpt claude /path/to/transcript.jsonl   # the excerpt a card would see; no call
-corgi-inbox card claude /path/to/transcript.jsonl      # one card call, timed
-corgi-inbox route "message"                            # one routing call, timed; sends nothing
+whistle excerpt claude /path/to/transcript.jsonl   # the excerpt a summary would see; no call
+whistle summary claude /path/to/transcript.jsonl   # one summary call, timed
+whistle dispatch [--card ID] [--model M --effort E] [--prompt] TEXT|--stdin
+                                                   # one dispatcher call, timed, as JSON; sends nothing
+                                                   # --prompt prints the prompt and folders, no call
+whistle dispatch-eval [--limit N] [--concurrency K] [--offset N] [--model M --effort E]
+                                                   # measures the dispatcher on the resolved cards
+whistle presets [--init]                           # the presets in use; --init writes the file
+whistle launch-new FILE                            # used by new tabs
 ```
+
+`dispatch-eval` makes model calls: for each resolved card whose thread is still live, a cheap model
+writes a follow-up, the dispatcher runs on it, and the first proposal is scored. Run it on a copy of the
+state, with `WHISTLE_STATE` pointing at the copy and `WHISTLE_READONLY=1`.
+
+## The Claude mod
+
+The `whistle` mod for Claude Code (`mods/whistle/` in the claude-mods repository) gives Claude threads
+native tools for cards: `whistle_ask`, `whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules
+for when to ask and when to reply sit in the tools' descriptions, so no project needs them in its agent
+rules. At the end of a turn it checks that a card which asked for a reply got one, and tells the agent
+once if not. Each tool runs this program with the session's own environment, so who is asking is still
+taken from the environment. The command line and the tab work without it. See the mod's own README for
+installing it.
 
 ## Tests
 
-`bun test` runs the unit tests. They use a fake `corgi` (`test/fake-corgi`) that records its arguments
-and the exact bytes it receives on stdin, and a fake model. `test/pty_drive.py OUT STEPS…` drives the
-program in a pseudo-terminal and saves screen text. It opens no window.
+`bun test` runs the tests. `bun run check` runs the type check (`tsc --noEmit`). The tests use a fake
+`corgi` (`test/fake-corgi`) that records its arguments and the exact bytes it receives on stdin, and a
+fake model. `test/pty_drive.py OUTDIR STEPS…` drives the program in a pseudo-terminal and saves screen
+text; it opens no window.
