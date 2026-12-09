@@ -2,6 +2,10 @@
 """Drive whistle in a pseudo-terminal (no window) and print the screen.
 
 usage: pty_drive.py OUTDIR STEPS...   each step is  wait:SECONDS | keys:TEXT | shot:NAME
+                                        | until:TEXT | enters:N
+until waits for TEXT on the screen; enters waits until the program has entered the
+alternate screen N times (a restart enters it again). Both give up after
+PTY_UNTIL_S seconds (10): the screen goes to OUTDIR/timeout.txt and the exit code is 3.
 TEXT takes \\r, \\t, \\x1b and \\x03 escapes (Alt+Enter is \\x1b\\r, Ctrl+J \\n).
 The program runs with the environment it is given: set WHISTLE_STATE,
 WHISTLE_CORGI_BIN and WHISTLE_MODEL=fake (test/seed_screens.ts writes them).
@@ -71,9 +75,11 @@ def main():
     # A character can be split across two reads.
     dec = codecs.getincrementaldecoder("utf8")("replace")
 
-    def pump(seconds):
+    enters = [0]
+
+    def pump(seconds, done=lambda: False):
         end = time.time() + seconds
-        while time.time() < end:
+        while time.time() < end and not done():
             r, _, _ = select.select([fd], [], [], 0.05)
             if r:
                 try:
@@ -81,7 +87,24 @@ def main():
                 except OSError:
                     return
                 raw.write(d)
+                enters[0] += d.count("\x1b[?1049h")
                 scr.feed(d)
+
+    def shot(name):
+        with open(os.path.join(out, name + ".txt"), "w") as f:
+            f.write(scr.text() + "\n")
+
+    def finish(code):
+        os.write(fd, b"\x03\x03")
+        pump(0.5)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        os.waitpid(pid, 0)
+        sys.exit(code)
+
+    limit = float(os.environ.get("PTY_UNTIL_S", 10))
 
     for step in sys.argv[2:]:
         kind, _, arg = step.partition(":")
@@ -91,15 +114,15 @@ def main():
             os.write(fd, arg.encode().decode("unicode_escape").encode("utf8"))
             pump(0.3)
         elif kind == "shot":
-            with open(os.path.join(out, arg + ".txt"), "w") as f:
-                f.write(scr.text() + "\n")
-    os.write(fd, b"\x03\x03")
-    pump(0.5)
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    os.waitpid(pid, 0)
+            shot(arg)
+        elif kind in ("until", "enters"):
+            done = (lambda: arg in scr.text()) if kind == "until" else (lambda: enters[0] >= int(arg))
+            pump(limit, done)
+            if not done():
+                shot("timeout")
+                print(f"pty_drive: timed out at {step}", file=sys.stderr)
+                finish(3)
+    finish(0)
 
 
 main()
