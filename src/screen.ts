@@ -21,6 +21,7 @@ import type { Outcome } from "./send";
 import type { Thread } from "./threads";
 import type { Key } from "./tui/input";
 import { Editor } from "./tui/text";
+import { cleanTitle } from "./topics";
 
 type TopicFocus = { kind: "topic"; key: string; reading: TopicReading };
 export type Focus = { kind: "list"; key: string | null } | TopicFocus | { kind: "card"; key: string; parent?: TopicFocus };
@@ -301,7 +302,8 @@ export class Screen {
   private startNaming(row: string, w: World, inTopic: boolean): Effect[] {
     const topic = w.queue.topicAt(row);
     if (!topic) return [];
-    this.naming = { key: topic.key, editor: new Editor(topic.title), inTopic };
+    // The title may be the session's own, which is the session's text: the input starts from it cleaned.
+    this.naming = { key: topic.key, editor: new Editor(cleanTitle(topic.title)), inTopic };
     if (this.reading) this.reading.showInput = true;
     this.note = "";
     return [];

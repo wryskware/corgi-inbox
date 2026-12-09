@@ -11,7 +11,7 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, withPictures, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
-import { topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
+import { cleanTitle, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
 import { inView, nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
@@ -600,7 +600,7 @@ export class App {
     this.leads = topicLeads(this.topics, this.threads, [...this.cards, ...this.archived]);
     if (!persist || !this.list) return; // Wait for session identities before persisting a pane's title.
     for (const [index, topic] of this.topics.entries()) {
-      const title = this.leads.get(topic.id)?.title.trim();
+      const title = cleanTitle(this.leads.get(topic.id)?.title ?? "");
       if (title && !topic.closed_at && topic.title_by === "auto" && title !== topic.title) {
         // No wait in the tab. A competing writer wins and the next reload retries.
         try { this.topics[index] = this.topicStore.setAutoTitle(topic.id, title, 0); } catch {}

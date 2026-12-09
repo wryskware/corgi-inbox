@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKSPACE, cleanAll, ENTER, ESC, harness, ok, settle, type Harness, type LiveThread } from "../test/indep_harness";
+import { BACKSPACE, cleanAll, DOWN, ENTER, ESC, harness, ok, settle, type Harness, type LiveThread } from "../test/indep_harness";
 import { FOLD_WORKING } from "./queue";
 import { TopicStore, type Topic } from "./topics";
 
@@ -279,4 +279,32 @@ test("/reopen undoes the last close first: a topic, then still a card", async ()
   await h.keys("/reopen" + ENTER);
   expect(h.sink.text()).toContain("nothing to reopen");
   expect(h.corgi.writes()).toEqual([]);
+});
+
+// A session's own title is the session's text; a stored title is printed to agents by `mine` and `show`.
+test("a stored title is one clean line, whoever wrote it and however it got there", async () => {
+  const dirty = "Lake\x1b]52;c;SGVsbG8=\x07 drawdown\x1b[2J\nnow\x9b31m";
+  const clean = "Lake drawdown now";
+  const h = harness({ threads: [{ pane: 7, title: dirty, section: "ready", needs_input: true }] });
+  const store = new TopicStore(h.state);
+  // Made at a filing, from the session's own title.
+  expect(store.ensureFor(h.asker(7), dirty).title).toBe(clean);
+  const [topic] = store.all();
+  // The automatic copy, and a name given through the store.
+  expect(store.setAutoTitle(topic.id, dirty + " again").title).toBe(clean + " again");
+  expect(store.rename(topic.id, "Mine\x1b[2J\tnow").title).toBe("Mine now");
+  expect(() => store.rename(topic.id, "\x1b[2J\x07")).toThrow();
+  expect(store.get(topic.id)?.title).toBe("Mine now");
+  // A file written before titles were cleaned reads clean.
+  const path = join(h.state, "topics", topic.id + ".json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), title: dirty, title_by: "auto" }));
+  expect(store.get(topic.id)?.title).toBe(clean);
+  // Ctrl+N then Enter with nothing typed keeps the title as shown, not the raw one.
+  await h.ready();
+  await h.keys(ESC);
+  for (let i = 0; i < 10 && h.app.view().selected !== "thread:pane:7"; i++) await h.keys(DOWN);
+  await h.keys("\x0e");
+  await h.keys(ENTER);
+  const stored = JSON.parse(readFileSync(path, "utf8"));
+  expect(stored).toMatchObject({ title: clean, title_by: "owner" });
 });

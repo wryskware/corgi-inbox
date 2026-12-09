@@ -1,5 +1,6 @@
 //! Topics outlive the sessions that work on them. Only their title and session
 //! membership live here. Filing and sending times come from the cards themselves.
+import { printable } from "./tui/text";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -35,6 +36,10 @@ function membership(topics: Topic[], asker: Asker, includeLeft = false) {
   }
   return match;
 }
+
+/** A stored title is one clean line, whatever a session called itself: `mine` and `show` print it to agents,
+ * and a session's own title is the session's text. */
+export const cleanTitle = (s: string) => printable(s).replace(/\s+/g, " ").trim();
 
 /** Why a topic cannot be closed now. */
 export const WAITING_ON_YOU = "a live thread is waiting for an answer on this topic";
@@ -150,7 +155,7 @@ export class TopicStore {
         && (t.title_by === "auto" || t.title_by === "owner")
         && (t.closed_at === undefined || timestamp(t.closed_at))
         && (t.reopened_at === undefined || (Array.isArray(t.reopened_at) && t.reopened_at.every(timestamp)))
-        && Array.isArray(t.sessions) && t.sessions.every(validSession) ? t : null;
+        && Array.isArray(t.sessions) && t.sessions.every(validSession) ? { ...t, title: cleanTitle(t.title) } : null;
     } catch { return null; }
   }
 
@@ -249,7 +254,7 @@ export class TopicStore {
       let id: string;
       do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
       const at = now.toISOString();
-      return this.write({ id, created: at, title, title_by: "auto", sessions: [{ ...asker, joined: at }] });
+      return this.write({ id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] });
     });
   }
 
@@ -291,11 +296,14 @@ export class TopicStore {
   }
 
   rename(id: string, title: string): Topic {
-    return this.change(id, t => { t.title = title; t.title_by = "owner"; });
+    const clean = cleanTitle(title);
+    if (!clean) throw Error("a name needs a letter in it");
+    return this.change(id, t => { t.title = clean; t.title_by = "owner"; });
   }
 
   setAutoTitle(id: string, title: string, waitMs?: number): Topic {
-    return this.change(id, t => { if (t.title_by === "auto") t.title = title; }, waitMs);
+    const clean = cleanTitle(title);
+    return this.change(id, t => { if (clean && t.title_by === "auto") t.title = clean; }, waitMs);
   }
 
   /** Refuses while a live session waits on an answer in `topic`, which may not be written yet. */
@@ -326,7 +334,7 @@ export class TopicStore {
         let id: string;
         do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
         const at = now.toISOString();
-        topic = { id, created: at, title, title_by: "auto", sessions: [{ ...asker, joined: at }] };
+        topic = { id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] };
       }
       const before = match ? JSON.stringify(topic) : "";
       edit(topic);
@@ -336,7 +344,9 @@ export class TopicStore {
 
   /** Names the session's topic, making its file when it has none. */
   renameFor(asker: Asker, title: string, now = new Date()): Topic {
-    return this.editFor(asker, title, t => { t.title = title; t.title_by = "owner"; }, now);
+    const clean = cleanTitle(title);
+    if (!clean) throw Error("a name needs a letter in it");
+    return this.editFor(asker, clean, t => { t.title = clean; t.title_by = "owner"; }, now);
   }
 
   /** Closes the session's topic, making its file, closed, when it has none. `title` names a new file. */
