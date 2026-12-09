@@ -1,16 +1,25 @@
-//! Declared decisions: one JSON file per card an agent files for the owner.
-//! Open cards live in `open/<id>.json`; answered ones move to `resolved/`,
-//! withdrawn ones to `withdrawn/`. Every write goes to a temporary name and is
-//! renamed into place, so a reader never sees half a file. Closing a card
-//! starts with the rename out of `open/`, so two closers cannot both win.
+//! Cards: one JSON file per topic. A card holds a question (or the owner's
+//! first words), the back-and-forth after it, and its end. Open cards live in
+//! `open/<id>.json`; resolved ones in `resolved/`, withdrawn ones in
+//! `withdrawn/`. Every write goes to a temporary name and is renamed into
+//! place, so a reader never sees half a file. Every change starts by claiming
+//! the file (renaming it to a claim name only this change knows), so two
+//! changes at once cannot both win, and a card is never in no folder at all.
+//!
+//! Old item files (no `messages`) load as cards without being rewritten; see
+//! `normalize`.
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Thread } from "./threads";
+import { rankCompare, waitsOnOwner } from "./order";
 
 /** The kinds, in the order the tab brings them. */
 export const KINDS = ["approval", "chore", "direction", "look"] as const;
 export type Kind = (typeof KINDS)[number];
+
+export const PRIORITIES = ["high", "normal", "low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
 
 /** Who filed the card, from the environment `ask` ran in; never typed by the agent. */
 export interface Asker {
@@ -30,12 +39,58 @@ export interface CardOption {
   line: string;
 }
 
+/** A dispatcher proposal as stored on its message, so a restart shows it
+ * again. Things are named by plain keys and ids, never by live objects. */
+export interface StoredProposal {
+  kind: "forward" | "new_thread" | "reopen";
+  text: string;
+  verbatim: boolean;
+  reason: string;
+  /** forward: the thread's key and title when it was offered. */
+  thread?: string;
+  title?: string;
+  /** new_thread: where, and on which preset. */
+  workspace?: { id: number; name: string };
+  preset?: { name: string; agent: string; model: string; effort: string };
+  /** reopen: the card's id. */
+  card?: string;
+}
+
+export interface Message {
+  /** ISO time. */
+  at: string;
+  from: "owner" | "agent" | "dispatcher" | "note";
+  text: string;
+  /** An agent's message may carry a new set of choices; the newest set is the one a digit picks from. */
+  options?: CardOption[];
+  pick?: { label: string; why: string } | null;
+  pictures?: string[];
+  /** An owner's message that went to a thread. */
+  wants_reply?: boolean;
+  reached?: boolean;
+  sent_to?: string;
+  /** A dispatcher's message. */
+  model?: string;
+  effort?: string;
+  proposals?: StoredProposal[];
+}
+
 export interface Card {
   id: string;
   /** ISO time. */
   created: string;
-  from: Asker;
-  kind: Kind;
+  /** Who opened it. */
+  origin: "agent" | "owner";
+  /** Who is on the other end now. */
+  party: "thread" | "dispatcher";
+  /** The thread: who asked, or who it was handed to; null with the dispatcher. */
+  from: Asker | null;
+  /** Null on a card the owner opened. */
+  kind: Kind | null;
+  priority: Priority;
+  /** An owner's tag is never changed by an agent. */
+  priority_by: "agent" | "owner";
+  /** The first message, kept at the top level for old readers. */
   question: string;
   options: CardOption[];
   pick: { label: string; why: string } | null;
@@ -45,16 +100,30 @@ export interface Card {
   ships_unless: boolean;
   /** Set when the owner objected to a ships-unless card, which made it a normal card. */
   objected_at?: string;
+  /** Everything after the question, oldest first. */
+  messages: Message[];
+  /** Whose move it is, on an open card. */
+  turn: "owner" | "agent" | "dispatcher";
+  resolved_at?: string;
+  reopened_at?: string[];
+  withdrawn_at?: string;
+  // Kept for old readers of resolved cards: the newest owner message, when it resolved.
   answer?: string;
   answered_at?: string;
-  /** Whether the answer reached a thread. */
   reached?: boolean;
-  /** Where the answer went. */
   sent_to?: string;
-  withdrawn_at?: string;
 }
 
+/** What `file` takes: a card without its id; the fields new with cards may be left out. */
+export type NewCard = Omit<Card, "id" | "origin" | "party" | "priority" | "priority_by" | "messages" | "turn" | "from" | "kind"> &
+  Partial<Pick<Card, "origin" | "party" | "priority" | "priority_by" | "messages" | "turn">> & {
+    from: Asker | null;
+    kind: Kind | null;
+  };
+
 export const MAX_OPTIONS = 9;
+/** The longest agent reply `whistle reply` takes. */
+export const MAX_REPLY = 4000;
 
 /** Wrysk, 2026-12-08: a shipped card with no objection leaves the list after 3 days. */
 export const SHIPPED_DAYS = 3;
@@ -71,6 +140,7 @@ export interface AskInput {
   blocks?: string;
   pictures?: string[];
   shipsUnless?: boolean;
+  priority?: string;
 }
 
 const oneLine = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -82,62 +152,197 @@ export function parseOption(s: string): CardOption {
   return m ? { label: m[1].trim(), line: m[2].trim() } : { label: t, line: "" };
 }
 
+type Choices = { ok: true; options: CardOption[]; pick: Card["pick"] } | { ok: false; error: string };
+
+/** Options, pick and why, as `ask` and `reply` both take them. With options a pick is required. */
+function checkChoices(rawOptions: string[], pickIn: string | undefined, whyIn: string | undefined): Choices {
+  const options = rawOptions.map(parseOption);
+  if (options.some(o => !o.label)) return { ok: false, error: "an --option is empty" };
+  if (options.length > MAX_OPTIONS) return { ok: false, error: `at most ${MAX_OPTIONS} options (the owner picks with one digit)` };
+  const labels = options.map(o => o.label.toLowerCase());
+  if (new Set(labels).size !== labels.length) return { ok: false, error: "two options have the same label" };
+  let pick: Card["pick"] = null;
+  const pickLabel = oneLine(pickIn);
+  if (pickLabel) {
+    const o = options.find(x => x.label.toLowerCase() === pickLabel.toLowerCase());
+    if (!o) return { ok: false, error: `--pick "${pickLabel}" is not one of the option labels (${options.map(x => x.label).join(", ") || "none given"})` };
+    const why = oneLine(whyIn);
+    if (!why) return { ok: false, error: "--pick needs --why: one line on why" };
+    pick = { label: o.label, why };
+  } else if (options.length) return { ok: false, error: "--pick is required: your own recommendation, one of the option labels" };
+  else if (oneLine(whyIn)) return { ok: false, error: "--why goes with --pick" };
+  return { ok: true, options, pick };
+}
+
+function checkPictures(input: string[] | undefined, exists: (path: string) => boolean): { ok: true; pictures: string[] } | { ok: false; error: string } {
+  const pictures: string[] = [];
+  for (const p0 of input ?? []) {
+    const p = p0.trim();
+    if (!p.startsWith("/")) return { ok: false, error: `--picture must be an absolute path: ${p}` };
+    if (!exists(p)) return { ok: false, error: `--picture does not exist: ${p}` };
+    pictures.push(p);
+  }
+  return { ok: true, pictures };
+}
+
 /** Checks what an agent asked for and builds the card, or says what is wrong. */
 export function buildCard(
   input: AskInput,
   from: Asker,
   now: Date,
   exists: (path: string) => boolean = existsSync,
-): { ok: true; card: Omit<Card, "id"> } | { ok: false; error: string } {
+): { ok: true; card: NewCard } | { ok: false; error: string } {
   const kind = oneLine(input.kind);
   if (!kind) return { ok: false, error: `--kind is required: one of ${KINDS.join(", ")}` };
   if (!(KINDS as readonly string[]).includes(kind)) return { ok: false, error: `unknown kind "${kind}": use one of ${KINDS.join(", ")}` };
   const question = oneLine(input.question);
   if (!question) return { ok: false, error: "--question is required: one plain sentence, readable with no other context" };
   if (question.length > 500) return { ok: false, error: "the question is over 500 characters: keep it to one sentence" };
-  const options = (input.options ?? []).map(parseOption);
-  if (options.some(o => !o.label)) return { ok: false, error: "an --option is empty" };
-  if (options.length > MAX_OPTIONS) return { ok: false, error: `at most ${MAX_OPTIONS} options (the owner picks with one digit)` };
-  const labels = options.map(o => o.label.toLowerCase());
-  if (new Set(labels).size !== labels.length) return { ok: false, error: "two options have the same label" };
+  const ch = checkChoices(input.options ?? [], input.pick, input.why);
+  if (!ch.ok) return ch;
+  const { options, pick } = ch;
   if (kind !== "chore" && options.length === 0) return { ok: false, error: `a ${kind} needs --option "LABEL: what the owner would see or get" (only a chore may have none)` };
-  let pick: Card["pick"] = null;
-  const pickLabel = oneLine(input.pick);
-  if (pickLabel) {
-    const o = options.find(x => x.label.toLowerCase() === pickLabel.toLowerCase());
-    if (!o) return { ok: false, error: `--pick "${pickLabel}" is not one of the option labels (${options.map(x => x.label).join(", ") || "none given"})` };
-    const why = oneLine(input.why);
-    if (!why) return { ok: false, error: "--pick needs --why: one line on why" };
-    pick = { label: o.label, why };
-  } else if (options.length) return { ok: false, error: "--pick is required: your own recommendation, one of the option labels" };
-  else if (oneLine(input.why)) return { ok: false, error: "--why goes with --pick" };
   const shipsUnless = !!input.shipsUnless;
   if (shipsUnless && kind === "approval") return { ok: false, error: "--ships-unless is not allowed on an approval: an approval waits for the owner" };
   if (shipsUnless && kind === "chore") return { ok: false, error: "--ships-unless is not allowed on a chore: only the owner can do it" };
   // Wrysk, 2026-12-08: only a look call may ship without Wrysk; every other question waits.
   if (shipsUnless && kind !== "look") return { ok: false, error: `--ships-unless is only for a look call: a ${kind} waits for the owner` };
   if (shipsUnless && !pick) return { ok: false, error: "--ships-unless needs --pick: what you went ahead with" };
-  const pictures: string[] = [];
-  for (const p0 of input.pictures ?? []) {
-    const p = p0.trim();
-    if (!p.startsWith("/")) return { ok: false, error: `--picture must be an absolute path: ${p}` };
-    if (!exists(p)) return { ok: false, error: `--picture does not exist: ${p}` };
-    pictures.push(p);
+  const blocks = oneLine(input.blocks);
+  const asked = oneLine(input.priority);
+  if (asked && !(PRIORITIES as readonly string[]).includes(asked)) return { ok: false, error: `unknown priority "${asked}": use low, normal or high` };
+  let priority: Priority;
+  if (kind === "approval") {
+    if (asked && asked !== "high") return { ok: false, error: "an approval is always high: leave out --priority" };
+    priority = "high";
+  } else {
+    priority = (asked || "normal") as Priority;
+    if (priority === "high" && !blocks) return { ok: false, error: '--priority high needs --blocks "what cannot go on until this is answered"; without it, use normal' };
   }
+  const pics = checkPictures(input.pictures, exists);
+  if (!pics.ok) return pics;
   return {
     ok: true,
     card: {
       created: now.toISOString(),
+      origin: "agent",
+      party: "thread",
       from,
       kind: kind as Kind,
+      priority,
+      priority_by: "agent",
       question,
       options,
       pick,
-      blocks: oneLine(input.blocks),
-      pictures,
+      blocks,
+      pictures: pics.pictures,
       ships_unless: shipsUnless,
+      messages: [],
+      turn: "owner",
     },
   };
+}
+
+export interface ReplyInput {
+  text?: string;
+  options?: string[];
+  pick?: string;
+  why?: string;
+  pictures?: string[];
+}
+
+/** What an agent's reply carries, before the store adds its time. */
+export type ReplyMessage = Pick<Message, "text" | "options" | "pick" | "pictures">;
+
+/** Checks an agent's reply, or says what is wrong. The text keeps its line breaks. */
+export function buildReply(input: ReplyInput, exists: (path: string) => boolean = existsSync): { ok: true; message: ReplyMessage } | { ok: false; error: string } {
+  const text = (input.text ?? "").replace(/\r\n/g, "\n").trim();
+  if (!text) return { ok: false, error: 'the reply is empty: give the text as one quoted argument, or pipe it in with --stdin' };
+  if (text.length > MAX_REPLY)
+    return { ok: false, error: `the reply is ${text.length} characters, over ${MAX_REPLY}: say it shorter, and put long detail in a file and give its path` };
+  const ch = checkChoices(input.options ?? [], input.pick, input.why);
+  if (!ch.ok) return ch;
+  const pics = checkPictures(input.pictures, exists);
+  if (!pics.ok) return pics;
+  const message: ReplyMessage = { text };
+  if (ch.options.length) {
+    message.options = ch.options;
+    message.pick = ch.pick;
+  }
+  if (pics.pictures.length) message.pictures = pics.pictures;
+  return { ok: true, message };
+}
+
+/** The choices a digit picks from: the newest set an agent sent, else the question's. */
+export function currentChoices(card: Card): { options: CardOption[]; pick: Card["pick"] } {
+  for (let i = card.messages.length - 1; i >= 0; i--) {
+    const m = card.messages[i];
+    if (m.from === "agent" && m.options?.length) return { options: m.options, pick: m.pick ?? null };
+  }
+  return { options: card.options, pick: card.pick };
+}
+
+/** The asker a card is handed to: the thread as Corgi shows it now. */
+export function askerOf(t: Thread): Asker {
+  return {
+    pane: t.pane,
+    headless: t.headless,
+    provider: t.provider,
+    session: t.session,
+    workspace: t.workspace ? { id: t.workspace.id, name: t.workspace.name } : null,
+    cwd: t.cwd ?? "",
+    title: t.title || null,
+  };
+}
+
+// ---- reading a file ----
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+const oneOf = <T extends string>(v: unknown, all: readonly T[], dflt: T): T => ((all as readonly unknown[]).includes(v) ? (v as T) : dflt);
+
+/** A card from what a file holds, or null when it is not one. An old item
+ * (no `messages`) becomes an agent's card with the owner to move; its
+ * `answer`, if any, becomes one owner message (or a note, for the shipped
+ * list's own "no objection"). Nothing is written back. */
+export function normalize(v: unknown): Card | null {
+  if (!isObj(v)) return null;
+  if (typeof v.id !== "string" || typeof v.question !== "string" || typeof v.created !== "string" || !Array.isArray(v.options)) return null;
+  let kind: Kind | null;
+  if (v.kind === null || v.kind === undefined) kind = null;
+  else if ((KINDS as readonly unknown[]).includes(v.kind)) kind = v.kind;
+  else return null;
+  let from: Asker | null;
+  if (v.from === null || v.from === undefined) from = null;
+  else if (isObj(v.from)) from = v.from as Asker;
+  else return null;
+  // An old item always had a kind and an asker.
+  const old = !Array.isArray(v.messages);
+  if (old && (!kind || !from)) return null;
+  let messages: Message[];
+  if (!old) messages = (v.messages as unknown[]).filter((m): m is Message => isObj(m) && typeof m.text === "string" && typeof m.from === "string");
+  else if (typeof v.answer === "string") {
+    const at = typeof v.answered_at === "string" ? v.answered_at : v.created;
+    messages =
+      v.answer === NO_OBJECTION
+        ? [{ at, from: "note", text: v.answer }]
+        : [{ at, from: "owner", text: v.answer, reached: v.reached === true, ...(typeof v.sent_to === "string" ? { sent_to: v.sent_to } : {}) }];
+  } else messages = [];
+  const card: Card = {
+    ...(v as any),
+    origin: oneOf(v.origin, ["agent", "owner"] as const, from ? "agent" : "owner"),
+    party: oneOf(v.party, ["thread", "dispatcher"] as const, from ? "thread" : "dispatcher"),
+    from,
+    kind,
+    priority: oneOf(v.priority, PRIORITIES, kind === "approval" ? "high" : "normal"),
+    priority_by: oneOf(v.priority_by, ["agent", "owner"] as const, "agent"),
+    pick: isObj(v.pick) ? v.pick : null,
+    blocks: typeof v.blocks === "string" ? v.blocks : "",
+    pictures: Array.isArray(v.pictures) ? v.pictures.filter((p: unknown) => typeof p === "string") : [],
+    ships_unless: v.ships_unless === true,
+    messages,
+    turn: oneOf(v.turn, ["owner", "agent", "dispatcher"] as const, "owner"),
+  };
+  return card;
 }
 
 // ---- the store ----
@@ -156,24 +361,53 @@ export function startOfDay(now: number): number {
   return d.getTime();
 }
 
-function isCard(v: any): v is Card {
-  return (
-    v &&
-    typeof v === "object" &&
-    typeof v.id === "string" &&
-    typeof v.question === "string" &&
-    typeof v.created === "string" &&
-    (KINDS as readonly string[]).includes(v.kind) &&
-    Array.isArray(v.options) &&
-    v.from &&
-    typeof v.from === "object"
-  );
-}
-
 /** A valid card file name, which is also a valid id. */
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-export type CloseResult = { ok: true; card: Card } | { ok: false; why: "not-open" | "answered" | "withdrawn" };
+export type Where = "open" | "resolved" | "withdrawn";
+
+/** Why a change was refused:
+ * - `missing`: no card has that id;
+ * - `open`, `resolved`, `withdrawn`: the card is there, and the change does not apply to it;
+ * - `not-yours`: the asker is not the card's thread;
+ * - `dispatcher`: the card is with the dispatcher, not with a thread;
+ * - `busy`: another change held it for over a second. */
+export type Why = "missing" | "open" | "resolved" | "withdrawn" | "not-yours" | "dispatcher" | "busy";
+
+export type ChangeResult = { ok: true; card: Card; was: Where } | { ok: false; why: Why };
+/** @deprecated: removed by SCREEN (use ChangeResult). */
+export type CloseResult = ChangeResult;
+
+type Step = { card: Card; to: Where } | { refuse: Why };
+
+/** The fields that say how a card was resolved; dropped when it opens again. */
+function unresolved(c: Card): Card {
+  const { resolved_at, answer, answered_at, reached, sent_to, ...rest } = c;
+  return rest;
+}
+
+/** A card resolved at `at`: the old-reader fields take the newest owner message, if any. */
+function resolvedAt(c: Card, at: string): Card {
+  const last = [...c.messages].reverse().find(m => m.from === "owner");
+  const out: Card = { ...unresolved(c), resolved_at: at, answered_at: at };
+  if (last) {
+    out.answer = last.text;
+    out.reached = last.reached ?? false;
+    out.sent_to = last.sent_to ?? "";
+  }
+  return out;
+}
+
+export interface SayOptions {
+  /** Alt+Enter: the agent is told a reply is wanted. */
+  wantsReply?: boolean;
+  /** Whether Corgi took it. */
+  reached?: boolean;
+  /** Where it went, for the screen. */
+  sentTo?: string;
+  /** Enter: the card moves to `resolved/`. */
+  resolve?: boolean;
+}
 
 export class CardStore {
   constructor(readonly dir: string) {}
@@ -186,6 +420,9 @@ export class CardStore {
   }
   get withdrawnDir() {
     return join(this.dir, "withdrawn");
+  }
+  private dirOf(w: Where) {
+    return w === "open" ? this.openDir : w === "resolved" ? this.resolvedDir : this.withdrawnDir;
   }
 
   ensure(): void {
@@ -205,22 +442,41 @@ export class CardStore {
 
   private read(path: string): Card | null {
     try {
-      const v = JSON.parse(readFileSync(path, "utf8"));
-      return isCard(v) ? v : null;
+      return normalize(JSON.parse(readFileSync(path, "utf8")));
     } catch {
       return null;
     }
   }
 
-  /** Files a new card and returns it with its id. The id is new in all three folders. */
-  file(card: Omit<Card, "id">, now = new Date()): Card {
+  private list(dir: string): Card[] {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const out: Card[] = [];
+    for (const n of names) {
+      if (!n.endsWith(".json") || n.startsWith(".")) continue;
+      const c = this.read(join(dir, n));
+      if (c && `${c.id}.json` === n) out.push(c);
+    }
+    return out;
+  }
+
+  /** Files a new card and returns it with its id. The id is new in all three folders.
+   * Fields new with cards default as an old item's would: `turn "owner"`. */
+  file(input: NewCard, now = new Date()): Card {
     this.ensure();
+    const base = normalize({ ...input, id: "x", messages: input.messages ?? [] });
+    if (!base) throw Error("not a card");
     for (let attempt = 0; attempt < 50; attempt++) {
       const bytes = randomBytes(5);
       const suffix = [...bytes].map(b => ALPHABET[b % ALPHABET.length]).join("");
       const id = `${localDate(now)}-${suffix}`;
       if (existsSync(join(this.resolvedDir, `${id}.json`)) || existsSync(join(this.withdrawnDir, `${id}.json`))) continue;
-      const full: Card = { id, ...card };
+      const { id: _, ...rest } = base;
+      const full: Card = { id, ...rest };
       const t = this.tmp(this.openDir, id);
       writeFileSync(t, JSON.stringify(full, null, 1) + "\n", { mode: 0o600 });
       try {
@@ -241,144 +497,290 @@ export class CardStore {
 
   /** Every open card (ships-unless ones included). Unreadable files are skipped. */
   open(): Card[] {
-    let names: string[];
-    try {
-      names = readdirSync(this.openDir);
-    } catch {
-      return [];
-    }
-    const out: Card[] = [];
-    for (const n of names) {
-      if (!n.endsWith(".json") || n.startsWith(".")) continue;
-      const it = this.read(join(this.openDir, n));
-      if (it && `${it.id}.json` === n) out.push(it);
-    }
-    return out;
+    this.recoverStale();
+    return this.list(this.openDir);
   }
 
+  /** A change that died between claiming a card and writing it leaves the
+   * card under its claim name, where nothing lists it. A claim older than
+   * `olderThanMs` (a change takes far less) whose card is in no folder is put
+   * back under its own name. The age is the claim's ctime, which the claiming
+   * rename set; its mtime is still the card's. Returns the ids put back. */
+  recoverStale(olderThanMs = 10_000, now = Date.now()): string[] {
+    const back: string[] = [];
+    for (const w of ["open", "resolved", "withdrawn"] as const) {
+      const dir = this.dirOf(w);
+      let names: string[] = [];
+      try {
+        names = readdirSync(dir);
+      } catch {}
+      for (const n of names) {
+        const m = /^\.claim-(.+?)(?:-[0-9a-f]{8})?\.json$/.exec(n);
+        if (!m || !ID_RE.test(m[1])) continue;
+        const id = m[1],
+          claim = join(dir, n);
+        try {
+          if (now - statSync(claim).ctimeMs < olderThanMs) continue;
+          if ((["open", "resolved", "withdrawn"] as const).some(x => existsSync(join(this.dirOf(x), `${id}.json`)))) continue;
+          renameSync(claim, join(dir, `${id}.json`));
+          back.push(id);
+        } catch {}
+      }
+    }
+    return back;
+  }
+
+  /** An open card. */
   get(id: string): Card | null {
     if (!ID_RE.test(id)) return null;
     return this.read(join(this.openDir, `${id}.json`));
   }
 
-  /** Where a closed card went, if it did. */
-  closed(id: string): { card: Card; how: "answered" | "withdrawn" } | null {
+  /** A card wherever it is. A card in the middle of a change is waited for, briefly. */
+  find(id: string): { card: Card; where: Where } | null {
     if (!ID_RE.test(id)) return null;
-    const a = this.read(join(this.resolvedDir, `${id}.json`));
-    if (a) return { card: a, how: "answered" };
-    const w = this.read(join(this.withdrawnDir, `${id}.json`));
-    return w ? { card: w, how: "withdrawn" } : null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const w = this.locate(id);
+      if (!w) return null;
+      const c = this.read(join(this.dirOf(w), `${id}.json`));
+      if (c) return { card: c, where: w };
+    }
+    return null;
   }
 
-  /** Moves an open card to `dir` with `fields` added. It is first claimed
-   * (renamed to a claim name in `open/`), so if someone else closed it in
-   * the meantime this one fails cleanly; then the whole closed card is
-   * written to a temporary name in `dir` and renamed into place, so a closed
-   * file always holds its answer. */
-  private closeInto(dir: string, id: string, fields: Partial<Card>): CloseResult {
-    if (!ID_RE.test(id)) return { ok: false, why: "not-open" };
+  /** The folder a card is in. A card can move between two looks, so "nowhere"
+   * is believed only when no file and no claim was seen several times in a
+   * row; while a claim is held, this waits (up to about a second). */
+  private locate(id: string): Where | null {
+    let empty = 0;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      for (const w of ["open", "resolved", "withdrawn"] as const) if (existsSync(join(this.dirOf(w), `${id}.json`))) return w;
+      if (this.claimed(id)) {
+        empty = 0;
+        Bun.sleepSync(20);
+      } else if (++empty >= 3) return null;
+    }
+    return null;
+  }
+
+  /** Where a closed card went, if it did. */
+  closed(id: string): { card: Card; how: "resolved" | "withdrawn" } | null {
+    const f = this.find(id);
+    return f && f.where !== "open" ? { card: f.card, how: f.where } : null;
+  }
+
+  /** Resolved cards, newest first: those resolved at or after `sinceMs` (epoch ms), at most `limit`. */
+  resolved(opts: { sinceMs?: number; limit?: number } = {}): Card[] {
+    const since = opts.sinceMs ?? -Infinity;
+    let names: string[];
+    try {
+      names = readdirSync(this.resolvedDir);
+    } catch {
+      return [];
+    }
+    const out: { card: Card; at: number }[] = [];
+    for (const n of names) {
+      if (!n.endsWith(".json") || n.startsWith(".")) continue;
+      const p = join(this.resolvedDir, n);
+      // A file is written when it is resolved: one older than `since` was resolved before it.
+      try {
+        if (statSync(p).mtimeMs < since) continue;
+      } catch {
+        continue;
+      }
+      const c = this.read(p);
+      if (!c || `${c.id}.json` !== n) continue;
+      const at = Date.parse(c.resolved_at ?? c.answered_at ?? "");
+      const when = Number.isFinite(at) ? at : Date.parse(c.created);
+      if (when >= since) out.push({ card: c, at: when });
+    }
+    out.sort((a, b) => b.at - a.at || (a.card.id < b.card.id ? 1 : -1));
+    return out.slice(0, opts.limit ?? out.length).map(x => x.card);
+  }
+
+  private claimed(id: string): boolean {
+    for (const d of [this.openDir, this.resolvedDir, this.withdrawnDir]) {
+      let names: string[] = [];
+      try {
+        names = readdirSync(d);
+      } catch {}
+      if (names.some(n => n.startsWith(`.claim-${id}-`) || n === `.claim-${id}.json`)) return true;
+    }
+    return false;
+  }
+
+  /** The one way a card changes. The card is found, claimed under a name
+   * only this change knows (so a second change waits, and a change that
+   * lands in between cannot be lost), changed by `fn`, written whole to the
+   * folder `fn` names, and the claim removed. A refusal puts it back as it was. */
+  private change(id: string, fn: (c: Card, where: Where) => Step): ChangeResult {
+    if (!ID_RE.test(id)) return { ok: false, why: "missing" };
     this.ensure();
-    const src = join(this.openDir, `${id}.json`),
-      claim = this.claimPath(id);
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const where = this.locate(id);
+      if (!where) return { ok: false, why: this.claimed(id) ? "busy" : "missing" };
+      const dir = this.dirOf(where),
+        src = join(dir, `${id}.json`),
+        claim = join(dir, `.claim-${id}-${randomBytes(4).toString("hex")}.json`);
       try {
         renameSync(src, claim);
-        break;
       } catch (e: any) {
-        if (e?.code !== "ENOENT") throw e;
-        // Another change holds the card under the claim name for a moment.
-        if (attempt < 20 && existsSync(claim)) {
-          Bun.sleepSync(25);
-          continue;
-        }
-        const c = this.closed(id);
-        return { ok: false, why: c ? c.how : "not-open" };
+        if (e?.code === "ENOENT") continue; // moved or claimed in the meantime: look again
+        throw e;
       }
+      const back = () => {
+        try {
+          renameSync(claim, src);
+        } catch {}
+      };
+      const card = this.read(claim);
+      if (!card) {
+        back();
+        return { ok: false, why: "missing" };
+      }
+      let step: Step;
+      try {
+        step = fn(card, where);
+      } catch (e) {
+        back();
+        throw e;
+      }
+      if ("refuse" in step) {
+        back();
+        return { ok: false, why: step.refuse };
+      }
+      const next = { ...step.card, id: card.id };
+      try {
+        this.writeWhole(this.dirOf(step.to), next);
+      } catch (e) {
+        back();
+        throw e;
+      }
+      try {
+        unlinkSync(claim);
+      } catch {} // already gone: a stalled change's claim was put back, and the write above replaced it
+      return { ok: true, card: next, was: where };
     }
-    const it = this.read(claim);
-    if (!it) {
-      renameSync(claim, src);
-      return { ok: false, why: "not-open" };
-    }
-    const next = { ...it, ...fields };
-    try {
-      this.writeWhole(dir, next);
-    } catch (e) {
-      renameSync(claim, src);
-      throw e;
-    }
-    unlinkSync(claim);
-    return { ok: true, card: next };
+    return { ok: false, why: "busy" };
   }
 
-  answer(id: string, fields: { answer: string; reached: boolean; sent_to: string }, now = new Date()): CloseResult {
-    return this.closeInto(this.resolvedDir, id, { ...fields, answered_at: now.toISOString() });
+  /** Only on an open card: `fn` gives the changed card, or a refusal. */
+  private changeOpen(id: string, fn: (c: Card) => Step): ChangeResult {
+    return this.change(id, (c, where) => (where === "open" ? fn(c) : { refuse: where }));
+  }
+
+  /** The owner's message. With `resolve` the card moves to `resolved/`;
+   * otherwise it stays open and the other party is to move. */
+  say(id: string, text: string, o: SayOptions = {}, now = new Date()): ChangeResult {
+    const at = now.toISOString();
+    return this.changeOpen(id, c => {
+      const m: Message = { at, from: "owner", text };
+      if (o.wantsReply !== undefined) m.wants_reply = o.wantsReply;
+      if (o.reached !== undefined) m.reached = o.reached;
+      if (o.sentTo !== undefined) m.sent_to = o.sentTo;
+      const next: Card = { ...c, messages: [...c.messages, m] };
+      if (o.resolve) return { card: resolvedAt(next, at), to: "resolved" };
+      return { card: { ...next, turn: c.party === "dispatcher" ? "dispatcher" : "agent" }, to: "open" };
+    });
+  }
+
+  /** The agent's message. A resolved card opens again with its history; the owner is to move.
+   * Refused when `asker` is not the card's thread, when it was withdrawn, or when it is with the dispatcher. */
+  reply(id: string, message: ReplyMessage, asker: Asker, now = new Date()): ChangeResult {
+    const at = now.toISOString();
+    return this.change(id, (c, where) => {
+      if (where === "withdrawn") return { refuse: "withdrawn" };
+      if (c.party === "dispatcher" || !c.from) return { refuse: "dispatcher" };
+      if (!sameAsker(c.from, asker)) return { refuse: "not-yours" };
+      const m: Message = { at, from: "agent", ...message };
+      let next: Card = { ...c, messages: [...c.messages, m], turn: "owner" };
+      if (where === "resolved") next = { ...unresolved(next), reopened_at: [...(c.reopened_at ?? []), at] };
+      return { card: next, to: "open" };
+    });
+  }
+
+  /** A line from the program itself, such as "the thread finished its turn without replying here". */
+  note(id: string, text: string, now = new Date()): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, messages: [...c.messages, { at: now.toISOString(), from: "note", text }], turn: "owner" }, to: "open" }));
+  }
+
+  /** The dispatcher's message. */
+  dispatcherSaid(id: string, message: Omit<Message, "at" | "from">, now = new Date()): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, messages: [...c.messages, { at: now.toISOString(), from: "dispatcher", ...message }], turn: "owner" }, to: "open" }));
+  }
+
+  /** A card goes to a thread: from now on its party is that thread. */
+  handTo(id: string, asker: Asker): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, party: "thread", from: asker }, to: "open" }));
+  }
+
+  /** A resolved card back to `open/`, the owner to move. An open card is left as it is. */
+  reopen(id: string, now = new Date()): ChangeResult {
+    return this.change(id, (c, where) => {
+      if (where === "withdrawn") return { refuse: "withdrawn" };
+      if (where === "open") return { card: c, to: "open" };
+      return { card: { ...unresolved(c), turn: "owner", reopened_at: [...(c.reopened_at ?? []), now.toISOString()] }, to: "open" };
+    });
+  }
+
+  /** An open card to `resolved/` with nothing sent. */
+  resolve(id: string, now = new Date()): ChangeResult {
+    return this.changeOpen(id, c => ({ card: resolvedAt(c, now.toISOString()), to: "resolved" }));
+  }
+
+  /** The owner's priority tag, which an agent never changes. */
+  retag(id: string, priority: Priority): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, priority, priority_by: "owner" }, to: "open" }));
+  }
+
+  withdraw(id: string, now = new Date()): ChangeResult {
+    return this.changeOpen(id, c => ({ card: { ...c, withdrawn_at: now.toISOString() }, to: "withdrawn" }));
   }
 
   /** Closes every ships-unless card older than `ageMs` as "no objection".
    * Nothing is sent: the thread already went ahead. Returns what it closed. */
   expireShipped(now = Date.now(), ageMs = SHIPPED_DAYS * 86_400_000): Card[] {
     const out: Card[] = [];
-    for (const it of this.open()) {
-      if (!it.ships_unless) continue;
-      const t = Date.parse(it.created);
-      if (!Number.isFinite(t) || now - t < ageMs) continue;
-      const r = this.answer(it.id, { answer: NO_OBJECTION, reached: false, sent_to: "" }, new Date(now));
+    const at = new Date(now).toISOString();
+    const old = (c: Card) => {
+      const t = Date.parse(c.created);
+      return c.ships_unless && Number.isFinite(t) && now - t >= ageMs;
+    };
+    for (const c0 of this.open()) {
+      if (!old(c0)) continue;
+      const r = this.changeOpen(c0.id, c => {
+        // Objected to in the meantime: it waits on the owner now.
+        if (!old(c)) return { refuse: "open" };
+        const noted: Card = { ...c, messages: [...c.messages, { at, from: "note", text: NO_OBJECTION }] };
+        return { card: { ...resolvedAt(noted, at), answer: NO_OBJECTION, reached: false, sent_to: "" }, to: "resolved" };
+      });
       if (r.ok) out.push(r.card);
     }
     return out;
   }
 
-  withdraw(id: string, now = new Date()): CloseResult {
-    return this.closeInto(this.withdrawnDir, id, { withdrawn_at: now.toISOString() });
+  /** @deprecated: removed by SCREEN (use `say` with `resolve`). */
+  answer(id: string, fields: { answer: string; reached: boolean; sent_to: string }, now = new Date()): ChangeResult {
+    return this.say(id, fields.answer, { resolve: true, reached: fields.reached, sentTo: fields.sent_to }, now);
   }
 
-  private claimPath(id: string) {
-    return join(this.openDir, `.claim-${id}.json`);
-  }
-
-  /** Changes an open card in place. While it changes it sits under a claim
-   * name, so a withdraw at the same moment cannot be undone by this write. */
+  /** @deprecated: removed by SCREEN. Changes an open card in place. */
   update(id: string, fn: (it: Card) => Card): Card | null {
-    if (!ID_RE.test(id)) return null;
-    const src = join(this.openDir, `${id}.json`),
-      claim = this.claimPath(id);
-    try {
-      renameSync(src, claim);
-    } catch {
-      return null;
-    }
-    try {
-      const it = this.read(claim);
-      if (!it) {
-        renameSync(claim, src);
-        return null;
-      }
-      const next = { ...fn(it), id: it.id };
-      this.writeWhole(this.openDir, next);
-      unlinkSync(claim);
-      return next;
-    } catch (e) {
-      try {
-        if (!existsSync(src)) renameSync(claim, src);
-      } catch {}
-      throw e;
-    }
+    const r = this.changeOpen(id, c => ({ card: fn(c), to: "open" }));
+    return r.ok ? r.card : null;
   }
 
-  /** Today's count: filed today, closed (answered or withdrawn) today, open now
-   * (ships-unless cards are not counted as open: they wait on nobody), and
-   * when the oldest open one was filed. */
+  /** Today's count: filed today, closed (resolved or withdrawn) today, open
+   * now and waiting on the owner (ships-unless cards and cards whose turn is
+   * an agent's or the dispatcher's wait on nobody here), and when the oldest
+   * of those was filed. */
   count(now = Date.now()): DailyCount {
     const midnight = startOfDay(now);
     const open = this.open();
-    const waiting = open.filter(i => !i.ships_unless);
+    const waiting = open.filter(waitsOnOwner);
     let filed = open.filter(i => Date.parse(i.created) >= midnight).length;
     let closed = 0;
-    for (const [dir, field] of [
-      [this.resolvedDir, "answered_at"],
-      [this.withdrawnDir, "withdrawn_at"],
-    ] as const) {
+    for (const dir of [this.resolvedDir, this.withdrawnDir]) {
       let names: string[] = [];
       try {
         names = readdirSync(dir);
@@ -394,7 +796,7 @@ export class CardStore {
         }
         const it = this.read(p);
         if (!it) continue;
-        const at = Date.parse(it[field] ?? "");
+        const at = Date.parse((dir === this.withdrawnDir ? it.withdrawn_at : (it.resolved_at ?? it.answered_at)) ?? "");
         if (at >= midnight) closed++;
         if (Date.parse(it.created) >= midnight) filed++;
       }
@@ -403,7 +805,8 @@ export class CardStore {
       const t = Date.parse(i.created);
       return Number.isFinite(t) && (m === null || t < m) ? t : m;
     }, null);
-    return { filed, closed, open: waiting.length, oldest, shipped: open.length - waiting.length };
+    const shipped = open.filter(i => i.ships_unless).length;
+    return { filed, closed, open: waiting.length, oldest, shipped, theirs: open.length - waiting.length - shipped };
   }
 }
 
@@ -416,43 +819,61 @@ export interface DailyCount {
   oldest: number | null;
   /** Ships-unless cards in the digest. */
   shipped: number;
+  /** Open cards whose turn is an agent's or the dispatcher's. */
+  theirs: number;
 }
 
-// ---- the tab's view of cards ----
+// ---- what a thread receives ----
 
-/** The order the tab brings normal cards in: approval and chore, then
- * direction, then look; within a kind, cards that block something first,
- * then the oldest. Cards put to the back come after all others, in the order
- * they were put there. */
+/** The line that tells the agent how to answer on the card. */
+export function replyLine(id: string, wantsReply: boolean): string {
+  return wantsReply
+    ? `(Reply on the card, not here: whistle reply ${id} "…")`
+    : `(Resolved, no reply needed. To come back on it: whistle reply ${id} "…")`;
+}
+
+/** Every message a card sends to a thread: the label line, the owner's words
+ * unchanged, and the line on how to reply. The first owner message on an
+ * agent's card names the question (or, after an objection to a shipped pick,
+ * says so); later ones, and an owner's card handed to a thread, carry the
+ * words alone. Call it before the message is recorded with `say`. */
+export function cardMessage(card: Card, words: string, o: { wantsReply: boolean }): string {
+  const first = card.origin === "agent" && !card.messages.some(m => m.from === "owner");
+  let head = "";
+  if (first)
+    head =
+      card.objected_at && card.pick
+        ? `Objection to what you shipped for "${card.question}" (you went ahead with ${card.pick.label}): `
+        : `Answer to your question "${card.question}": `;
+  return `[whistle card ${card.id}] ${head}${words}\n${replyLine(card.id, o.wantsReply)}`;
+}
+
+// ---- for today's tab; SCREEN replaces these ----
+
+/** @deprecated: removed by SCREEN (use order.ts). The cards a thread asked
+ * that wait on the owner, in rank order; cards put to the back come after
+ * all others, in the order they were put there. */
 export function decisionOrder(cards: Card[], later: string[] = []): Card[] {
-  const normal = cards.filter(i => !i.ships_unless);
-  const rank = (k: Kind) => (k === "approval" || k === "chore" ? 0 : k === "direction" ? 1 : 2);
   const laterAt = new Map(later.map((id, i) => [id, i]));
-  return normal.sort((a, b) => {
-    const la = laterAt.get(a.id) ?? -1,
-      lb = laterAt.get(b.id) ?? -1;
-    if (la !== lb) return la - lb;
-    if (rank(a.kind) !== rank(b.kind)) return rank(a.kind) - rank(b.kind);
-    const ba = a.blocks ? 0 : 1,
-      bb = b.blocks ? 0 : 1;
-    if (ba !== bb) return ba - bb;
-    const ca = Date.parse(a.created),
-      cb = Date.parse(b.created);
-    if (ca !== cb) return ca - cb;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
+  return cards
+    .filter(c => c.from !== null && waitsOnOwner(c))
+    .sort((a, b) => (laterAt.get(a.id) ?? -1) - (laterAt.get(b.id) ?? -1) || rankCompare(a, b));
 }
 
-/** The ships-unless digest, newest first. */
+/** @deprecated: removed by SCREEN. The ships-unless digest, newest first. */
 export function shippedCards(cards: Card[]): Card[] {
-  return cards.filter(i => i.ships_unless).sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
+  return cards
+    .filter(i => i.ships_unless && i.from !== null)
+    .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
 }
 
-/** The live thread that asked, or null when it no longer exists. The
- * conversation (provider and session) decides when the card knows it; a pane
- * whose session is not known (asleep, or the list not read yet) counts. */
+/** The live thread a card is with, or null when it no longer exists (or the
+ * card is with the dispatcher). The conversation (provider and session)
+ * decides when the card knows it; a pane whose session is not known (asleep,
+ * or the list not read yet) counts. */
 export function threadFor(card: Card, threads: Thread[]): Thread | null {
   const f = card.from;
+  if (!f || card.party === "dispatcher") return null;
   if (f.session) {
     const same = threads.find(t => t.session === f.session && (!f.provider || !t.provider || t.provider === f.provider));
     if (same) return same;
@@ -479,23 +900,23 @@ export function sameAsker(a: Asker, b: Asker): boolean {
   return false;
 }
 
-/** The owner's answer: the picked option, a typed note after it, or the typed text alone. */
+/** @deprecated: removed by SCREEN. The owner's answer: the picked option, a typed note after it, or the typed text alone. */
 export function composeAnswer(card: Card, pick: number | null, text: string): string {
   const note = text.trim();
-  const o = pick !== null ? card.options[pick] : undefined;
+  const o = pick !== null ? currentChoices(card).options[pick] : undefined;
   const chosen = o ? (o.line ? `${o.label}: ${o.line}` : o.label) : "";
   if (chosen && note) return `${chosen} — ${note}`;
   return chosen || note;
 }
 
-/** What the asking thread receives. */
+/** @deprecated: removed by SCREEN (use cardMessage). What the asking thread receives for a resolving answer. */
 export function messageFor(card: Card, answer: string): string {
-  if (card.objected_at && card.pick) return `Objection to what you shipped for "${card.question}" (you went ahead with ${card.pick.label}): ${answer}`;
-  return `Answer to your question "${card.question}": ${answer}`;
+  return cardMessage(card, answer, { wantsReply: false });
 }
 
 /** Where a card came from, for the screen. */
-export function askerPlace(f: Asker): string {
+export function askerPlace(f: Asker | null): string {
+  if (!f) return "you";
   const where = f.pane !== null ? `pane ${f.pane}` : f.headless !== null ? `headless ${f.headless}` : f.cwd;
   const ws = f.workspace?.name;
   const title = f.title?.trim();

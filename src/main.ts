@@ -11,8 +11,9 @@ import { choicesFor, route } from "./router";
 import { launchNew } from "./send";
 import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
-import { runCardCommand } from "./ask";
+import { CARD_COMMANDS, runCardCommand } from "./ask";
 import { CardStore } from "./cards";
+import { migrate, migrateText, migrateUsage, oldStateDir } from "./migrate";
 
 function model(): ModelFn {
   return setting("MODEL") === "fake" ? fakeModel : claudeCli();
@@ -25,8 +26,11 @@ function corgi(): CorgiRunner {
 
 const usage = `whistle                               the inbox and router (run it in a Corgi tab)
 whistle ask --kind KIND --question "…" …   file a question for Wrysk; prints its id (ask --help)
+whistle reply ID TEXT|--stdin         answer on a card this thread has (reply --help)
+whistle show ID [--json]              one card, open or closed, with its messages
 whistle withdraw ID                   the question no longer matters
-whistle mine [--json]                 this thread's open cards
+whistle mine [--json]                 this thread's open cards, and whose turn each is
+whistle migrate [--from DIR]          move the corgi-inbox state folder into Whistle's
 whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call
 whistle summary PROVIDER TRANSCRIPT   make one summary (one model call) and print it
 whistle route MESSAGE                 rank live threads for MESSAGE (one model call); sends nothing
@@ -38,7 +42,7 @@ async function main(argv: string[]) {
     console.log(usage);
     return;
   }
-  if (cmd === "ask" || cmd === "withdraw" || cmd === "mine") {
+  if ((CARD_COMMANDS as readonly string[]).includes(cmd)) {
     process.exitCode = await runCardCommand(cmd, rest, {
       env: process.env,
       cwd: process.cwd(),
@@ -46,7 +50,19 @@ async function main(argv: string[]) {
       store: new CardStore(stateDir()),
       out: s => process.stdout.write(s),
       err: s => process.stderr.write(s),
+      stdin: () => Bun.stdin.text(),
     });
+    return;
+  }
+  if (cmd === "migrate") {
+    const at = rest.indexOf("--from");
+    const bad = rest.some((a, i) => a !== "--from" && i !== at + 1) || (at >= 0 && !rest[at + 1]);
+    if (bad || rest.filter(a => a === "--from").length > 1) {
+      process.stderr.write(migrateUsage + "\n");
+      process.exitCode = 2;
+      return;
+    }
+    process.stdout.write(migrateText(migrate(at >= 0 ? rest[at + 1] : oldStateDir(), stateDir())));
     return;
   }
   if (cmd === "launch-new") {

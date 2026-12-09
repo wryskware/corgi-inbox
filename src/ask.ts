@@ -1,10 +1,23 @@
-//! The writing side: `whistle ask`, `withdraw` and `mine`, which any
-//! agent can run from its shell. Who asked comes from the environment the
-//! command runs in (CORGI_PANE, Corgi's own list, the provider's session
-//! variable) and the working folder; the agent never types it. No model call.
+//! The writing side: `whistle ask`, `reply`, `show`, `mine` and `withdraw`,
+//! which any agent can run from its shell. Who is calling comes from the
+//! environment the command runs in (CORGI_PANE, Corgi's own list, the
+//! provider's session variable) and the working folder; the agent never types
+//! it. No model call.
+//!
+//! JSON printed for the mod and the screen (each field as `Card` in cards.ts;
+//! old item files are shown as cards, with their answer as one owner message):
+//!
+//!   whistle show ID --json   →  { "status": "open" | "resolved" | "withdrawn", "card": Card }
+//!     `card.turn` is whose move it is on an open card ("owner" | "agent" | "dispatcher");
+//!     `card.messages` is everything after the question, oldest first, each
+//!     { at, from: "owner" | "agent" | "dispatcher" | "note", text, ... }.
+//!   whistle mine --json      →  Card[]   this thread's open cards, oldest first,
+//!     each with its `turn`. Cards whose turn is "agent" wait on this thread.
+//!   whistle reply prints one line, `ID turn: owner` (`(reopened)` after it when
+//!     the card had been resolved); it has no --json.
 import { parseArgs } from "node:util";
 import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
-import { CardStore, buildCard, sameAsker, type Asker, type Card } from "./cards";
+import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, currentChoices, sameAsker, type Asker, type Card, type Where } from "./cards";
 import { ago } from "./threads";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
@@ -61,15 +74,16 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
 }
 
 export const askUsage = `whistle ask --kind KIND --question "…" --option "A: …" --option "B: …" --pick A --why "…"
-            [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
+            [--priority low|normal|high] [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
     Files a question for Wrysk and prints its id. KIND is one of:
       look       a taste call: how something looks, sounds or reads
       direction  what to build, scope, a design choice
-      approval   a go for something that cannot easily be undone
+      approval   a go for something that cannot easily be undone (always high)
       chore      something only Wrysk's hands can do (options optional)
     --question     one plain sentence, readable with no other context
     --option       "LABEL: what Wrysk would see or get", at most 9
     --pick, --why  your own recommendation (an option's label) and one line of why
+    --priority     low or normal (the default); high only with --blocks
     --blocks       what cannot go on until this is answered, in a few words
     --picture      an absolute path to an image; may be repeated
     --ships-unless you already went ahead with your pick and Wrysk only needs to
@@ -77,8 +91,20 @@ export const askUsage = `whistle ask --kind KIND --question "…" --option "A: �
                    else will be built on before Wrysk looks, and that is not a first
                    impression (title screen, logo, store page) or a style other work
                    will copy. Never an approval or a chore. Every other question waits.
-whistle withdraw ID   the question no longer matters
-whistle mine [--json] this thread's open cards`;
+whistle reply ID TEXT|--stdin   answer on a card you filed (see reply --help)
+whistle show ID [--json]        one card, open or closed, with its messages
+whistle withdraw ID             the question no longer matters
+whistle mine [--json]           this thread's open cards, and whose turn each is`;
+
+export const replyUsage = `whistle reply ID "TEXT" [--option "LABEL: line"]… [--pick LABEL --why "…"] [--picture /abs/path]…
+whistle reply ID --stdin …      the text from standard input
+    Puts your words on card ID, which this thread filed or was handed, and
+    prints the id and whose turn it is. A resolved card opens again with its
+    history. Reply here, not in your own output: Wrysk reads the card.
+    TEXT           at most ${MAX_REPLY} characters; line breaks are kept
+    --option       a new set of choices, "LABEL: what Wrysk would see or get", at most 9
+    --pick, --why  with --option: your recommendation and one line of why
+    --picture      an absolute path to an image; may be repeated`;
 
 export interface CliIO {
   env: Record<string, string | undefined>;
@@ -88,9 +114,13 @@ export interface CliIO {
   out: (s: string) => void;
   err: (s: string) => void;
   now?: () => Date;
+  /** Standard input, for `reply --stdin`. */
+  stdin?: () => Promise<string>;
 }
 
-/** Runs ask / withdraw / mine; returns the exit code. */
+export const CARD_COMMANDS = ["ask", "reply", "show", "mine", "withdraw"] as const;
+
+/** Runs ask / reply / show / mine / withdraw; returns the exit code. */
 export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Promise<number> {
   const now = io.now ?? (() => new Date());
   if (cmd === "ask") {
@@ -115,6 +145,23 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
     io.out(card.id + "\n");
     return 0;
   }
+  if (cmd === "reply") return reply(argv, io, now);
+  if (cmd === "show") {
+    const json = argv.includes("--json");
+    const ids = argv.filter(a => a !== "--json");
+    if (ids.length !== 1 || ids[0].startsWith("-")) {
+      io.err("usage: whistle show ID [--json]\n");
+      return 2;
+    }
+    const f = io.store.find(ids[0]);
+    if (!f) {
+      io.err(`whistle show: no card ${ids[0]}: \`whistle mine\` lists this thread's open cards\n`);
+      return 1;
+    }
+    if (json) io.out(JSON.stringify({ status: f.where, card: f.card }, null, 1) + "\n");
+    else io.out(showText(f.card, f.where, now().getTime()));
+    return 0;
+  }
   if (cmd === "withdraw") {
     if (argv.length !== 1 || argv[0].startsWith("-")) {
       io.err("usage: whistle withdraw ID\n");
@@ -126,11 +173,13 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
       return 0;
     }
     io.err(
-      r.why === "answered"
-        ? `whistle withdraw: ${argv[0]} was already answered\n`
+      r.why === "resolved"
+        ? `whistle withdraw: ${argv[0]} was already resolved\n`
         : r.why === "withdrawn"
           ? `whistle withdraw: ${argv[0]} was already withdrawn\n`
-          : `whistle withdraw: no open card ${argv[0]}\n`,
+          : r.why === "busy"
+            ? `whistle withdraw: ${argv[0]} is being changed right now: run it again\n`
+            : `whistle withdraw: no open card ${argv[0]}\n`,
     );
     return 1;
   }
@@ -143,7 +192,7 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
     const me = await whoAsked(io.env, io.cwd, io.corgi);
     const mine = io.store
       .open()
-      .filter(i => sameAsker(i.from, me))
+      .filter(i => i.from !== null && i.party === "thread" && sameAsker(i.from, me))
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     if (json) io.out(JSON.stringify(mine, null, 1) + "\n");
     else if (!mine.length) io.out("no open cards\n");
@@ -153,10 +202,91 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
   throw Error(`not a card command: ${cmd}`);
 }
 
+async function reply(argv: string[], io: CliIO, now: () => Date): Promise<number> {
+  let v: ReturnType<typeof parseReply>;
+  try {
+    v = parseReply(argv);
+  } catch (e) {
+    io.err(`whistle reply: ${(e as Error).message}\n\n${replyUsage}\n`);
+    return 2;
+  }
+  if (v.help) {
+    io.out(replyUsage + "\n");
+    return 0;
+  }
+  let text = v.text;
+  if (v.stdin) {
+    if (text !== undefined) {
+      io.err("whistle reply: give the text as an argument or with --stdin, not both\n");
+      return 2;
+    }
+    if (!io.stdin) {
+      io.err("whistle reply: standard input cannot be read here: give the text as one quoted argument\n");
+      return 2;
+    }
+    text = await io.stdin();
+  }
+  const built = buildReply({ text, options: v.options, pick: v.pick, why: v.why, pictures: v.pictures });
+  if (!built.ok) {
+    io.err(`whistle reply: ${built.error}\n`);
+    return 2;
+  }
+  const me = await whoAsked(io.env, io.cwd, io.corgi);
+  const id = v.id;
+  const r = io.store.reply(id, built.message, me, now());
+  if (r.ok) {
+    io.out(`${r.card.id} turn: ${r.card.turn}${r.was === "resolved" ? " (reopened)" : ""}\n`);
+    return 0;
+  }
+  const why: Record<string, string> = {
+    missing: `no card ${id}: \`whistle mine\` lists this thread's open cards; to raise something new, use whistle ask`,
+    withdrawn: `${id} was withdrawn: to raise it again, file a new question with whistle ask`,
+    "not-yours": `${id} is another thread's card: only the thread it is with can reply; to raise something yourself, use whistle ask`,
+    dispatcher: `${id} is Wrysk's card with the dispatcher, not with a thread: to raise something, use whistle ask`,
+    busy: `${id} is being changed right now: run the same reply again`,
+  };
+  io.err(`whistle reply: ${why[r.why] ?? `${id} cannot take a reply (${r.why})`}\n`);
+  return 1;
+}
+
+function turnWords(c: Card): string {
+  return c.turn === "owner" ? "Wrysk's turn" : c.turn === "agent" ? "your turn" : "with the dispatcher";
+}
+
 function mineLine(i: Card, now: number): string {
   const age = ago(now - Date.parse(i.created));
   const shipped = i.ships_unless ? "  (shipped unless Wrysk objects)" : "";
-  return `${i.id}  ${i.kind.padEnd(9)} ${age.padStart(4)}  ${i.question}${shipped}`;
+  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${i.question}${shipped}`;
+}
+
+function indent(s: string, pad: string): string {
+  return s
+    .split("\n")
+    .map((l, i) => (i ? pad + l : l))
+    .join("\n");
+}
+
+/** One card as text: what it is, the question and its choices, then every message. */
+function showText(c: Card, where: Where, now: number): string {
+  const out: string[] = [];
+  const state = where === "open" ? `open, ${turnWords(c)}` : where;
+  out.push(`${c.id}  ${[c.priority, c.kind].filter(Boolean).join(" · ")}  ${state}`);
+  out.push(`from ${askerPlace(c.from)} · ${ago(now - Date.parse(c.created))} ago${c.ships_unless ? " · shipped unless Wrysk objects" : ""}`);
+  if (c.blocks) out.push(`blocks: ${c.blocks}`);
+  out.push("", `${c.origin === "owner" ? "Wrysk" : "question"}: ${indent(c.question, "  ")}`);
+  for (const o of c.options) out.push(`  ${c.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);
+  if (c.pick) out.push(`    why: ${c.pick.why}`);
+  for (const p of c.pictures) out.push(`  picture: ${p}`);
+  const who = { owner: "Wrysk", agent: "agent", dispatcher: "dispatcher", note: "note" } as const;
+  for (const m of c.messages) {
+    out.push("", `${who[m.from] ?? m.from} (${m.at}): ${indent(m.text, "  ")}`);
+    for (const o of m.options ?? []) out.push(`  ${m.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);
+    if (m.pick) out.push(`    why: ${m.pick.why}`);
+    for (const p of m.pictures ?? []) out.push(`  picture: ${p}`);
+    if (m.sent_to) out.push(`  sent to ${m.sent_to}${m.reached === false ? " (did not reach it)" : ""}`);
+  }
+  if (where === "open" && currentChoices(c).options !== c.options) out.push("", "(a digit picks from the agent's newest set of choices)");
+  return out.join("\n") + "\n";
 }
 
 function parseAsk(argv: string[]) {
@@ -172,6 +302,7 @@ function parseAsk(argv: string[]) {
       why: { type: "string" },
       blocks: { type: "string" },
       picture: { type: "string", multiple: true },
+      priority: { type: "string" },
       "ships-unless": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -188,6 +319,35 @@ function parseAsk(argv: string[]) {
       blocks: values.blocks,
       pictures: values.picture ?? [],
       shipsUnless: !!values["ships-unless"],
+      priority: values.priority,
     },
+  };
+}
+
+function parseReply(argv: string[]) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: true,
+    options: {
+      stdin: { type: "boolean" },
+      option: { type: "string", multiple: true },
+      pick: { type: "string" },
+      why: { type: "string" },
+      picture: { type: "string", multiple: true },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  if (!values.help && !positionals.length) throw Error("the card's id is missing");
+  if (positionals.length > 2) throw Error(`unexpected argument "${positionals[2]}" (quote the whole text as one argument)`);
+  return {
+    help: !!values.help,
+    id: positionals[0] ?? "",
+    text: positionals[1] as string | undefined,
+    stdin: !!values.stdin,
+    options: values.option ?? [],
+    pick: values.pick,
+    why: values.why,
+    pictures: values.picture ?? [],
   };
 }
