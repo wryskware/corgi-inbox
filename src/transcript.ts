@@ -1,4 +1,4 @@
-//! A bounded excerpt of a thread's transcript for its card: the first user
+//! A bounded excerpt of a thread's transcript for its summary: the first user
 //! prompt, the last few user prompts and the last assistant message.
 //! Transcripts can be 100 MB, so only the head and a growing tail are read.
 import { statSync } from "node:fs";

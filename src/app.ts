@@ -1,15 +1,15 @@
-//! The terminal program: follows `corgi watch`, keeps cards fresh, draws the
+//! The terminal program: follows `corgi watch`, keeps summaries fresh, draws the
 //! inbox, and runs the router box's effects.
 import { statSync, watch as watchDir } from "node:fs";
 import { list as listCorgi, watch, type CorgiRunner, type ListSnapshot, type WatchSummary } from "./corgi";
-import { Cards, type Card, type CardJob } from "./cards";
+import { Summaries, type Summary, type SummaryJob } from "./summaries";
 import type { ModelFn } from "./model";
 import { choicesFor, initialChoice, route, type WorkspaceInfo } from "./router";
 import { RouterBox, type Effect } from "./router_box";
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import {
   ago,
-  cardKey,
+  summaryKey,
   isActive,
   isWaiting,
   mergeThreads,
@@ -25,12 +25,12 @@ import {
   askerPlace,
   decisionOrder,
   messageFor,
-  shippedItems,
+  shippedCards,
   threadFor,
   type DailyCount,
-  type Item,
-  type ItemStore,
-} from "./items";
+  type Card,
+  type CardStore,
+} from "./cards";
 import { InputParser, type Event } from "./tui/input";
 import { diff, listOrder, QUIET_KEY, render, type Frame, type View } from "./tui/render";
 
@@ -38,14 +38,14 @@ export interface AppDeps {
   corgi: CorgiRunner;
   corgiBin: string;
   model: ModelFn;
-  cards: Cards;
+  summaries: Summaries;
   ownPane: number | null;
   exe: string;
   outbox: string;
   stdin: NodeJS.ReadStream;
   stdout: NodeJS.WriteStream;
   /** The declared decisions; without it the tab shows no Decisions section. */
-  items?: ItemStore | null;
+  cards?: CardStore | null;
 }
 
 export class App {
@@ -55,7 +55,7 @@ export class App {
   private since = new Map<string, number>();
   private prev = new Map<string, { ready: boolean; needs: boolean }>();
   private firstSummary = true;
-  private wantCard = new Set<string>();
+  private wantSummary = new Set<string>();
   box = new RouterBox();
   private selected: string | null = null;
   private scroll = 0;
@@ -72,12 +72,12 @@ export class App {
   private tick: ReturnType<typeof setInterval> | null = null;
   private closed = false;
   // ---- decisions ----
-  /** Every open item, ships-unless ones included. */
-  items: Item[] = [];
-  /** Items put to the back, in the order they were put there. */
+  /** Every open card, ships-unless ones included. */
+  cards: Card[] = [];
+  /** Cards put to the back, in the order they were put there. */
   private later: string[] = [];
-  /** The item on screen. It stays until it is answered, closed or put back,
-   * so a new item never takes a key meant for the one being read. */
+  /** The card on screen. It stays until it is answered, closed or put back,
+   * so a new card never takes a key meant for the one being read. */
   private shownId: string | null = null;
   /** Which part takes typing. */
   focus: "decision" | "router" = "router";
@@ -89,8 +89,8 @@ export class App {
   /** A gone thread's answer handed to the router box: closed when that send succeeds. */
   private routed: { id: string; answer: string } | null = null;
   private count: DailyCount | null = null;
-  private stopItemsWatch: (() => void) | null = null;
-  private itemsTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopCardsWatch: (() => void) | null = null;
+  private cardsTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(readonly d: AppDeps) {}
 
@@ -113,9 +113,9 @@ export class App {
         this.draw();
       },
     );
-    this.watchItems();
+    this.watchCards();
     this.tick = setInterval(() => {
-      this.loadItems();
+      this.loadCards();
       this.draw();
     }, 15_000);
     this.draw();
@@ -125,7 +125,7 @@ export class App {
     if (this.closed) return;
     this.closed = true;
     this.stopWatch?.();
-    this.stopItemsWatch?.();
+    this.stopCardsWatch?.();
     if (this.tick) clearInterval(this.tick);
     this.d.stdout.write("\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
     if (this.d.stdin.isTTY) this.d.stdin.setRawMode(false);
@@ -146,7 +146,7 @@ export class App {
       const ready = t.section === "ready",
         needs = t.needsInput;
       const entered = was ? (ready && !was.ready) || (needs && !was.needs) : this.firstSummary && isWaiting(t);
-      if (entered) this.wantCard.add(t.key);
+      if (entered) this.wantSummary.add(t.key);
     }
     this.prev = new Map(this.threads.map(t => [t.key, { ready: t.section === "ready", needs: t.needsInput }]));
     this.firstSummary = false;
@@ -180,10 +180,10 @@ export class App {
       this.rebuild();
       if (first)
         for (const t of this.threads) {
-          const k = cardKey(t);
-          if (k && !this.d.cards.get(k)) this.wantCard.add(t.key);
+          const k = summaryKey(t);
+          if (k && !this.d.summaries.get(k)) this.wantSummary.add(t.key);
         }
-      this.runCards();
+      this.runSummaries();
       if (this.status === "starting…") this.status = "";
     } catch (e) {
       this.status = `corgi list failed: ${(e as Error).message}`;
@@ -197,22 +197,22 @@ export class App {
     }
   }
 
-  private runCards() {
-    for (const key of [...this.wantCard]) {
+  private runSummaries() {
+    for (const key of [...this.wantSummary]) {
       const t = this.threads.find(x => x.key === key);
       if (!t) {
-        this.wantCard.delete(key);
+        this.wantSummary.delete(key);
         continue;
       }
       const job = this.jobFor(t);
       if (!job) continue; // the list may not know its session yet
-      this.wantCard.delete(key);
-      void this.d.cards.refresh(job);
+      this.wantSummary.delete(key);
+      void this.d.summaries.refresh(job);
     }
   }
 
-  jobFor(t: Thread): CardJob | null {
-    const key = cardKey(t);
+  jobFor(t: Thread): SummaryJob | null {
+    const key = summaryKey(t);
     if (!key) return null;
     const path = t.transcript;
     if (path && parserFor(t.provider))
@@ -242,9 +242,9 @@ export class App {
     };
   }
 
-  private card(t: Thread): Card | null {
-    const k = cardKey(t);
-    return k ? this.d.cards.get(k) : null;
+  private summary(t: Thread): Summary | null {
+    const k = summaryKey(t);
+    return k ? this.d.summaries.get(k) : null;
   }
 
   private workspaces(): WorkspaceInfo[] {
@@ -253,38 +253,38 @@ export class App {
 
   // ---- decisions ----
 
-  /** Re-reads the items when the folder changes (and on the tick, in case a change was missed). */
-  private watchItems() {
-    const store = this.d.items;
+  /** Re-reads the cards when the folder changes (and on the tick, in case a change was missed). */
+  private watchCards() {
+    const store = this.d.cards;
     if (!store) return;
     try {
       store.ensure();
       const w = watchDir(store.openDir, () => {
-        if (this.itemsTimer) return;
-        this.itemsTimer = setTimeout(() => {
-          this.itemsTimer = null;
-          this.loadItems();
+        if (this.cardsTimer) return;
+        this.cardsTimer = setTimeout(() => {
+          this.cardsTimer = null;
+          this.loadCards();
           this.draw();
         }, 100);
       });
-      this.stopItemsWatch = () => w.close();
+      this.stopCardsWatch = () => w.close();
     } catch (e) {
-      this.status = `cannot watch the items folder: ${(e as Error).message}`;
+      this.status = `cannot watch the cards folder: ${(e as Error).message}`;
     }
-    this.loadItems();
+    this.loadCards();
   }
 
-  loadItems() {
-    const store = this.d.items;
+  loadCards() {
+    const store = this.d.cards;
     if (!store) return;
     try {
       store.expireShipped();
     } catch {}
-    this.items = store.open();
+    this.cards = store.open();
     try {
       this.count = store.count();
     } catch {}
-    const ids = new Set(this.items.map(i => i.id));
+    const ids = new Set(this.cards.map(i => i.id));
     this.later = this.later.filter(id => ids.has(id));
     this.decision.keepOnly(ids);
     const cur = this.current();
@@ -294,15 +294,15 @@ export class App {
       this.focus = "decision";
   }
 
-  /** The normal open items, in the order the tab brings them. */
-  private ordered(): Item[] {
-    return decisionOrder(this.items, this.later);
+  /** The normal open cards, in the order the tab brings them. */
+  private ordered(): Card[] {
+    return decisionOrder(this.cards, this.later);
   }
 
-  /** The item on screen: the one already shown while it is open and still
+  /** The card on screen: the one already shown while it is open and still
    * waits on the owner, else the first in order. */
-  current(): Item | null {
-    const shown = this.shownId ? this.items.find(i => i.id === this.shownId && !i.ships_unless) : undefined;
+  current(): Card | null {
+    const shown = this.shownId ? this.cards.find(i => i.id === this.shownId && !i.ships_unless) : undefined;
     if (shown) return shown;
     const next = this.ordered()[0] ?? null;
     this.shownId = next?.id ?? null;
@@ -331,10 +331,10 @@ export class App {
   /** Sends the owner's answer to the asking thread, once. A gone thread's
    * answer goes to the router box instead, to be sent elsewhere. */
   private async answer(id: string, answer: string) {
-    const item = this.items.find(i => i.id === id) ?? this.d.items?.get(id) ?? null;
+    const card = this.cards.find(i => i.id === id) ?? this.d.cards?.get(id) ?? null;
     const fail = (error: string, message: string): Outcome => ({ ok: false, error, message, mayHaveArrived: false });
-    if (!item || !this.d.items) {
-      this.decision.sent(id, fail("NotOpen", "that item is no longer open"));
+    if (!card || !this.d.cards) {
+      this.decision.sent(id, fail("NotOpen", "that card is no longer open"));
       this.draw();
       return;
     }
@@ -343,60 +343,60 @@ export class App {
       this.draw();
       return;
     }
-    const t = threadFor(item, this.threads);
+    const t = threadFor(card, this.threads);
     if (!t) {
-      this.handOff(item, answer);
+      this.handOff(card, answer);
       this.draw();
       return;
     }
     let outcome: Outcome;
     try {
-      outcome = await deliver(this.d.corgi, t, messageFor(item, answer));
+      outcome = await deliver(this.d.corgi, t, messageFor(card, answer));
     } catch (err) {
       outcome = { ok: false, error: "SendFailed", message: String((err as Error).message), mayHaveArrived: true };
     }
     if (outcome.ok) {
-      const r = this.d.items.answer(id, { answer, reached: true, sent_to: threadLabel(t) });
+      const r = this.d.cards.answer(id, { answer, reached: true, sent_to: threadLabel(t) });
       outcome = {
         ok: true,
-        reply: r.ok ? `answered · ${outcome.reply}` : `${outcome.reply} · the item had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`,
+        reply: r.ok ? `answered · ${outcome.reply}` : `${outcome.reply} · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`,
       };
       this.later = this.later.filter(x => x !== id);
       if (this.shownId === id) this.shownId = null;
     }
     this.decision.sent(id, outcome);
-    this.loadItems();
+    this.loadCards();
     this.draw();
   }
 
   /** The asking thread is gone: the answer goes into the router box, which
    * proposes threads and sends only on the owner's Enter. */
-  private handOff(item: Item, answer: string) {
+  private handOff(card: Card, answer: string) {
     if (this.box.mode.kind !== "edit" || this.box.text) {
-      this.decision.handedOff(item.id, "the thread is gone and the router box holds a message: send or clear it first");
+      this.decision.handedOff(card.id, "the thread is gone and the router box holds a message: send or clear it first");
       return;
     }
-    this.decision.handedOff(item.id, "the thread is gone: the router box has the answer");
-    this.routed = { id: item.id, answer };
-    this.box.text = messageFor(item, answer);
+    this.decision.handedOff(card.id, "the thread is gone: the router box has the answer");
+    this.routed = { id: card.id, answer };
+    this.box.text = messageFor(card, answer);
     this.box.cursor = this.box.text.length;
     this.focus = "router";
     this.left = true;
     this.apply(this.box.key({ name: "enter" }));
   }
 
-  /** The owner objects to a shipped pick: the item becomes a normal one and
+  /** The owner objects to a shipped pick: the card becomes a normal one and
    * comes on screen, for the objection to be written and sent. */
   private object(id: string) {
-    const it = this.d.items?.update(id, x => ({ ...x, ships_unless: false, objected_at: new Date().toISOString() }));
+    const it = this.d.cards?.update(id, x => ({ ...x, ships_unless: false, objected_at: new Date().toISOString() }));
     this.selected = null;
     if (!it) {
-      this.status = "that item is no longer open";
-      this.loadItems();
+      this.status = "that card is no longer open";
+      this.loadCards();
       return;
     }
     if (this.shownId) this.decision.clear(this.shownId);
-    this.loadItems();
+    this.loadCards();
     this.shownId = id;
     this.decision.showing(id);
     this.focus = "decision";
@@ -421,15 +421,15 @@ export class App {
   view(): View {
     const now = Date.now();
     const waiting = waitingThreads(this.threads, this.since);
-    // Threads that filed items are shown by them; the card is the fallback.
+    // Threads that filed cards are shown by them; the summary is the fallback.
     const filed = new Map<string, number>();
-    for (const it of this.items) {
+    for (const it of this.cards) {
       if (it.ships_unless) continue;
       const t = threadFor(it, this.threads);
       if (t) filed.set(t.key, (filed.get(t.key) ?? 0) + 1);
     }
     const needs = waiting.map(t => {
-      const c = this.card(t);
+      const c = this.summary(t);
       const n = filed.get(t.key) ?? 0;
       return {
         thread: t,
@@ -438,16 +438,16 @@ export class App {
         summary: n ? `${n} decision${n === 1 ? "" : "s"} filed` : c ? c.needs.line || c.inflight : "",
       };
     });
-    const rest = otherThreads(this.threads).map(t => ({ thread: t, about: this.card(t)?.about ?? "" }));
+    const rest = otherThreads(this.threads).map(t => ({ thread: t, about: this.summary(t)?.about ?? "" }));
     const others = rest.filter(o => isActive(o.thread)),
       quiet = rest.filter(o => !isActive(o.thread));
-    const shipped = shippedItems(this.items).map(it => ({
-      key: `item:${it.id}`,
-      item: it,
+    const shipped = shippedCards(this.cards).map(it => ({
+      key: `card:${it.id}`,
+      card: it,
       waited: ago(now - Date.parse(it.created)),
       from: askerPlace(it.from),
     }));
-    const busy = this.d.cards.busy;
+    const busy = this.d.summaries.busy;
     const status = [this.status, busy ? `summarising ${busy}` : ""].filter(Boolean).join(" · ");
     const base: View = {
       box: this.box,
@@ -462,9 +462,9 @@ export class App {
       connected: this.connected,
     };
     if (this.selected && !listOrder(base).includes(this.selected)) this.selected = base.selected = null;
-    if (!this.d.items) return base;
+    if (!this.d.cards) return base;
     const cur = this.current();
-    const open = this.items.filter(i => !i.ships_unless).length;
+    const open = this.cards.filter(i => !i.ships_unless).length;
     return {
       ...base,
       focus: this.focus,
@@ -472,7 +472,7 @@ export class App {
       count: this.count ? countLine(this.count, now) : "",
       decision: cur
         ? {
-            item: cur,
+            card: cur,
             waited: ago(now - Date.parse(cur.created)),
             from: askerPlace(cur.from),
             thread: !this.list ? "unknown" : threadFor(cur, this.threads) ? "live" : "gone",
@@ -508,7 +508,7 @@ export class App {
 
   onEvent(e: Event) {
     this.handle(e);
-    // A gone thread's answer stays tied to its item only while the box holds it.
+    // A gone thread's answer stays tied to its card only while the box holds it.
     if (this.routed && this.box.mode.kind === "edit" && !this.box.text) this.routed = null;
   }
 
@@ -526,7 +526,7 @@ export class App {
             this.focus = "decision";
             this.left = false;
           }
-        } else if (key?.startsWith("item:")) this.selected = key;
+        } else if (key?.startsWith("card:")) this.selected = key;
         else if (key === QUIET_KEY) {
           this.selected = key;
           this.quietOpen = !this.quietOpen;
@@ -537,16 +537,16 @@ export class App {
       }
       return;
     }
-    const item = this.focus === "decision" && this.box.mode.kind === "edit" ? this.current() : null;
-    if (item) {
+    const card = this.focus === "decision" && this.box.mode.kind === "edit" ? this.current() : null;
+    if (card) {
       if ("name" in e && e.name === "ctrl-c") {
         const m = this.decision.mode.kind;
-        if (m === "failed") this.decision.key({ name: "esc" }, item);
-        else if (m === "edit" && this.decision.hasDraft(item.id)) this.decision.clear(item.id);
+        if (m === "failed") this.decision.key({ name: "esc" }, card);
+        else if (m === "edit" && this.decision.hasDraft(card.id)) this.decision.clear(card.id);
         else if (m === "edit") this.quit(0);
         return;
       }
-      this.applyDecision(this.decision.key(e, item));
+      this.applyDecision(this.decision.key(e, card));
       return;
     }
     if ("name" in e && e.name === "ctrl-c") {
@@ -579,7 +579,7 @@ export class App {
     const i = this.selected ? order.indexOf(this.selected) : -1;
     if (name === "down") this.selected = order[Math.min(order.length - 1, i + 1)];
     else if (name === "up") this.selected = order[Math.max(0, i < 0 ? 0 : i - 1)];
-    else if (name === "enter" && this.selected?.startsWith("item:")) this.object(this.selected.slice(5));
+    else if (name === "enter" && this.selected?.startsWith("card:")) this.object(this.selected.slice(5));
     else if (name === "enter" && this.selected === QUIET_KEY) this.quietOpen = !this.quietOpen;
     else if (name === "enter" && this.selected) void this.goto(this.selected);
     else if (name === "esc") this.selected = null;
@@ -605,9 +605,9 @@ export class App {
   private async route(text: string) {
     const id = ++this.routeId;
     const threads = [...this.threads];
-    const cards = new Map(threads.map(t => [t.key, this.card(t)]));
+    const summaries = new Map(threads.map(t => [t.key, this.summary(t)]));
     try {
-      const r = await route(this.d.model, text, threads, cards, this.workspaces());
+      const r = await route(this.d.model, text, threads, summaries, this.workspaces());
       if (id !== this.routeId) return;
       const own = this.list?.panes.find(p => p.id === this.d.ownPane)?.workspace ?? null;
       const choices = choicesFor(r, this.workspaces(), own);
@@ -629,9 +629,9 @@ export class App {
       outcome = { ok: false, error: "SendFailed", message: String((err as Error).message), mayHaveArrived: true };
     }
     const routed = this.routed;
-    if (outcome.ok && routed && this.d.items) {
+    if (outcome.ok && routed && this.d.cards) {
       const to = e.choice.kind === "thread" ? threadLabel(e.choice.thread) : `a new thread in ${e.choice.workspace.name}`;
-      const r = this.d.items.answer(routed.id, { answer: routed.answer, reached: true, sent_to: to });
+      const r = this.d.cards.answer(routed.id, { answer: routed.answer, reached: true, sent_to: to });
       this.routed = null;
       if (r.ok) outcome = { ok: true, reply: `answered · ${outcome.reply}` };
       if (this.shownId === routed.id) this.shownId = null;
@@ -639,7 +639,7 @@ export class App {
       this.decision.note = "";
     }
     this.box.sent(outcome);
-    if (routed && outcome.ok) this.loadItems();
+    if (routed && outcome.ok) this.loadCards();
     this.draw();
   }
 

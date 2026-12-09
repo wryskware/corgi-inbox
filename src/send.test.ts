@@ -92,11 +92,11 @@ describe("a new thread", () => {
   test("opens a tab that starts Claude with the exact text, which never passes through a shell", async () => {
     const f = fakeCorgi({ "tab new": { code: 0, stdout: "pane 200 (tab 201, workspace 2)\n" } });
     const outbox = join(f.dir, "outbox");
-    const r = await startNewThread(f.runner, { id: 2, name: "cub", cwd: "/home/x/cub" }, nasty, { exe: "/opt/corgi-inbox/corgi-inbox", outbox });
+    const r = await startNewThread(f.runner, { id: 2, name: "cub", cwd: "/home/x/cub" }, nasty, { exe: "/opt/whistle/whistle", outbox });
     expect(r).toEqual({ ok: true, reply: "pane 200 (tab 201, workspace 2)" });
     const args = f.calls()[0].args;
     expect(args.slice(0, 6)).toEqual(["tab", "new", "--workspace", "2", "--cwd", "/home/x/cub"]);
-    const m = /^'\/opt\/corgi-inbox\/corgi-inbox' launch-new '([^']+)'$/.exec(args[7]);
+    const m = /^'\/opt\/whistle\/whistle' launch-new '([^']+)'$/.exec(args[7]);
     expect(args[6]).toBe("--command");
     expect(m).not.toBeNull();
     const file = m![1];
@@ -108,7 +108,7 @@ describe("a new thread", () => {
   test("a refused tab removes the waiting prompt file", async () => {
     const f = fakeCorgi({ "tab new": { code: 1, stderr: "corgi: NoWorkspace\n" } });
     const outbox = join(f.dir, "outbox");
-    const r = await startNewThread(f.runner, { id: 9, name: "x", cwd: "/x" }, "t", { exe: "/e/corgi-inbox", outbox });
+    const r = await startNewThread(f.runner, { id: 9, name: "x", cwd: "/x" }, "t", { exe: "/e/whistle", outbox });
     expect(r).toMatchObject({ ok: false, error: "NoWorkspace" });
     const file = /'([^']+\.txt)'$/.exec(f.calls()[0].args[7])![1];
     expect(existsSync(file)).toBe(false);

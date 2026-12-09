@@ -48,7 +48,7 @@ describe("which threads wait", () => {
     expect(later.get("pane:7")).toBe(300);
   });
 
-  test("tags: a Corgi prompt is an approval; else the card's kind, else done", () => {
+  test("tags: a Corgi prompt is an approval; else the summary's kind, else done", () => {
     expect(tagFor(thread({ needsInput: true }), "question")).toBe("approval");
     expect(tagFor(thread({ section: "ready" }), "question")).toBe("question");
     expect(tagFor(thread({ section: "ready" }), "blocked")).toBe("blocked");

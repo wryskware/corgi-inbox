@@ -4,7 +4,7 @@
 import { GO_KEY, type RouterBox } from "../router_box";
 import type { Choice } from "../router";
 import type { Tag, Thread } from "../threads";
-import { SHIPPED_DAYS, type Item } from "../items";
+import { SHIPPED_DAYS, type Card } from "../cards";
 import { LATER_KEY, type DecisionMode, type Draft } from "../decision_box";
 
 export const palette = {
@@ -77,7 +77,7 @@ export interface OtherRow {
 }
 /** The one decision on screen. */
 export interface DecisionView {
-  item: Item;
+  card: Card;
   waited: string;
   /** Where it came from: workspace, title, pane. */
   from: string;
@@ -89,9 +89,9 @@ export interface DecisionView {
   note: string;
 }
 export interface ShippedRow {
-  /** `item:<id>`: the row key. */
+  /** `card:<id>`: the row key. */
   key: string;
-  item: Item;
+  card: Card;
   waited: string;
   from: string;
 }
@@ -110,7 +110,7 @@ export interface View {
   /** Which part takes typing. */
   focus?: "decision" | "router";
   decision?: DecisionView | null;
-  /** Open items that wait on the owner (ships-unless ones are not counted). */
+  /** Open cards that wait on the owner (ships-unless ones are not counted). */
   decisionsOpen?: number;
   shipped?: ShippedRow[];
   /** The daily count, for the status line. */
@@ -192,14 +192,14 @@ export function wrap(text: string, w: number, max: number): string[] {
   return out.map(l => truncate(l, w));
 }
 
-const kindColor: Record<Item["kind"], Rgb> = {
+const kindColor: Record<Card["kind"], Rgb> = {
   approval: palette.warm,
   chore: palette.warm,
   direction: palette.violet,
   look: palette.cyan,
 };
 
-/** The Decisions section: one item in full. Returns its lines and, when it
+/** The Decisions section: one card in full. Returns its lines and, when it
  * takes typing, where the cursor goes (as a line index within the section). */
 function decisionBlock(v: View, w: number): { lines: string[]; keys: Map<number, string>; cursor: { x: number; y: number } | null } {
   const out: string[] = [];
@@ -213,7 +213,7 @@ function decisionBlock(v: View, w: number): { lines: string[]; keys: Map<number,
     out.push(line([], w));
     return { lines: out, keys, cursor: null };
   }
-  const it = d.item,
+  const it = d.card,
     m = d.mode;
   const inner = Math.max(10, w - 4);
   out.push(
@@ -338,7 +338,7 @@ export function render(v: View, w: number, h: number): Frame {
   // The router's own block.
   const hint = (s: string) => line([["   " + s, { fg: palette.dim }]], w);
   if (m.kind === "edit") {
-    const onItem = v.selected?.startsWith("item:");
+    const onCard = v.selected?.startsWith("card:");
     const back = v.decision && v.focus !== "decision" ? "Tab decisions · " : "";
     lines.push(
       hint(
@@ -346,7 +346,7 @@ export function render(v: View, w: number, h: number): Frame {
           ? box.note
           : !routerFocused
             ? "Esc leaves the decision to type a message here"
-            : onItem
+            : onCard
             ? `Enter object to the selected pick · ${back}↑↓ move · Esc unselect`
             : `${back}Enter route · ↑↓ pick a thread · Enter or click: go to it · Ctrl+C quit`,
       ),
@@ -385,7 +385,7 @@ export function render(v: View, w: number, h: number): Frame {
   }
   lines.push(line([], w));
 
-  // Decisions: one item in full.
+  // Decisions: one card in full.
   if (v.decision !== undefined) {
     const blk = decisionBlock(v, w);
     const at = lines.length;
@@ -412,17 +412,17 @@ export function render(v: View, w: number, h: number): Frame {
     for (const r of shipped) {
       const sel = r.key === v.selected;
       const bg = sel ? palette.selBg : palette.bg;
-      const pick = r.item.pick ? r.item.options.find(o => o.label === r.item.pick!.label) : undefined;
+      const pick = r.card.pick ? r.card.options.find(o => o.label === r.card.pick!.label) : undefined;
       body.push({
         key: r.key,
         text: line(
           [
             [sel ? " ▌ " : "   ", { fg: palette.cyan, bg }],
-            [pad(r.item.kind, tagW), { fg: kindColor[r.item.kind], bg }],
+            [pad(r.card.kind, tagW), { fg: kindColor[r.card.kind], bg }],
             [pad(r.from, placeW), { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
             [truncate(r.waited, waitW).padStart(waitW), { fg: palette.dim, bg }],
-            ["  " + r.item.question, { fg: palette.fg, bg }],
-            [`  → ${r.item.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`, { fg: palette.cyan, bg }],
+            ["  " + r.card.question, { fg: palette.fg, bg }],
+            [`  → ${r.card.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`, { fg: palette.cyan, bg }],
           ],
           w,
           bg,

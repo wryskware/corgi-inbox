@@ -5,7 +5,7 @@ import { CorgiCli } from "../src/corgi";
 import type { Thread } from "../src/threads";
 
 export const FAKE_CORGI = resolve(import.meta.dir, "fake-corgi");
-const root = process.env.CORGI_INBOX_TEST_TMP || resolve(import.meta.dir, "..", ".test-tmp");
+const root = process.env.WHISTLE_TEST_TMP || process.env.CORGI_INBOX_TEST_TMP || resolve(import.meta.dir, "..", ".test-tmp");
 
 export function tmpDir(): string {
   const d = join(root, randomUUID());

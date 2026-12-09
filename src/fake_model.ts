@@ -1,5 +1,5 @@
 //! A model that makes no call, for tests and read-only runs
-//! (CORGI_INBOX_MODEL=fake): cards say what they were made from, routing
+//! (WHISTLE_MODEL=fake): summaries say what they were made from, routing
 //! ranks the first three threads.
 import type { ModelRequest } from "./model";
 
@@ -14,7 +14,7 @@ export async function fakeModel(r: ModelRequest): Promise<unknown> {
   }
   const first = /<first_user_prompt>\n([^\n]*)/.exec(r.prompt)?.[1] ?? "";
   return {
-    about: `fake card: ${first.slice(0, 50)}`,
+    about: `fake summary: ${first.slice(0, 50)}`,
     inflight: "fake",
     needs: { kind: "question", line: `fake summary (${r.prompt.length} chars of excerpt)` },
   };

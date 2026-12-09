@@ -1,0 +1,4 @@
+#!/bin/sh
+# Whistle: the inbox and dispatcher for a Corgi tab. See README.md.
+here=$(dirname "$(readlink -f "$0")")
+exec bun "$here/src/main.ts" "$@"

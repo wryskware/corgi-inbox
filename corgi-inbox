@@ -1,4 +1,4 @@
 #!/bin/sh
-# The inbox and router for a Corgi tab. See README.md.
+# The old name of whistle: runs the same program. See README.md.
 here=$(dirname "$(readlink -f "$0")")
 exec bun "$here/src/main.ts" "$@"

@@ -24,8 +24,8 @@ export interface Thread {
   changedAt: number | null;
 }
 
-/** `provider:session`, the key a card is stored under. */
-export function cardKey(t: Thread): string | null {
+/** `provider:session`, the key a summary is stored under. */
+export function summaryKey(t: Thread): string | null {
   return t.provider && t.session ? `${t.provider}:${t.session}` : null;
 }
 
@@ -110,7 +110,7 @@ export function mergeThreads(w: WatchSummary, list: ListSnapshot | null): Thread
 export type Tag = "approval" | "question" | "blocked" | "done";
 
 /** A waiting row's tag: a Corgi prompt is an approval; otherwise what the
- * card says it needs, or `done`. */
+ * summary says it needs, or `done`. */
 export function tagFor(t: Thread, needsKind: string | null | undefined): Tag {
   if (t.needsInput) return "approval";
   if (needsKind === "question" || needsKind === "blocked") return needsKind;

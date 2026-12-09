@@ -1,13 +1,13 @@
-//! The Decisions section's keys, for the one item on screen. A digit picks
+//! The Decisions section's keys, for the one card on screen. A digit picks
 //! that option while the answer line is empty; typing writes a free answer
-//! (after a pick it is a note on the pick); Enter sends; Tab puts the item to
+//! (after a pick it is a note on the pick); Enter sends; Tab puts the card to
 //! the back of the list; Esc leaves it. Nothing is sent without that Enter, a
 //! failed send keeps the answer, and Enter after a failure does not resend.
-import { composeAnswer, type Item } from "./items";
+import { composeAnswer, type Card } from "./cards";
 import type { Key } from "./router_box";
 import type { Outcome } from "./send";
 
-/** The key that puts the item on screen to the back of the list. On the main block. */
+/** The key that puts the card on screen to the back of the list. On the main block. */
 export const LATER_KEY = "tab";
 
 export interface Draft {
@@ -35,7 +35,7 @@ export class DecisionBox {
   private drafts = new Map<string, Draft>();
   private onScreen: string | null = null;
 
-  /** The draft answer for an item; kept per item while the tab runs. */
+  /** The draft answer for a card; kept per card while the tab runs. */
   draft(id: string): Draft {
     let d = this.drafts.get(id);
     if (!d) {
@@ -54,16 +54,16 @@ export class DecisionBox {
     this.drafts.delete(id);
   }
 
-  /** Drops drafts of items that are no longer open. A send or failure for an
-   * item that went away ends too. */
+  /** Drops drafts of cards that are no longer open. A send or failure for an
+   * card that went away ends too. */
   keepOnly(open: Set<string>): void {
     for (const id of this.drafts.keys()) if (!open.has(id)) this.drafts.delete(id);
     const m = this.mode;
     if (m.kind === "failed" && !open.has(m.id)) this.mode = { kind: "edit" };
   }
 
-  /** The item on screen. When it changes, drafts for other items are
-   * dropped: an item that comes on screen starts empty, so a stray Enter
+  /** The card on screen. When it changes, drafts for other cards are
+   * dropped: a card that comes on screen starts empty, so a stray Enter
    * meant for the last one sends nothing. */
   showing(id: string | null): void {
     if (id === this.onScreen) return;
@@ -73,7 +73,7 @@ export class DecisionBox {
     if (m.kind === "failed" && m.id !== id) this.mode = { kind: "edit" };
   }
 
-  key(k: Key, item: Item): DecisionEffect {
+  key(k: Key, card: Card): DecisionEffect {
     const m = this.mode;
     if (m.kind === "sending") return { type: "none" };
     if (m.kind === "failed") {
@@ -84,16 +84,16 @@ export class DecisionBox {
       }
       if ("name" in k && k.name === LATER_KEY) {
         this.mode = { kind: "edit" };
-        return { type: "later", id: item.id };
+        return { type: "later", id: card.id };
       }
       // Enter does not resend, and nothing else changes the kept answer.
       return { type: "none" };
     }
-    const d = this.draft(item.id);
+    const d = this.draft(card.id);
     if ("text" in k) {
       const digit = /^[1-9]$/.test(k.text) ? Number(k.text) : 0;
-      if (digit && d.text === "" && item.options.length) {
-        if (digit > item.options.length) {
+      if (digit && d.text === "" && card.options.length) {
+        if (digit > card.options.length) {
           this.note = `there is no option ${digit}`;
           return { type: "none" };
         }
@@ -108,18 +108,18 @@ export class DecisionBox {
     }
     switch (k.name) {
       case "enter": {
-        const answer = composeAnswer(item, d.pick, d.text);
+        const answer = composeAnswer(card, d.pick, d.text);
         if (!answer) {
-          this.note = item.options.length ? `pick an option (1–${item.options.length}) or type an answer` : "type an answer";
+          this.note = card.options.length ? `pick an option (1–${card.options.length}) or type an answer` : "type an answer";
           return { type: "none" };
         }
-        this.mode = { kind: "sending", id: item.id };
+        this.mode = { kind: "sending", id: card.id };
         this.note = "";
-        return { type: "send", id: item.id, answer };
+        return { type: "send", id: card.id, answer };
       }
       case LATER_KEY:
         this.note = "";
-        return { type: "later", id: item.id };
+        return { type: "later", id: card.id };
       case "esc":
         return { type: "leave" };
       case "backspace":

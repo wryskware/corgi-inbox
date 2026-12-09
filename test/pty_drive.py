@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Drive corgi-inbox in a pseudo-terminal (no window) and print the screen.
+"""Drive whistle in a pseudo-terminal (no window) and print the screen.
 
 usage: pty_drive.py OUTDIR STEPS...   each step is  wait:SECONDS | keys:TEXT | shot:NAME
 TEXT takes \\r, \\t, \\x1b and \\x03 escapes. The program runs read-only with the
 fake model unless the environment says otherwise. Screens go to OUTDIR/NAME.txt.
-A small emulator handles what corgi-inbox writes: cursor moves, text, SGR, clears.
+A small emulator handles what whistle writes: cursor moves, text, SGR, clears.
 """
 import os, pty, re, select, signal, struct, sys, time, fcntl, termios
 
@@ -58,7 +58,7 @@ def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     here = os.path.dirname(os.path.abspath(__file__))
-    exe = os.path.join(here, "..", "corgi-inbox")
+    exe = os.path.join(here, "..", "whistle")
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(exe, [exe])

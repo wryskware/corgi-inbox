@@ -55,15 +55,15 @@ function harness() {
     routeCalls.push({ req, answer: d });
     return d.promise;
   };
-  const cards = { get: () => null, busy: 0, refresh: async () => {} };
+  const summaries = { get: () => null, busy: 0, refresh: async () => {} };
   const stdout = { columns: 100, rows: 30, write: () => true, on: () => {} };
   const app = new App({
     corgi,
     corgiBin: "/nonexistent/corgi-never-run",
     model,
-    cards: cards as any,
+    summaries: summaries as any,
     ownPane: OWN_PANE,
-    exe: "/opt/corgi-inbox",
+    exe: "/opt/whistle",
     outbox: "/nonexistent/outbox",
     stdin: {} as any,
     stdout: stdout as any,

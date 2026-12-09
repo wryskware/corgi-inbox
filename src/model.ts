@@ -3,7 +3,7 @@
 //! a different `ModelFn`.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { stateDir } from "./paths";
+import { setting, stateDir } from "./paths";
 
 export interface ModelRequest {
   model: string;
@@ -15,8 +15,8 @@ export interface ModelRequest {
 }
 export type ModelFn = (r: ModelRequest) => Promise<unknown>;
 
-export const CARD_MODEL = process.env.CORGI_INBOX_CARD_MODEL || "claude-haiku-5-5";
-export const ROUTE_MODEL = process.env.CORGI_INBOX_ROUTE_MODEL || "claude-sonnet-5-5";
+export const SUMMARY_MODEL = setting("SUMMARY_MODEL", "CARD_MODEL") || "claude-haiku-5-5";
+export const DISPATCH_MODEL = setting("DISPATCH_MODEL", "ROUTE_MODEL") || "claude-sonnet-5-5";
 
 /** Variables that tie a process to a Corgi pane or a Claude Code session.
  * With them the call could report to Corgi as an agent or nest under a session. */
@@ -84,7 +84,7 @@ export function claudeArgs(r: ModelRequest): string[] {
 /** Runs `claude` from an empty folder, in its own session (`setsid`): no
  * controlling terminal and out of this pane's foreground job, which is where
  * Corgi looks for an agent process. Session variables are cleared. */
-export function claudeCli(bin = process.env.CORGI_INBOX_CLAUDE || "claude"): ModelFn {
+export function claudeCli(bin = setting("CLAUDE") || "claude"): ModelFn {
   const cwd = join(stateDir(), "empty");
   return async r => {
     mkdirSync(cwd, { recursive: true });

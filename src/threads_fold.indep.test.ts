@@ -122,9 +122,9 @@ async function harness(agents: Agent[] = MIX, model?: (req: ModelRequest) => Pro
       (async () => {
         throw Error("no model in this test");
       }),
-    cards: { get: () => null, busy: 0, refresh: async () => {} } as any,
+    summaries: { get: () => null, busy: 0, refresh: async () => {} } as any,
     ownPane: OWN_PANE,
-    exe: "/opt/corgi-inbox",
+    exe: "/opt/whistle",
     outbox: "/nonexistent/outbox",
     stdin: {} as any,
     stdout: stdout as any,

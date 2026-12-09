@@ -172,7 +172,7 @@ describe("the words arrive unchanged", () => {
     const outbox = join(tmpDir(), "outbox");
     try {
       const corgi = new RecordingCorgi();
-      const r = await startNewThread(corgi, { id: 3, name: "w3", cwd: "/w3" }, typed, { exe: "/opt/ci/corgi-inbox", outbox });
+      const r = await startNewThread(corgi, { id: 3, name: "w3", cwd: "/w3" }, typed, { exe: "/opt/ci/whistle", outbox });
       expect(r.ok).toBe(true);
       expect(corgi.calls).toHaveLength(1);
       expect(corgi.calls[0].args.slice(0, 2)).toEqual(["tab", "new"]);

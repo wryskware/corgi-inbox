@@ -1,36 +1,36 @@
 #!/usr/bin/env bun
-//! corgi-inbox: the inbox and router for a Corgi tab.
+//! whistle: the inbox and router for a Corgi tab.
 import { join } from "node:path";
 import { CorgiCli, corgiBin, list, ReadOnlyCorgi, watchOnce, type CorgiRunner } from "./corgi";
 import { mergeThreads } from "./threads";
 import { App } from "./app";
-import { CardStore, Cards } from "./cards";
+import { SummaryStore, Summaries } from "./summaries";
 import { claudeCli, type ModelFn } from "./model";
-import { stateDir, selfExe } from "./paths";
+import { setting, stateDir, selfExe } from "./paths";
 import { choicesFor, route } from "./router";
 import { launchNew } from "./send";
 import { transcriptExcerpt } from "./transcript";
 import { fakeModel } from "./fake_model";
-import { runItemCommand } from "./ask";
-import { ItemStore } from "./items";
+import { runCardCommand } from "./ask";
+import { CardStore } from "./cards";
 
 function model(): ModelFn {
-  return process.env.CORGI_INBOX_MODEL === "fake" ? fakeModel : claudeCli();
+  return setting("MODEL") === "fake" ? fakeModel : claudeCli();
 }
 
 function corgi(): CorgiRunner {
   const cli = new CorgiCli();
-  return process.env.CORGI_INBOX_READONLY === "1" ? new ReadOnlyCorgi(cli) : cli;
+  return setting("READONLY") === "1" ? new ReadOnlyCorgi(cli) : cli;
 }
 
-const usage = `corgi-inbox                 the inbox and router (run it in a Corgi tab)
-corgi-inbox ask --kind KIND --question "…" …   file a question for Wrysk; prints its id (ask --help)
-corgi-inbox withdraw ID                   the question no longer matters
-corgi-inbox mine [--json]                 this thread's open items
-corgi-inbox excerpt PROVIDER TRANSCRIPT   print a card's excerpt, no model call
-corgi-inbox card PROVIDER TRANSCRIPT      make one card (one model call) and print it
-corgi-inbox route MESSAGE                 rank live threads for MESSAGE (one model call); sends nothing
-corgi-inbox launch-new FILE               (used by new tabs) start Claude with FILE as the first prompt`;
+const usage = `whistle                               the inbox and router (run it in a Corgi tab)
+whistle ask --kind KIND --question "…" …   file a question for Wrysk; prints its id (ask --help)
+whistle withdraw ID                   the question no longer matters
+whistle mine [--json]                 this thread's open cards
+whistle excerpt PROVIDER TRANSCRIPT   print a summary's excerpt, no model call
+whistle summary PROVIDER TRANSCRIPT   make one summary (one model call) and print it
+whistle route MESSAGE                 rank live threads for MESSAGE (one model call); sends nothing
+whistle launch-new FILE               (used by new tabs) start Claude with FILE as the first prompt`;
 
 async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
@@ -39,18 +39,18 @@ async function main(argv: string[]) {
     return;
   }
   if (cmd === "ask" || cmd === "withdraw" || cmd === "mine") {
-    process.exitCode = await runItemCommand(cmd, rest, {
+    process.exitCode = await runCardCommand(cmd, rest, {
       env: process.env,
       cwd: process.cwd(),
       corgi: corgi(),
-      store: new ItemStore(stateDir()),
+      store: new CardStore(stateDir()),
       out: s => process.stdout.write(s),
       err: s => process.stderr.write(s),
     });
     return;
   }
   if (cmd === "launch-new") {
-    if (rest.length !== 1) throw Error("usage: corgi-inbox launch-new FILE");
+    if (rest.length !== 1) throw Error("usage: whistle launch-new FILE");
     launchNew(rest[0], corgiBin());
   }
   if (cmd === "excerpt") {
@@ -58,27 +58,27 @@ async function main(argv: string[]) {
     console.log(ex ? ex.text : "(no excerpt)");
     return;
   }
-  if (cmd === "card") {
+  if (cmd === "summary") {
     const ex = await transcriptExcerpt(rest[0], rest[1]);
     if (!ex) throw Error("no excerpt");
-    const store = new CardStore(join(stateDir(), "oneoff"));
-    const cards = new Cards(store, model());
+    const store = new SummaryStore(join(stateDir(), "oneoff"));
+    const summaries = new Summaries(store, model());
     const key = `${rest[0]}:${rest[1]}`;
     const t0 = performance.now();
-    await cards.refresh({ key, stat: () => null, source: async () => ({ text: ex.text, size: ex.size, mtimeMs: ex.mtimeMs }) });
+    await summaries.refresh({ key, stat: () => null, source: async () => ({ text: ex.text, size: ex.size, mtimeMs: ex.mtimeMs }) });
     const ms = Math.round(performance.now() - t0);
-    if (cards.failures.has(key)) throw Error(cards.failures.get(key));
-    console.log(JSON.stringify({ ms, calls: cards.calls, excerpt_chars: ex.text.length, card: cards.get(key) }, null, 1));
+    if (summaries.failures.has(key)) throw Error(summaries.failures.get(key));
+    console.log(JSON.stringify({ ms, calls: summaries.calls, excerpt_chars: ex.text.length, summary: summaries.get(key) }, null, 1));
     return;
   }
   if (cmd === "route") {
     const c = corgi();
     const snapshot = await list(c);
     const threads = mergeThreads(await watchOnce(corgiBin()), snapshot);
-    const store = new CardStore(stateDir());
-    const cards = new Map(threads.map(t => [t.key, t.provider && t.session ? store.get(`${t.provider}:${t.session}`)?.card ?? null : null]));
+    const store = new SummaryStore(stateDir());
+    const summaries = new Map(threads.map(t => [t.key, t.provider && t.session ? store.get(`${t.provider}:${t.session}`)?.summary ?? null : null]));
     const t0 = performance.now();
-    const r = await route(model(), rest.join(" "), threads, cards, snapshot.workspaces);
+    const r = await route(model(), rest.join(" "), threads, summaries, snapshot.workspaces);
     const ms = Math.round(performance.now() - t0);
     const choices = choicesFor(r, snapshot.workspaces, null);
     console.log(
@@ -99,25 +99,25 @@ async function main(argv: string[]) {
     return;
   }
   if (cmd !== undefined) throw Error(`unknown command ${cmd}\n${usage}`);
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error("corgi-inbox needs a terminal");
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error("whistle needs a terminal");
   const ownPane = process.env.CORGI_PANE ? Number(process.env.CORGI_PANE) : null;
   let app: App | null = null;
-  const cards = new Cards(new CardStore(stateDir()), model(), () => app?.draw());
+  const summaries = new Summaries(new SummaryStore(stateDir()), model(), () => app?.draw());
   app = new App({
     corgi: corgi(),
     corgiBin: corgiBin(),
     model: model(),
-    cards,
+    summaries,
     ownPane,
     exe: selfExe(),
     outbox: join(stateDir(), "outbox"),
-    items: new ItemStore(stateDir()),
+    cards: new CardStore(stateDir()),
     stdin: process.stdin,
     stdout: process.stdout,
   });
   process.on("uncaughtException", e => {
     app?.quit(1);
-    process.stderr.write(`corgi-inbox: ${e.stack ?? e}\n`);
+    process.stderr.write(`whistle: ${e.stack ?? e}\n`);
   });
   process.on("SIGTERM", () => app?.quit(0));
   process.on("SIGHUP", () => app?.quit(0));
@@ -125,6 +125,6 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2)).catch(e => {
-  process.stderr.write(`corgi-inbox: ${(e as Error).message}\n`);
+  process.stderr.write(`whistle: ${(e as Error).message}\n`);
   process.exit(1);
 });

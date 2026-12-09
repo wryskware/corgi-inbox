@@ -1,6 +1,7 @@
 //! The Corgi CLI, run as a child process. Every call goes through one binary,
 //! chosen by `corgiBin`, so tests can put a fake `corgi` in its place.
 import { basename } from "node:path";
+import { setting } from "./paths";
 
 export interface RunResult {
   code: number;
@@ -13,11 +14,12 @@ export interface CorgiRunner {
   run(args: string[], stdin?: string, timeoutMs?: number): Promise<RunResult>;
 }
 
-/** Which `corgi` to run. `CORGI_INBOX_BIN` wins; then `CORGI_BIN`, except that
+/** Which `corgi` to run. `WHISTLE_CORGI_BIN` (or the old `CORGI_INBOX_BIN`) wins; then `CORGI_BIN`, except that
  * Corgi itself sets `CORGI_BIN` in every pane to its native hook sender
  * (`corgi-hook`), which is not the CLI; then `corgi` on PATH. */
 export function corgiBin(env: Record<string, string | undefined> = process.env): string {
-  if (env.CORGI_INBOX_BIN) return env.CORGI_INBOX_BIN;
+  const own = setting("CORGI_BIN", "BIN", env);
+  if (own) return own;
   const b = env.CORGI_BIN;
   if (b && basename(b) !== "corgi-hook") return b;
   return "corgi";
@@ -199,7 +201,7 @@ export async function watchOnce(bin: string, timeoutMs = 10_000): Promise<WatchS
   });
 }
 
-/** Commands that only read Corgi. Under CORGI_INBOX_READONLY=1 nothing else runs. */
+/** Commands that only read Corgi. Under WHISTLE_READONLY=1 nothing else runs. */
 export function readOnlyAllowed(args: string[]): boolean {
   const [a, b] = args;
   if (["list", "watch", "current", "help", "history", "--version"].includes(a)) return true;

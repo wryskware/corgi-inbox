@@ -1,8 +1,8 @@
 {
-  "name": "corgi-inbox",
+  "name": "whistle",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": { "corgi-inbox": "./corgi-inbox" },
+  "bin": { "whistle": "./whistle", "corgi-inbox": "./corgi-inbox" },
   "scripts": { "test": "bun test" }
 }

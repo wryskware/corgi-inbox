@@ -1,5 +1,5 @@
 // Independent tests of the writing side of declared decisions (PLAN-decisions.md,
-// README "Decisions: what agents ask you"): `corgi-inbox ask | withdraw | mine`
+// README "Decisions: what agents ask you"): `whistle ask | withdraw | mine`
 // run as a real subprocess against a fake `corgi`, judged by what it prints and
 // the JSON files it leaves; and the daily count, through the store with
 // controlled times. Expectations come from the plan and README, not the code.
@@ -7,9 +7,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FAKE_CORGI, cleanup, listJson, tmpDir } from "../test/helpers";
-import { ItemStore, type Item } from "./items";
+import { CardStore, type Card } from "./cards";
 
-const EXE = resolve(import.meta.dir, "..", "corgi-inbox");
+const EXE = resolve(import.meta.dir, "..", "whistle");
 const made: string[] = [];
 afterEach(() => {
   while (made.length) cleanup(made.pop()!);
@@ -43,7 +43,7 @@ interface Run {
   stderr: string;
 }
 
-/** Runs `./corgi-inbox ARGS` with a clean environment: only what the test sets. */
+/** Runs `./whistle ARGS` with a clean environment: only what the test sets. */
 async function cli(args: string[], o: { state: string; cwd: string; pane?: number; list: string }): Promise<Run> {
   const fake = dir();
   const plan = join(fake, "plan.json");
@@ -51,8 +51,8 @@ async function cli(args: string[], o: { state: string; cwd: string; pane?: numbe
   const env: Record<string, string> = {
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
     HOME: fake,
-    CORGI_INBOX_STATE: o.state,
-    CORGI_INBOX_BIN: FAKE_CORGI,
+    WHISTLE_STATE: o.state,
+    WHISTLE_CORGI_BIN: FAKE_CORGI,
     FAKE_CORGI_PLAN: plan,
     FAKE_CORGI_LOG: join(fake, "log.jsonl"),
   };
@@ -70,9 +70,9 @@ async function cli(args: string[], o: { state: string; cwd: string; pane?: numbe
 const names = (d: string) => (existsSync(d) ? readdirSync(d) : []);
 const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 
-/** Every file in the three item folders is a finished `<id>.json`: no temp or claim names left. */
+/** Every file in the three card folders is a finished `<id>.json`: no temp or claim names left. */
 function expectNoStray(state: string) {
-  for (const sub of ["items", "answered", "withdrawn"])
+  for (const sub of ["open", "resolved", "withdrawn"])
     for (const n of names(join(state, sub))) {
       expect(`${sub}/${n}`).toMatch(/^[a-z]+\/[A-Za-z0-9][A-Za-z0-9_-]*\.json$/);
       expect(() => readJson(join(state, sub, n))).not.toThrow();
@@ -95,8 +95,8 @@ const LOOK = [
   "ties the title to the logo",
 ];
 
-describe("corgi-inbox ask", () => {
-  test("prints only the id and writes one complete item, who asked taken from the environment", async () => {
+describe("whistle ask", () => {
+  test("prints only the id and writes one complete card, who asked taken from the environment", async () => {
     const state = dir(),
       work = dir();
     const pic = join(work, "sky.png");
@@ -115,8 +115,8 @@ describe("corgi-inbox ask", () => {
     expect(r.stdout.split("\n").filter(Boolean)).toHaveLength(1);
     expect(id).toMatch(/^\S+$/);
 
-    expect(names(join(state, "items"))).toEqual([`${id}.json`]);
-    const it = readJson(join(state, "items", `${id}.json`));
+    expect(names(join(state, "open"))).toEqual([`${id}.json`]);
+    const it = readJson(join(state, "open", `${id}.json`));
     expect(it.id).toBe(id);
     expect(it.kind).toBe("look");
     expect(it.question).toBe("Which sky colour should the title screen use?");
@@ -146,7 +146,7 @@ describe("corgi-inbox ask", () => {
     const env = { state, cwd: state, pane: 7, list: listFor([{ pane: 7, session: "s-7" }]) };
     const ok = await cli(chore, env);
     expect(ok.code).toBe(0);
-    expect(names(join(state, "items"))).toEqual([`${ok.stdout.trim()}.json`]);
+    expect(names(join(state, "open"))).toEqual([`${ok.stdout.trim()}.json`]);
   });
 
   const refusals: [string, string[]][] = [
@@ -171,13 +171,13 @@ describe("corgi-inbox ask", () => {
       const r = await cli(args, { state, cwd: state, pane: 7, list: listFor([{ pane: 7, session: "s-7" }]) });
       expect(r.code).not.toBe(0);
       expect(r.stdout.trim()).toBe("");
-      expect(names(join(state, "items"))).toEqual([]);
+      expect(names(join(state, "open"))).toEqual([]);
       expectNoStray(state);
     });
 });
 
-describe("corgi-inbox withdraw and mine", () => {
-  test("withdraw moves the item out of the open set and mine no longer lists it", async () => {
+describe("whistle withdraw and mine", () => {
+  test("withdraw moves the card out of the open set and mine no longer lists it", async () => {
     const state = dir();
     const env = { state, cwd: state, pane: 7, list: listFor([{ pane: 7, session: "s-7" }]) };
     const id = (await cli(LOOK, env)).stdout.trim();
@@ -186,11 +186,11 @@ describe("corgi-inbox withdraw and mine", () => {
 
     const w = await cli(["withdraw", id], env);
     expect(w.code).toBe(0);
-    expect(existsSync(join(state, "items", `${id}.json`))).toBe(false);
+    expect(existsSync(join(state, "open", `${id}.json`))).toBe(false);
     const gone = readJson(join(state, "withdrawn", `${id}.json`));
     expect(gone.id).toBe(id);
     expect(Number.isFinite(Date.parse(gone.withdrawn_at))).toBe(true);
-    expect(existsSync(join(state, "answered", `${id}.json`))).toBe(false);
+    expect(existsSync(join(state, "resolved", `${id}.json`))).toBe(false);
 
     const mine = await cli(["mine", "--json"], env);
     expect(mine.code).toBe(0);
@@ -199,7 +199,7 @@ describe("corgi-inbox withdraw and mine", () => {
     expectNoStray(state);
   });
 
-  test("mine lists only the caller's open items: another pane, or a new session in the same pane, does not see them", async () => {
+  test("mine lists only the caller's open cards: another pane, or a new session in the same pane, does not see them", async () => {
     const state = dir();
     const both = listFor([
       { pane: 7, session: "s-7" },
@@ -219,7 +219,7 @@ describe("corgi-inbox withdraw and mine", () => {
     expect(m8.stdout).toContain(eight);
     expect(m8.stdout).not.toContain(seven);
 
-    // Pane 7 now runs a different conversation: the old thread's items are not this one's.
+    // Pane 7 now runs a different conversation: the old thread's cards are not this one's.
     const fresh = await cli(["mine", "--json"], {
       state,
       cwd: state,
@@ -243,7 +243,7 @@ const local = (dayOffset: number, h: number, m = 0) => {
   return d;
 };
 
-function item(created: Date, over: Partial<Item> = {}): Omit<Item, "id"> {
+function card(created: Date, over: Partial<Card> = {}): Omit<Card, "id"> {
   return {
     created: created.toISOString(),
     from: { pane: 7, headless: null, provider: "claude", session: "s-7", workspace: { id: 1, name: "main" }, cwd: "/w", title: "t" },
@@ -264,20 +264,20 @@ function item(created: Date, over: Partial<Item> = {}): Omit<Item, "id"> {
 describe("the daily count", () => {
   test("filed today, closed today (answered or withdrawn), open without ships-unless, and the oldest open one", () => {
     const state = dir();
-    const store = new ItemStore(state);
+    const store = new CardStore(state);
     const now = local(0, 12); // today, noon local time
     const sent = { answer: "x", reached: true, sent_to: "main · t (pane:7)" };
 
-    const a = store.file(item(local(-1, 23)), local(-1, 23)); // open, filed yesterday: the oldest waiting
-    store.file(item(local(0, 0, 30)), local(0, 0, 30)); // open, filed today
-    store.file(item(local(-1, 20), { ships_unless: true }), local(-1, 20)); // shipped: not open, not the oldest
-    const d = store.file(item(local(-1, 10)), local(-1, 10));
+    const a = store.file(card(local(-1, 23)), local(-1, 23)); // open, filed yesterday: the oldest waiting
+    store.file(card(local(0, 0, 30)), local(0, 0, 30)); // open, filed today
+    store.file(card(local(-1, 20), { ships_unless: true }), local(-1, 20)); // shipped: not open, not the oldest
+    const d = store.file(card(local(-1, 10)), local(-1, 10));
     expect(store.answer(d.id, sent, local(0, 10)).ok).toBe(true); // closed today, filed yesterday
-    const e = store.file(item(local(0, 1)), local(0, 1));
+    const e = store.file(card(local(0, 1)), local(0, 1));
     expect(store.withdraw(e.id, local(0, 11)).ok).toBe(true); // filed and withdrawn today
-    const f = store.file(item(local(-2, 9)), local(-2, 9));
+    const f = store.file(card(local(-2, 9)), local(-2, 9));
     expect(store.answer(f.id, sent, local(-1, 15)).ok).toBe(true); // closed yesterday: not counted
-    const g = store.file(item(local(0, 2)), local(0, 2));
+    const g = store.file(card(local(0, 2)), local(0, 2));
     expect(store.answer(g.id, sent, local(0, 3)).ok).toBe(true); // filed and answered today
 
     const c = store.count(now.getTime());

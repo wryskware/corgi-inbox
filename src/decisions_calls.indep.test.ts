@@ -1,16 +1,16 @@
 // Independent tests of three owner decisions (PLAN-decisions.md, "For Wrysk to
 // decide", 2026-12-08, and README): --ships-unless only on a look; a shipped
-// item with no objection leaves the list after 3 days, closed as "no
+// card with no objection leaves the list after 3 days, closed as "no
 // objection" without a message; a click on a picture path opens it in Corgi's
 // image view in the viewer showing this tab. Expectations come from those
 // decisions, not from the code. Fakes only: a recording Corgi, a real
-// ItemStore in a temporary folder, the CLI against test/fake-corgi.
+// CardStore in a temporary folder, the CLI against test/fake-corgi.
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { App } from "./app";
 import type { CorgiRunner, RunResult, WatchSummary } from "./corgi";
-import { ItemStore, type Item } from "./items";
+import { CardStore, type Card } from "./cards";
 import { FAKE_CORGI, cleanup, listJson, tmpDir } from "../test/helpers";
 
 const made: string[] = [];
@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 
 // ---------------------------------------------------------------- 1. the CLI
 
-const EXE = resolve(import.meta.dir, "..", "corgi-inbox");
+const EXE = resolve(import.meta.dir, "..", "whistle");
 const LIST = listJson({
   panes: [{ id: 7, tab: 7, workspace: 1, cwd: "/w", agent: { provider: "claude", session: "s-7", name: "t" } }],
   workspaces: [{ id: 1, name: "main", cwd: "/w" }],
@@ -41,8 +41,8 @@ async function cli(args: string[], state: string) {
   const env: Record<string, string> = {
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
     HOME: fake,
-    CORGI_INBOX_STATE: state,
-    CORGI_INBOX_BIN: FAKE_CORGI,
+    WHISTLE_STATE: state,
+    WHISTLE_CORGI_BIN: FAKE_CORGI,
     FAKE_CORGI_PLAN: plan,
     FAKE_CORGI_LOG: join(fake, "log.jsonl"),
     CORGI_PANE: "7",
@@ -71,12 +71,12 @@ const BODY = [
 ];
 
 describe("--ships-unless is only for a look call", () => {
-  test("a direction with --ships-unless is refused: non-zero exit, no id, nothing under items/", async () => {
+  test("a direction with --ships-unless is refused: non-zero exit, no id, nothing under open/", async () => {
     const state = dir();
     const r = await cli(["ask", "--kind", "direction", ...BODY, "--ships-unless"], state);
     expect(r.code).not.toBe(0);
     expect(r.stdout.trim()).toBe("");
-    expect(names(join(state, "items"))).toEqual([]);
+    expect(names(join(state, "open"))).toEqual([]);
   });
 
   test("the same direction without --ships-unless is filed (the refusal is the flag, not the fields)", async () => {
@@ -84,8 +84,8 @@ describe("--ships-unless is only for a look call", () => {
     const r = await cli(["ask", "--kind", "direction", ...BODY], state);
     expect(r.code).toBe(0);
     const id = r.stdout.trim();
-    expect(names(join(state, "items"))).toEqual([`${id}.json`]);
-    expect(readJson(join(state, "items", `${id}.json`)).ships_unless).toBe(false);
+    expect(names(join(state, "open"))).toEqual([`${id}.json`]);
+    expect(readJson(join(state, "open", `${id}.json`)).ships_unless).toBe(false);
   });
 
   test("a look with a pick and --ships-unless is still accepted, filed as ships-unless", async () => {
@@ -93,8 +93,8 @@ describe("--ships-unless is only for a look call", () => {
     const r = await cli(["ask", "--kind", "look", ...BODY, "--ships-unless"], state);
     expect(r.code).toBe(0);
     const id = r.stdout.trim();
-    expect(names(join(state, "items"))).toEqual([`${id}.json`]);
-    expect(readJson(join(state, "items", `${id}.json`)).ships_unless).toBe(true);
+    expect(names(join(state, "open"))).toEqual([`${id}.json`]);
+    expect(readJson(join(state, "open", `${id}.json`)).ships_unless).toBe(true);
   });
 });
 
@@ -144,7 +144,7 @@ const ASKER = { pane: 7, headless: null, provider: "claude", session: "s-7", wor
 
 function harness(viewers: unknown[], columns = 100) {
   const state = dir();
-  const store = new ItemStore(state);
+  const store = new CardStore(state);
   const list = listJson({
     panes: [{ id: 7, tab: 7, workspace: 1, cwd: "/w", agent: { provider: "claude", session: "s-7" } }],
     workspaces: [{ id: 1, name: "main", cwd: "/w" }],
@@ -159,11 +159,11 @@ function harness(viewers: unknown[], columns = 100) {
     model: async () => {
       throw Error("no model in these tests");
     },
-    cards: { get: () => null, busy: 0, refresh: async () => {} } as any,
+    summaries: { get: () => null, busy: 0, refresh: async () => {} } as any,
     ownPane: OWN_PANE,
-    exe: "/opt/corgi-inbox",
+    exe: "/opt/whistle",
     outbox: "/nonexistent/outbox",
-    items: store,
+    cards: store,
     stdin: {} as any,
     stdout: stdout as any,
   });
@@ -178,7 +178,7 @@ function harness(viewers: unknown[], columns = 100) {
     ],
   };
   app.onWatch(summary);
-  const item = (over: Partial<Item> & { question: string }, created: Date): Item =>
+  const card = (over: Partial<Card> & { question: string }, created: Date): Card =>
     store.file(
       {
         created: created.toISOString(),
@@ -196,19 +196,19 @@ function harness(viewers: unknown[], columns = 100) {
       },
       created,
     );
-  return { app, corgi, store, state, screen, item };
+  return { app, corgi, store, state, screen, card };
 }
 
-// ------------------------------------- 2. shipped items leave after 3 days
+// ------------------------------------- 2. shipped cards leave after 3 days
 
-describe("a ships-unless item with no objection leaves after 3 days", () => {
-  test("expireShipped closes only the old shipped one: answered/, no objection, reached false, closed today", () => {
+describe("a ships-unless card with no objection leaves after 3 days", () => {
+  test("expireShipped closes only the old shipped one: resolved/, no objection, reached false, closed today", () => {
     const state = dir();
-    const store = new ItemStore(state);
+    const store = new CardStore(state);
     const now = new Date();
     now.setHours(12, 0, 0, 0); // local noon: "today" is unambiguous
     const at = (ms: number) => new Date(now.getTime() - ms);
-    const base = (q: string, created: Date, over: Partial<Item> = {}) =>
+    const base = (q: string, created: Date, over: Partial<Card> = {}) =>
       store.file(
         {
           created: created.toISOString(),
@@ -235,25 +235,25 @@ describe("a ships-unless item with no objection leaves after 3 days", () => {
     const gone = store.expireShipped(now.getTime());
     expect(gone.map(i => i.id)).toEqual([old.id]);
 
-    expect(existsSync(join(state, "items", `${old.id}.json`))).toBe(false);
-    const done = readJson(join(state, "answered", `${old.id}.json`));
+    expect(existsSync(join(state, "open", `${old.id}.json`))).toBe(false);
+    const done = readJson(join(state, "resolved", `${old.id}.json`));
     expect(done.answer).toMatch(/no objection/i);
     expect(done.reached).toBe(false);
     expect(Date.parse(done.answered_at)).toBe(now.getTime());
     expect(done.question).toBe(old.question);
 
     for (const stays of [young, objected, normal]) {
-      expect(existsSync(join(state, "items", `${stays.id}.json`))).toBe(true);
-      expect(existsSync(join(state, "answered", `${stays.id}.json`))).toBe(false);
+      expect(existsSync(join(state, "open", `${stays.id}.json`))).toBe(true);
+      expect(existsSync(join(state, "resolved", `${stays.id}.json`))).toBe(false);
     }
     // Closed today, though filed three days ago; nothing else closed today.
     expect(store.count(now.getTime()).closed).toBe(1);
   });
 
-  test("the tab applies it when it loads items: the old one leaves the list with no message; a young one stays", async () => {
+  test("the tab applies it when it loads cards: the old one leaves the list with no message; a young one stays", async () => {
     const h = harness([{ id: 42, workspace: 1, pane: OWN_PANE, active: 5 }]);
-    // Written whole as items/<id>.json, created 4 days ago.
-    const old: Item = {
+    // Written whole as open/<id>.json, created 4 days ago.
+    const old: Card = {
       id: "shipped-four-days",
       created: new Date(Date.now() - 4 * DAY).toISOString(),
       from: ASKER,
@@ -268,19 +268,19 @@ describe("a ships-unless item with no objection leaves after 3 days", () => {
       pictures: [],
       ships_unless: true,
     };
-    mkdirSync(join(h.state, "items"), { recursive: true });
-    writeFileSync(join(h.state, "items", `${old.id}.json`), JSON.stringify(old));
-    const young = h.item({ question: "Young shipped: button corner radius?", ships_unless: true }, new Date(Date.now() - DAY));
+    mkdirSync(join(h.state, "open"), { recursive: true });
+    writeFileSync(join(h.state, "open", `${old.id}.json`), JSON.stringify(old));
+    const young = h.card({ question: "Young shipped: button corner radius?", ships_unless: true }, new Date(Date.now() - DAY));
 
-    h.app.loadItems();
+    h.app.loadCards();
     await until("corgi list", () => h.corgi.calls.some(a => a[0] === "list"));
     h.app.draw();
 
-    const done = readJson(join(h.state, "answered", `${old.id}.json`));
+    const done = readJson(join(h.state, "resolved", `${old.id}.json`));
     expect(done.answer).toMatch(/no objection/i);
     expect(done.reached).toBe(false);
-    expect(existsSync(join(h.state, "items", `${old.id}.json`))).toBe(false);
-    expect(existsSync(join(h.state, "items", `${young.id}.json`))).toBe(true);
+    expect(existsSync(join(h.state, "open", `${old.id}.json`))).toBe(false);
+    expect(existsSync(join(h.state, "open", `${young.id}.json`))).toBe(true);
     // Off the shipped list on screen; the young one is still listed.
     expect(h.screen.text()).not.toContain("grass tint");
     expect(h.screen.text()).toContain("button corner radius");
@@ -288,20 +288,20 @@ describe("a ships-unless item with no objection leaves after 3 days", () => {
     expect(h.corgi.not("list")).toEqual([]);
   });
 
-  test("an item the owner objected to (through the tab) is no longer ships-unless and never leaves this way", async () => {
+  test("a card the owner objected to (through the tab) is no longer ships-unless and never leaves this way", async () => {
     const h = harness([{ id: 42, workspace: 1, pane: OWN_PANE, active: 5 }]);
-    const it = h.item({ question: "Shipped 2 days ago: menu font?", ships_unless: true }, new Date(Date.now() - 2 * DAY));
-    h.app.loadItems();
+    const it = h.card({ question: "Shipped 2 days ago: menu font?", ships_unless: true }, new Date(Date.now() - 2 * DAY));
+    h.app.loadCards();
     await until("corgi list", () => h.corgi.calls.some(a => a[0] === "list"));
     h.app.onInput("\x1b[B"); // select the shipped row
     h.app.onInput("\r"); // object
     await settle();
-    expect(readJson(join(h.state, "items", `${it.id}.json`)).ships_unless).toBe(false);
+    expect(readJson(join(h.state, "open", `${it.id}.json`)).ships_unless).toBe(false);
 
     // Five days after it was filed, with no answer written yet.
     expect(h.store.expireShipped(Date.now() + 3 * DAY)).toEqual([]);
-    expect(existsSync(join(h.state, "items", `${it.id}.json`))).toBe(true);
-    expect(existsSync(join(h.state, "answered", `${it.id}.json`))).toBe(false);
+    expect(existsSync(join(h.state, "open", `${it.id}.json`))).toBe(true);
+    expect(existsSync(join(h.state, "resolved", `${it.id}.json`))).toBe(false);
     expect(h.corgi.calls.filter(a => a[0] === "message")).toEqual([]);
   });
 });
@@ -351,8 +351,8 @@ describe("a click on a picture path opens it in Corgi's image view", () => {
     const p1 = longPicture(h.state, "sky-option-a-dark-blue-night.png");
     const p2 = longPicture(h.state, "sky-option-b-violet-dusk-logo.png");
     expect(p2.length).toBeGreaterThan(60); // must wrap at 60 columns
-    h.item({ question: "Which sky colour should the title screen use?", pictures: [p1, p2] }, new Date(Date.now() - 60_000));
-    h.app.loadItems();
+    h.card({ question: "Which sky colour should the title screen use?", pictures: [p1, p2] }, new Date(Date.now() - 60_000));
+    h.app.loadCards();
     await until("corgi list", () => h.corgi.calls.some(a => a[0] === "list"));
     h.app.draw();
 
@@ -382,8 +382,8 @@ describe("a click on a picture path opens it in Corgi's image view", () => {
   test("with no viewer showing this tab, a click runs nothing and the status says why", async () => {
     const h = harness([{ id: 43, workspace: 1, pane: 7, active: 99 }], 60);
     const p = longPicture(h.state, "sky-option-b-violet-dusk-logo.png");
-    h.item({ question: "Which sky colour should the title screen use?", pictures: [p] }, new Date(Date.now() - 60_000));
-    h.app.loadItems();
+    h.card({ question: "Which sky colour should the title screen use?", pictures: [p] }, new Date(Date.now() - 60_000));
+    h.app.loadCards();
     await until("corgi list", () => h.corgi.calls.some(a => a[0] === "list"));
     h.app.draw();
     const rows = rowsOf(h.screen, p);

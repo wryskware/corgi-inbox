@@ -1,10 +1,10 @@
-//! The writing side: `corgi-inbox ask`, `withdraw` and `mine`, which any
+//! The writing side: `whistle ask`, `withdraw` and `mine`, which any
 //! agent can run from its shell. Who asked comes from the environment the
 //! command runs in (CORGI_PANE, Corgi's own list, the provider's session
 //! variable) and the working folder; the agent never types it. No model call.
 import { parseArgs } from "node:util";
 import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
-import { ItemStore, buildItem, sameAsker, type Asker, type Item } from "./items";
+import { CardStore, buildCard, sameAsker, type Asker, type Card } from "./cards";
 import { ago } from "./threads";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
@@ -60,8 +60,8 @@ export async function whoAsked(env: Record<string, string | undefined>, cwd: str
   };
 }
 
-export const askUsage = `corgi-inbox ask --kind KIND --question "…" --option "A: …" --option "B: …" --pick A --why "…"
-                [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
+export const askUsage = `whistle ask --kind KIND --question "…" --option "A: …" --option "B: …" --pick A --why "…"
+            [--blocks "…"] [--picture /abs/path.png]… [--ships-unless]
     Files a question for Wrysk and prints its id. KIND is one of:
       look       a taste call: how something looks, sounds or reads
       direction  what to build, scope, a design choice
@@ -77,28 +77,28 @@ export const askUsage = `corgi-inbox ask --kind KIND --question "…" --option "
                    else will be built on before Wrysk looks, and that is not a first
                    impression (title screen, logo, store page) or a style other work
                    will copy. Never an approval or a chore. Every other question waits.
-corgi-inbox withdraw ID   the question no longer matters
-corgi-inbox mine [--json] this thread's open items`;
+whistle withdraw ID   the question no longer matters
+whistle mine [--json] this thread's open cards`;
 
 export interface CliIO {
   env: Record<string, string | undefined>;
   cwd: string;
   corgi: CorgiRunner | null;
-  store: ItemStore;
+  store: CardStore;
   out: (s: string) => void;
   err: (s: string) => void;
   now?: () => Date;
 }
 
 /** Runs ask / withdraw / mine; returns the exit code. */
-export async function runItemCommand(cmd: string, argv: string[], io: CliIO): Promise<number> {
+export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Promise<number> {
   const now = io.now ?? (() => new Date());
   if (cmd === "ask") {
     let v: ReturnType<typeof parseAsk>;
     try {
       v = parseAsk(argv);
     } catch (e) {
-      io.err(`corgi-inbox ask: ${(e as Error).message}\n\n${askUsage}\n`);
+      io.err(`whistle ask: ${(e as Error).message}\n\n${askUsage}\n`);
       return 2;
     }
     if (v.help) {
@@ -106,38 +106,38 @@ export async function runItemCommand(cmd: string, argv: string[], io: CliIO): Pr
       return 0;
     }
     const from = await whoAsked(io.env, io.cwd, io.corgi);
-    const built = buildItem(v.input, from, now());
+    const built = buildCard(v.input, from, now());
     if (!built.ok) {
-      io.err(`corgi-inbox ask: ${built.error}\n`);
+      io.err(`whistle ask: ${built.error}\n`);
       return 2;
     }
-    const item = io.store.file(built.item, now());
-    io.out(item.id + "\n");
+    const card = io.store.file(built.card, now());
+    io.out(card.id + "\n");
     return 0;
   }
   if (cmd === "withdraw") {
     if (argv.length !== 1 || argv[0].startsWith("-")) {
-      io.err("usage: corgi-inbox withdraw ID\n");
+      io.err("usage: whistle withdraw ID\n");
       return 2;
     }
     const r = io.store.withdraw(argv[0], now());
     if (r.ok) {
-      io.out(`withdrawn ${r.item.id}\n`);
+      io.out(`withdrawn ${r.card.id}\n`);
       return 0;
     }
     io.err(
       r.why === "answered"
-        ? `corgi-inbox withdraw: ${argv[0]} was already answered\n`
+        ? `whistle withdraw: ${argv[0]} was already answered\n`
         : r.why === "withdrawn"
-          ? `corgi-inbox withdraw: ${argv[0]} was already withdrawn\n`
-          : `corgi-inbox withdraw: no open item ${argv[0]}\n`,
+          ? `whistle withdraw: ${argv[0]} was already withdrawn\n`
+          : `whistle withdraw: no open card ${argv[0]}\n`,
     );
     return 1;
   }
   if (cmd === "mine") {
     const json = argv.includes("--json");
     if (argv.some(a => a !== "--json")) {
-      io.err("usage: corgi-inbox mine [--json]\n");
+      io.err("usage: whistle mine [--json]\n");
       return 2;
     }
     const me = await whoAsked(io.env, io.cwd, io.corgi);
@@ -146,14 +146,14 @@ export async function runItemCommand(cmd: string, argv: string[], io: CliIO): Pr
       .filter(i => sameAsker(i.from, me))
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     if (json) io.out(JSON.stringify(mine, null, 1) + "\n");
-    else if (!mine.length) io.out("no open items\n");
+    else if (!mine.length) io.out("no open cards\n");
     else for (const i of mine) io.out(mineLine(i, now().getTime()) + "\n");
     return 0;
   }
-  throw Error(`not an item command: ${cmd}`);
+  throw Error(`not a card command: ${cmd}`);
 }
 
-function mineLine(i: Item, now: number): string {
+function mineLine(i: Card, now: number): string {
   const age = ago(now - Date.parse(i.created));
   const shipped = i.ships_unless ? "  (shipped unless Wrysk objects)" : "";
   return `${i.id}  ${i.kind.padEnd(9)} ${age.padStart(4)}  ${i.question}${shipped}`;

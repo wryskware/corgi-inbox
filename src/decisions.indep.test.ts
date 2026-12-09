@@ -1,8 +1,8 @@
 // Independent tests of the reading side of declared decisions (PLAN-decisions.md,
 // README "Screen"): the Decisions section driven through the app's own key path
-// (raw terminal bytes in, Corgi calls and item files out). Fakes only: a
+// (raw terminal bytes in, Corgi calls and card files out). Fakes only: a
 // recording Corgi whose `message` calls the test releases, a model whose route
-// answers the test releases, a real ItemStore in a temporary folder, and a sink
+// answers the test releases, a real CardStore in a temporary folder, and a sink
 // for the screen. The app is never started (no watch, no TTY, no timers but
 // its one-shot list refresh). Expectations come from the plan and README.
 import { afterEach, describe, expect, test } from "bun:test";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { App } from "./app";
 import type { CorgiRunner, RunResult, WatchSummary } from "./corgi";
 import type { ModelRequest } from "./model";
-import { ItemStore, type Item } from "./items";
+import { CardStore, type Card } from "./cards";
 import { cleanup, listJson, tmpDir } from "../test/helpers";
 
 type Pending<T> = { resolve: (v: T) => void; reject: (e: Error) => void };
@@ -62,7 +62,7 @@ function harness(live: { pane: number; title: string; session: string }[] = [
 ]) {
   const state = tmpDir();
   made.push(state);
-  const store = new ItemStore(state);
+  const store = new CardStore(state);
   const list = listJson({
     panes: live.map(t => ({ id: t.pane, tab: t.pane, workspace: 1, cwd: "/w", agent: { provider: "claude", session: t.session } })),
     workspaces: [{ id: 1, name: "main", cwd: "/w" }],
@@ -75,17 +75,17 @@ function harness(live: { pane: number; title: string; session: string }[] = [
     routeCalls.push({ req, answer: d });
     return d.promise;
   };
-  const cards = { get: () => null, busy: 0, refresh: async () => {} };
+  const summaries = { get: () => null, busy: 0, refresh: async () => {} };
   const stdout = { columns: 100, rows: 40, write: () => true, on: () => {} };
   const app = new App({
     corgi,
     corgiBin: "/nonexistent/corgi-never-run",
     model,
-    cards: cards as any,
+    summaries: summaries as any,
     ownPane: OWN_PANE,
-    exe: "/opt/corgi-inbox",
+    exe: "/opt/whistle",
     outbox: "/nonexistent/outbox",
-    items: store,
+    cards: store,
     stdin: {} as any,
     stdout: stdout as any,
   });
@@ -113,8 +113,8 @@ function harness(live: { pane: number; title: string; session: string }[] = [
     await settle();
     await settle();
   };
-  const shown = (): Item | null => (app.view() as any).decision?.item ?? null;
-  const file = (over: Partial<Item> & { question: string }, created: Date = new Date(Date.now() - 60_000)) =>
+  const shown = (): Card | null => (app.view() as any).decision?.card ?? null;
+  const file = (over: Partial<Card> & { question: string }, created: Date = new Date(Date.now() - 60_000)) =>
     store.file(
       {
         created: created.toISOString(),
@@ -132,14 +132,14 @@ function harness(live: { pane: number; title: string; session: string }[] = [
       },
       created,
     );
-  const openFile = (id: string) => join(state, "items", `${id}.json`);
-  const answeredFile = (id: string) => join(state, "answered", `${id}.json`);
-  return { app, corgi, routeCalls, store, state, listed, shown, file, openFile, answeredFile };
+  const openFile = (id: string) => join(state, "open", `${id}.json`);
+  const resolvedFile = (id: string) => join(state, "resolved", `${id}.json`);
+  return { app, corgi, routeCalls, store, state, listed, shown, file, openFile, resolvedFile };
 }
 
 const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 function expectNoStray(state: string) {
-  for (const sub of ["items", "answered", "withdrawn"])
+  for (const sub of ["open", "resolved", "withdrawn"])
     for (const n of existsSync(join(state, sub)) ? readdirSync(join(state, sub)) : []) {
       expect(`${sub}/${n}`).toMatch(/^[a-z]+\/[A-Za-z0-9][A-Za-z0-9_-]*\.json$/);
       expect(() => readJson(join(state, sub, n))).not.toThrow();
@@ -160,7 +160,7 @@ describe("the order of the Decisions section", () => {
     const l1 = h.file({ kind: "look", question: "L1 look, no blocks, 5 h" }, ago(300));
     const a2 = h.file({ kind: "approval", question: "A2 approval, blocks, 10 min", blocks: "release" }, ago(10));
     const l4 = h.file({ kind: "look", question: "L4 look, blocks, 4 h", blocks: "sky" }, ago(240));
-    h.app.loadItems();
+    h.app.loadCards();
 
     const expected = [a2, c1, d1, l4, l2, l1, l3].map(i => i.question);
     const seen: string[] = [];
@@ -170,7 +170,7 @@ describe("the order of the Decisions section", () => {
     }
     expect(seen).toEqual(expected);
     expect(seen).not.toContain(s1.question);
-    // Every item went to the back once: the first comes round again, nothing was dropped.
+    // Every card went to the back once: the first comes round again, nothing was dropped.
     expect(h.shown()?.question).toBe(a2.question);
     expect(h.corgi.messages()).toHaveLength(0);
   });
@@ -180,7 +180,7 @@ describe("answering through the app's key path", () => {
   test("a digit then Enter, pressed in bursts, sends the picked option once to the asking pane", async () => {
     const h = harness();
     const it = h.file({ question: Q });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
 
     h.app.onInput("2" + ENTER + ENTER + ENTER);
@@ -201,10 +201,10 @@ describe("answering through the app's key path", () => {
     expect(existsSync(h.openFile(it.id))).toBe(false);
   });
 
-  test("a typed answer goes word for word; success moves the item to answered/ with answer, answered_at and reached", async () => {
+  test("a typed answer goes word for word; success moves the card to resolved/ with answer, answered_at and reached", async () => {
     const h = harness();
     const it = h.file({ question: Q });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
 
     const before = Date.now();
@@ -222,7 +222,7 @@ describe("answering through the app's key path", () => {
     await settle();
     await settle();
     expect(existsSync(h.openFile(it.id))).toBe(false);
-    const done = readJson(h.answeredFile(it.id));
+    const done = readJson(h.resolvedFile(it.id));
     expect(done.answer).toBe("keep the dark blue, but warmer");
     expect(done.reached).toBe(true);
     const at = Date.parse(done.answered_at);
@@ -235,7 +235,7 @@ describe("answering through the app's key path", () => {
   test("nothing is sent without Enter, and Enter on an empty answer sends nothing", async () => {
     const h = harness();
     const it = h.file({ question: Q });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
 
     h.app.onInput(ENTER + ENTER);
@@ -248,10 +248,10 @@ describe("answering through the app's key path", () => {
     expect(existsSync(h.openFile(it.id))).toBe(true);
   });
 
-  test("a refused send keeps the answer and the item; Enter right after does not resend; Esc then Enter sends it again", async () => {
+  test("a refused send keeps the answer and the card; Enter right after does not resend; Esc then Enter sends it again", async () => {
     const h = harness();
     const it = h.file({ question: Q });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
 
     h.app.onInput("make it violet" + ENTER);
@@ -260,7 +260,7 @@ describe("answering through the app's key path", () => {
     await settle();
     await settle();
     expect(existsSync(h.openFile(it.id))).toBe(true);
-    expect(existsSync(h.answeredFile(it.id))).toBe(false);
+    expect(existsSync(h.resolvedFile(it.id))).toBe(false);
 
     h.app.onInput(ENTER + ENTER);
     await settle();
@@ -274,14 +274,14 @@ describe("answering through the app's key path", () => {
     h.corgi.held[1].resolve(ok("messaged pane 7\n"));
     await settle();
     await settle();
-    expect(readJson(h.answeredFile(it.id)).answer).toBe("make it violet");
+    expect(readJson(h.resolvedFile(it.id)).answer).toBe("make it violet");
     expectNoStray(h.state);
   });
 
-  test("an item filed while another is shown and part-answered does not take its keys or its Enter", async () => {
+  test("a card filed while another is shown and part-answered does not take its keys or its Enter", async () => {
     const h = harness();
     const look = h.file({ question: Q }, ago(30));
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
     expect(h.shown()?.id).toBe(look.id);
 
@@ -295,7 +295,7 @@ describe("answering through the app's key path", () => {
       },
       ago(60),
     );
-    h.app.loadItems();
+    h.app.loadCards();
     h.app.onInput("answer" + ENTER);
     await settle();
 
@@ -305,20 +305,20 @@ describe("answering through the app's key path", () => {
     h.corgi.held[0].resolve(ok("messaged pane 7\n"));
     await settle();
     await settle();
-    expect(existsSync(h.answeredFile(look.id))).toBe(true);
+    expect(existsSync(h.resolvedFile(look.id))).toBe(true);
     expect(existsSync(h.openFile(approval.id))).toBe(true);
     expect(h.shown()?.id).toBe(approval.id); // its turn comes after
   });
 });
 
 describe("a thread that is gone", () => {
-  test("the answer is not messaged to the old pane; it goes through the router box, and the item closes only when that send succeeds", async () => {
+  test("the answer is not messaged to the old pane; it goes through the router box, and the card closes only when that send succeeds", async () => {
     const h = harness([{ pane: 7, title: "clouds", session: "s-7" }]);
     const it = h.file({
       question: Q,
       from: { pane: 9, headless: null, provider: "claude", session: "s-9", workspace: { id: 1, name: "main" }, cwd: "/w", title: "closed one" },
     });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
 
     h.app.onInput("violet" + ENTER);
@@ -342,19 +342,19 @@ describe("a thread that is gone", () => {
     await settle();
     await settle();
     expect(existsSync(h.openFile(it.id))).toBe(false);
-    const done = readJson(h.answeredFile(it.id));
+    const done = readJson(h.resolvedFile(it.id));
     expect(done.reached).toBe(true);
     expect(done.answer).toContain("violet");
     expectNoStray(h.state);
   });
 
-  test("a refused router send leaves the item open", async () => {
+  test("a refused router send leaves the card open", async () => {
     const h = harness([{ pane: 7, title: "clouds", session: "s-7" }]);
     const it = h.file({
       question: Q,
       from: { pane: 9, headless: null, provider: "claude", session: "s-9", workspace: { id: 1, name: "main" }, cwd: "/w", title: "closed one" },
     });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
     h.app.onInput("violet" + ENTER);
     await settle();
@@ -366,16 +366,16 @@ describe("a thread that is gone", () => {
     await settle();
     await settle();
     expect(existsSync(h.openFile(it.id))).toBe(true);
-    expect(existsSync(h.answeredFile(it.id))).toBe(false);
+    expect(existsSync(h.resolvedFile(it.id))).toBe(false);
   });
 
-  test("the pane lives on but runs another conversation: the old item is not messaged into it", async () => {
+  test("the pane lives on but runs another conversation: the old card is not messaged into it", async () => {
     const h = harness([{ pane: 7, title: "clouds", session: "s-7" }]);
     h.file({
       question: Q,
       from: { pane: 7, headless: null, provider: "claude", session: "s-old", workspace: { id: 1, name: "main" }, cwd: "/w", title: "earlier" },
     });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
     h.app.onInput("violet" + ENTER + ENTER);
     await settle();
@@ -384,10 +384,10 @@ describe("a thread that is gone", () => {
 });
 
 describe("the ships-unless digest", () => {
-  test("objecting turns the item into a normal one and sends nothing; the answer then goes as an objection", async () => {
+  test("objecting turns the card into a normal one and sends nothing; the answer then goes as an objection", async () => {
     const h = harness();
     const it = h.file({ question: Q, ships_unless: true });
-    h.app.loadItems();
+    h.app.loadCards();
     await h.listed();
     expect(h.shown()).toBeNull(); // it takes no turn
 
@@ -407,7 +407,7 @@ describe("the ships-unless digest", () => {
     h.corgi.held[0].resolve(ok("messaged pane 7\n"));
     await settle();
     await settle();
-    expect(readJson(h.answeredFile(it.id)).answer).toBe("keep it night blue");
+    expect(readJson(h.resolvedFile(it.id)).answer).toBe("keep it night blue");
     expectNoStray(h.state);
   });
 });

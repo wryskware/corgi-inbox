@@ -31,7 +31,7 @@ export const errorText: Record<string, string> = {
   NoAgent: "there is no agent there",
   WakeTimeout: "it did not wake in time; nothing was sent",
   WakeFailed: "it could not be woken; nothing was sent",
-  ReadOnlyMode: "read-only mode (CORGI_INBOX_READONLY=1); nothing was changed",
+  ReadOnlyMode: "read-only mode (WHISTLE_READONLY=1); nothing was changed",
 };
 
 function failed(error: string, raw = ""): Outcome {
