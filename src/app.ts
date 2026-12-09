@@ -1509,6 +1509,11 @@ export class App {
       this.status = "the threads are not known yet; nothing was closed";
       return this.draw();
     }
+    if (content.topic?.closed_at) {
+      // Its header still shows for an open card: there is nothing to close again, and nothing for /reopen to undo twice.
+      this.status = `"${content.title}" is closed already · /reopen or something new brings it back`;
+      return this.draw();
+    }
     const now = new Date(this.now());
     let topic: Topic;
     try {
