@@ -132,6 +132,8 @@ export interface Options {
   clipboard?: (state: string) => { pictures: string[] } | { error: string };
   /** The App's clock; the real one when not given. */
   now?: () => number;
+  /** Give the App the state folder as `AppDeps.state` (pins are kept there); without it pins last for the run only. */
+  withState?: boolean;
 }
 
 export const DEFAULT_THREADS: LiveThread[] = [
@@ -186,6 +188,7 @@ export function harness(o: Options = {}) {
     presets: PRESETS,
     ...(o.clipboard ? { clipboard: o.clipboard } : {}),
     ...(o.now ? { now: o.now } : {}),
+    ...(o.withState ? { state } : {}),
   });
   const watch = (ts: LiveThread[] = threads): WatchSummary => {
     const byWs = new Map<number, LiveThread[]>();

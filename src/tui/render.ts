@@ -7,7 +7,9 @@ import type { Preset, PresetFile } from "../presets";
 import { carriedPictures, type Shown } from "../proposals";
 import type { Entry } from "../queue";
 import type { CardUi } from "../screen";
+import { liveState, type LiveState } from "../sent";
 import { ago, isWaiting, type Thread } from "../threads";
+import { spinFrame } from "./spinner";
 import { layout, pad, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
 export { width, truncate, pad, wrap };
@@ -72,6 +74,8 @@ export interface OpenCard {
   escalate: string;
   /** Name the thread in the card's head (the list is not grouped by thread, so no header above says it). */
   showPlace: boolean;
+  /** A card that waits on its thread: the thread's live state since your words reached it. */
+  wait?: LiveState | null;
 }
 
 export interface View {
@@ -97,6 +101,8 @@ export interface View {
   scroll: number;
   /** Keep the focus in view (off after the owner scrolls by hand). */
   follow: boolean;
+  /** A card that waits on its thread: the thread's live state since your words reached it, or null when not known. */
+  waitOf?: (c: Card, t: Thread | null) => LiveState | null;
 }
 
 export interface Hit {
@@ -132,6 +138,13 @@ export function threadState(t: Thread): string {
   if (t.status === "working" || t.status === "blocked") return t.status;
   if (isWaiting(t)) return "waiting";
   return t.status || "idle";
+}
+
+const toneColor = (s: LiveState): Rgb => (s.tone === "working" ? palette.cyan : s.tone === "warn" ? palette.warm : palette.faint);
+
+/** A thread's live state since your words reached it, the spinner first while it works on them. */
+function liveText(s: LiveState, now: number): string {
+  return s.spin ? `${spinFrame(now)} ${s.label}` : s.label;
 }
 
 // ---- the list ----
@@ -183,14 +196,21 @@ function cardLine(e: Extract<Entry, { t: "card" }>, v: View, w: number): string 
           : c.messages.some(m => m.from === "dispatcher")
             ? "answered"
             : "yours";
-    left.push(["you    · ", { fg: palette.dim, bg }], [pad(state, 11), { fg: lookingSince !== undefined ? palette.cyan : palette.violet, bg }]);
+    // While the dispatcher looks, the spinner takes the separator's place, so the columns stay put.
+    const sep = lookingSince !== undefined ? `${spinFrame(v.now)} ` : "· ";
+    left.push(["you    ", { fg: palette.dim, bg }], [sep, { fg: lookingSince !== undefined ? palette.cyan : palette.dim, bg }], [pad(state, 11), { fg: lookingSince !== undefined ? palette.cyan : palette.violet, bg }]);
   } else {
     left.push([pad(c.priority, 6), { fg: theirs ? palette.faint : prioColor(c.priority), bold: c.priority === "high" && !theirs, bg }]);
     left.push([" · ", { fg: palette.faint, bg }]);
     left.push([pad(c.kind ?? "", 11), { fg: theirs ? palette.faint : kindColor[c.kind ?? ""] ?? palette.dim, bg }]);
   }
   if (e.place) left.push([pad(e.place, Math.min(22, Math.max(10, Math.floor(w * 0.22)))) + " ", { fg: palette.dim, bg }]);
-  if (theirs) left.push(["waiting for its reply · ", { fg: palette.faint, bg }]);
+  if (theirs) {
+    // The thread's live state since your words reached it, when it is known.
+    const live = v.waitOf?.(c, e.thread) ?? null;
+    if (live) left.push([liveText(live, v.now), { fg: toneColor(live), bg }], [" · ", { fg: palette.faint, bg }]);
+    else left.push(["waiting for its reply · ", { fg: palette.faint, bg }]);
+  }
   if (v.drafted.has(e.key)) left.push(["✎ ", { fg: palette.warm, bg }]);
   // A card opened with pictures and no words is named by them.
   const what = c.question || (c.pictures.length ? (c.pictures.length === 1 ? "a picture" : `${c.pictures.length} pictures`) : "");
@@ -202,26 +222,52 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
   const sel = e.key !== null && v.selected === e.key;
   const bg = sel ? palette.selBg : palette.bg;
   const right: string[] = [];
+  // A thread you sent words to shows its live state, coloured, before the rest.
+  const live = e.sent && e.thread ? liveState(e.thread, e.sent.at, e.sent.seen, v.now) : null;
+  if (e.pinned) right.push("pinned");
   if (e.thread) {
-    right.push(threadState(e.thread));
+    if (!live) right.push(threadState(e.thread));
     const m = v.modelOf(e.thread);
     if (m) right.push(m);
   } else if (e.gone) right.push("thread gone");
   if (e.noCard) right.push("filed no card");
-  else right.push(`${e.cards} card${e.cards === 1 ? "" : "s"}`);
+  else if (!live || e.cards) right.push(`${e.cards} card${e.cards === 1 ? "" : "s"}`);
   const title = e.workspace ? `${e.workspace} · ${e.title}` : e.title;
+  const rest = right.join(" · ") + " ";
   return row(
     [
       [sel ? "▌" : " ", { fg: palette.magenta, bg }],
       [title, { fg: e.gone ? palette.dim : palette.fg, bold: true, bg }],
     ],
-    [[right.join(" · ") + " ", { fg: e.gone ? palette.warm : palette.dim, bg }]],
+    live
+      ? [
+          [liveText(live, v.now), { fg: toneColor(live), bg }],
+          [rest.trim() ? ` · ${rest}` : " ", { fg: palette.dim, bg }],
+        ]
+      : [[rest, { fg: e.gone ? palette.warm : palette.dim, bg }]],
     w,
     bg,
   );
 }
 
-function threadRow(e: Extract<Entry, { t: "other" }>, v: View, w: number): string {
+/** The line under a thread you sent words to: what you sent, until it has finished with them. */
+function sentRow(e: Extract<Entry, { t: "sent" }>, v: View, w: number): string {
+  const sel = v.selected === e.key;
+  const bg = sel ? palette.selBg : palette.bg;
+  return row(
+    [
+      [sel ? " ▌ " : "   ", { fg: palette.magenta, bg }],
+      ["you sent   ", { fg: palette.warm, bg }],
+      [e.words || "(nothing but pictures)", { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
+    ],
+    // How long ago it went, while the header does not already say (it says so while the thread works).
+    [[e.thread.status === "working" && !e.thread.dormant ? "" : ago(v.now - e.at) + " ago ", { fg: palette.dim, bg }]],
+    w,
+    bg,
+  );
+}
+
+function threadRow(e: Extract<Entry, { t: "other" | "pinned" }>, v: View, w: number): string {
   const sel = v.selected === e.key;
   const bg = sel ? palette.selBg : palette.bg;
   const st = threadState(e.thread);
@@ -393,7 +439,10 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
       blank();
       optionRows();
     }
-    if (c.turn === "agent" && c.party === "thread") para([["waiting for its reply", { fg: palette.faint }]]);
+    if (c.turn === "agent" && c.party === "thread") {
+      const live = o.wait ?? null;
+      para([["waiting for its reply", { fg: palette.faint }], ...(live ? ([[" · ", { fg: palette.faint }], [liveText(live, now), { fg: toneColor(live) }]] as Seg[]) : [])]);
+    }
   }
 
   // The dispatcher's proposals.
@@ -426,7 +475,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
 
   if (o.looking !== null) {
     blank();
-    para([[`looking… ${Math.round(o.looking / 1000)} s`, { fg: palette.cyan, bold: true }], ["  Esc cancels", { fg: palette.dim }]]);
+    para([[`${spinFrame(now)} looking… ${Math.round(o.looking / 1000)} s`, { fg: palette.cyan, bold: true }], ["  Esc cancels", { fg: palette.dim }]]);
   }
 
   // The input.
@@ -472,7 +521,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   blank();
 
   // What happened, and the keys.
-  if (m.kind === "sending") para([["sending…", { fg: palette.cyan }]]);
+  if (m.kind === "sending") para([[`${spinFrame(now)} sending…`, { fg: palette.cyan }]]);
   else if (m.kind === "failed") {
     para([["✗ " + m.outcome.message, { fg: palette.warm, bold: true }]], 2);
     para([[`Esc back to your text · nothing is resent${o.thread ? " · Tab go to the thread" : ""}`, { fg: palette.dim }]]);
@@ -699,7 +748,14 @@ export function render(v: View, w: number, h: number): Frame {
         break;
       }
       case "other":
+      case "pinned":
         body.push({ text: threadRow(e, v, w), key: e.key });
+        break;
+      case "sent":
+        body.push({ text: sentRow(e, v, w), key: e.key });
+        break;
+      case "heading":
+        body.push({ text: line([[" " + e.text, { fg: palette.dim }]], w), key: null });
         break;
     }
   }

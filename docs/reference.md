@@ -102,12 +102,35 @@ place.
   the question; the options with the agent's pick and its why; each picture's path; and the messages so
   far. Its input grows as the text wraps. A card taller than the screen scrolls inside itself, newest
   part showing.
-- **A card whose turn is the agent's** stays under its thread, dimmer, as "waiting for its reply". When
+- **A card whose turn is the agent's** stays under its thread, dimmer, and shows what the thread is doing
+  with your words: working, with a spinner and how long since they were sent ("working 2m"); not started
+  yet (the words reached it and it has not been seen working); needs input (it is stopped at a prompt of
+  its own); blocked; or thread gone. The open card says the same after "waiting for its reply". When
   the thread ends its turn after your message reached it, with no reply on the card, the card gets a
   note saying so, with the thread's one-line summary, and comes back to you.
+- **Sent**: Enter that sends your words and closes the card (an answer that resolves, or a card you
+  opened to a thread) leaves the thread in the list as a trace: its header with its live state, as
+  above, and one line under it, "you sent" and the first words. It shows even while the thread works
+  (a working thread is otherwise folded), and the working fold does not count it. The trace is the
+  thread's row: Enter goes to it, typing opens a card to it. It ends when a card of that thread becomes
+  your turn (a reply, or a new card), when the thread stops working after having been seen working,
+  when the thread is gone, or after a minute if it was never seen working. A send that fails leaves no
+  trace, and a restart forgets them.
+- **The spinner** (`⠋⠙⠹…`) shows wherever something is in flight: the dispatcher looking, a send, and a
+  thread working on words you sent it.
 - **A thread that waits but filed no card** has a line with its summary ("its last message"). Enter
   goes to it; typing opens a card to it.
 - **You asked**: the cards you opened that are still with the dispatcher.
+- **Pinned**: Ctrl+P on any row that stands for a thread pins it, and again unpins it. A pinned thread
+  that would otherwise be folded away (working, idle or asleep, with no card and not waiting) is listed
+  in a "pinned" block above the folds, one row each with its state, title, model and what it is about,
+  and the folds do not count it. A pinned thread that already shows (it has cards, waits, or has a sent
+  trace) stays where it is with "pinned" on its header. Typing on a pinned thread's row opens a card to
+  it. The view filters pinned threads like the rest. Pins are kept in `pins.json` in the state folder,
+  by the thread's provider and session when Corgi gives them (so a thread that comes back in another
+  pane is still pinned), else by its pane (or headless id). A pin whose thread is not there is kept, and shows again when
+  the thread does; one not seen for 30 days is dropped. A pins file that cannot be read means no pins
+  and a note on the status line.
 - **Folds**, on one line: shipped without you, working, and idle or asleep. Enter on one lists it
   (the list scrolls to show its rows), and again hides it.
 - **Shipped without you**: ships-unless cards. They wait on nobody. Enter on one objects: the card
@@ -136,7 +159,7 @@ In the list:
 | Ctrl+F | change the view: everything, the selected row's workspace, its thread |
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
-| Ctrl+P | change the selected card's priority (your tag sticks; an agent never changes it) |
+| Ctrl+P | on a card: change its priority (your tag sticks; an agent never changes it); on a thread's row: pin or unpin the thread |
 | Ctrl+D | close the selected card; nothing is sent (see below for when it works) |
 | PgUp PgDn | scroll the list |
 | Esc | clear the selection |
@@ -311,6 +334,7 @@ A new thread always names its agent, model and effort; there is no "default" lau
 | `summaries/` | thread summaries |
 | `outbox/` | a new thread's launch file, 0600, removed once read |
 | `launched/` | the agent, model and effort Whistle started each pane on |
+| `pins.json` | the pinned threads, written whole to a temporary name and renamed, 0600 |
 | `pictures/` | Whistle's copies of the pictures you pasted, named by their contents |
 | `empty/` | the empty folder model calls run from |
 

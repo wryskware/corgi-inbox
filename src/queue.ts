@@ -24,6 +24,10 @@ export type Entry =
       workspace: string | null;
       /** A waiting thread with no card: its header says so. */
       noCard: boolean;
+      /** Words you sent it are in flight (a "sent" trace is under it): its header shows its live state. */
+      sent?: { at: number; seen: boolean };
+      /** The thread is pinned. */
+      pinned?: boolean;
     }
   | { t: "card"; key: string; card: Card; group: string; thread: Thread | null; place: string | null }
   | { t: "draft"; key: string; thread: Thread }
@@ -31,6 +35,11 @@ export type Entry =
   | { t: "folds"; items: { key: string; label: string; n: number }[] }
   | { t: "shipped"; key: string; card: Card; thread: Thread | null }
   | { t: "other"; key: string; thread: Thread; about: string }
+  /** The line under a thread you sent words to, until it has finished with them. */
+  | { t: "sent"; key: string; thread: Thread; words: string; at: number; seen: boolean }
+  /** A pinned thread that would otherwise be folded away. */
+  | { t: "pinned"; key: string; thread: Thread; about: string }
+  | { t: "heading"; text: string }
   | { t: "gap" }
   | { t: "empty"; text: string };
 
@@ -50,6 +59,19 @@ export interface QueueInput {
   /** Threads with an unfiled card the owner is writing, by thread key. */
   drafts: string[];
   open: { shipped: boolean; working: boolean; quiet: boolean };
+  /** Sends in flight whose card closed: each shows as a "sent" trace. */
+  traces?: QueueTrace[];
+  /** Whether a thread is pinned. */
+  pinned?: (t: Thread) => boolean;
+}
+
+export interface QueueTrace {
+  /** The thread's key. */
+  thread: string;
+  /** What the trace's line shows of the words. */
+  words: string;
+  at: number;
+  seen: boolean;
 }
 
 export interface Queue {
@@ -106,6 +128,15 @@ export function buildQueue(q: QueueInput): Queue {
   const flat = q.sort === "priority" || q.sort === "kind" || q.sort === "age";
   const shownThreads = new Set<string>();
   const draftsLeft = new Set(q.drafts.filter(k => byKey.has(k) && threadInView(byKey.get(k)!, q.view)));
+  const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
+  const traces = new Map((q.traces ?? []).filter(x => byKey.has(x.thread) && threadInView(byKey.get(x.thread)!, q.view)).map(x => [x.thread, x]));
+  /** Threads whose trace line went under their own group's header. */
+  const traced = new Set<string>();
+  const sentLine = (x: QueueTrace, t: Thread) => {
+    traced.add(t.key);
+    // The trace line is the thread's row: its header above it is not selectable while it shows.
+    push({ t: "sent", key: `thread:${t.key}`, thread: t, words: x.words, at: x.at, seen: x.seen });
+  };
 
   for (const g of ordered) {
     const cards = [...g.cards.filter(waitsOnOwner), ...g.cards.filter(c => !waitsOnOwner(c))];
@@ -113,10 +144,11 @@ export function buildQueue(q: QueueInput): Queue {
       const tk = q.sort === "workspace" ? g.key.slice(g.key.indexOf("/") + 1) : g.key;
       const t = byKey.get(tk) ?? null;
       if (t) shownThreads.add(t.key);
+      const tr = t ? traces.get(t.key) : undefined;
       if (entries.length) push({ t: "gap" });
       push({
         t: "group",
-        key: t ? `thread:${t.key}` : null,
+        key: t && !tr ? `thread:${t.key}` : null,
         group: g.key,
         title: tk === YOU_ASKED ? "You asked" : t?.title || g.label,
         thread: t,
@@ -124,7 +156,10 @@ export function buildQueue(q: QueueInput): Queue {
         cards: cards.length,
         workspace: q.sort === "workspace" ? (g.workspace?.name ?? "no workspace") : null,
         noCard: false,
+        ...(tr ? { sent: { at: tr.at, seen: tr.seen } } : {}),
+        ...(pinned(t) ? { pinned: true } : {}),
       });
+      if (t && tr) sentLine(tr, t);
     }
     for (const c of cards) {
       const t = live(c);
@@ -144,13 +179,21 @@ export function buildQueue(q: QueueInput): Queue {
     if (t) shownThreads.add(t.key);
   }
 
+  // Sent traces with no group of their own come after what waits on the owner; their threads are not listed twice.
+  const lone = [...traces.values()].filter(x => !traced.has(x.thread));
+  const loneDrafts = new Set<string>();
+  for (const x of lone) {
+    shownThreads.add(x.thread);
+    if (draftsLeft.delete(x.thread)) loneDrafts.add(x.thread);
+  }
+
   // Threads that wait on the owner but filed no card, and threads with a card being written.
   const viewThreads = q.threads.filter(t => threadInView(t, q.view));
   const noCard = waitingThreads(viewThreads, q.since).filter(t => !shownThreads.has(t.key));
   for (const t of noCard) {
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
-    push({ t: "group", key: null, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true });
+    push({ t: "group", key: null, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
     const s = q.summary(t);
     push({ t: "lastmsg", key: `thread:${t.key}`, thread: t, text: s ? s.needs.line || s.inflight || s.about : "", since: q.since.get(t.key) ?? null });
     if (draftsLeft.has(t.key)) {
@@ -162,16 +205,35 @@ export function buildQueue(q: QueueInput): Queue {
     const t = byKey.get(k)!;
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
-    push({ t: "group", key: `thread:${t.key}`, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: null, noCard: false });
+    push({ t: "group", key: `thread:${t.key}`, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: null, noCard: false, ...(pinned(t) ? { pinned: true } : {}) });
     push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
 
   if (!entries.length) push({ t: "empty", text: q.known || q.cards.length ? "nothing waits on you" : "reading Corgi…" });
 
+  for (const x of lone) {
+    const t = byKey.get(x.thread)!;
+    push({ t: "gap" });
+    push({ t: "group", key: null, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
+    sentLine(x, t);
+    if (loneDrafts.has(t.key)) push({ t: "draft", key: `draft:${t.key}`, thread: t });
+  }
+
   // The folds.
   const shipped = q.cards
     .filter(c => c.ships_unless && c.from !== null && inV(c))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || (a.id < b.id ? 1 : -1));
+  const about = (t: Thread) => q.summary(t)?.about ?? "";
+  // Pinned threads that would be folded away get a block of their own above the folds, which do not count them.
+  const pins = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t) && pinned(t));
+  if (pins.length) {
+    push({ t: "gap" });
+    push({ t: "heading", text: "pinned" });
+    for (const t of pins) {
+      shownThreads.add(t.key);
+      push({ t: "pinned", key: `thread:${t.key}`, thread: t, about: about(t) });
+    }
+  }
   const rest = viewThreads.filter(t => !shownThreads.has(t.key) && !isWaiting(t));
   const working = rest.filter(isActive),
     quiet = rest.filter(t => !isActive(t));
@@ -185,7 +247,6 @@ export function buildQueue(q: QueueInput): Queue {
     entries.push({ t: "folds", items });
     order.push(...items.map(i => i.key));
     if (q.open.shipped && shipped.length) for (const c of shipped) push({ t: "shipped", key: `shipped:${c.id}`, card: c, thread: live(c) });
-    const about = (t: Thread) => q.summary(t)?.about ?? "";
     if (q.open.working) for (const t of working) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
     if (q.open.quiet) for (const t of quiet) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
   }
