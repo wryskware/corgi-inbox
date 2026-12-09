@@ -24,6 +24,13 @@ The queue groups cards by the thread that asked, most pressing first. The focuse
 sits, in full. Press a digit to pick an option, or type an answer, and Enter sends it and resolves the
 card. The next card opens.
 
+### Reports tell you what you would otherwise miss
+
+Not everything an agent has for you is a question. When work you are waiting on is done or has failed,
+when it stops to wait on a long build, or when it has results worth a look, it files a **report**: a
+card with its text and pictures and no options. Enter on an empty input closes it as seen, and nothing
+is sent; type a few words instead and they go to the thread, as on any card.
+
 ### A card holds a conversation
 
 Alt+Enter sends your words and keeps the card open, and the agent is told to reply on the card. Its
@@ -97,10 +104,10 @@ There is nothing to build and no service to run. The tab is the program.
 
 ## Teach your agents
 
-**Claude Code** threads get native tools from the mod in [`mod/`](mod): `whistle_ask`, `whistle_reply`,
-`whistle_mine` and `whistle_withdraw`. The rules for when to ask and when to reply are in the tools'
-descriptions, so no project needs them in its agent rules, and the mod reminds a thread once if it ends
-a turn without the reply a card asked for.
+**Claude Code** threads get native tools from the mod in [`mod/`](mod): `whistle_ask`, `whistle_report`,
+`whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules for when to ask, report and reply are
+in the tools' descriptions, so no project needs them in its agent rules, and the mod reminds a thread
+once if it ends a turn without the reply a card asked for.
 
 ```sh
 claude plugin marketplace add wryskware/corgi-whistle
@@ -112,9 +119,11 @@ the project's agent rules:
 
 ```
 A question for the user is filed as a card with `whistle ask` (`whistle ask --help` lists the fields),
-not asked in chat. When the user's answer on a card asks for a reply, reply on the card with
-`whistle reply ID "…"`, not in the thread. `whistle withdraw ID` takes a card back once it no longer
-matters.
+not asked in chat. The user reads the inbox, not each thread: when work the user waits on is finished
+or has failed, when you stop to wait on something long, or when there are results worth a look, file
+one `whistle report "…"` (`whistle report --help`), not one per step. When the user's answer on a card
+asks for a reply, reply on the card with `whistle reply ID "…"`, not in the thread.
+`whistle withdraw ID` takes a card back once it no longer matters.
 ```
 
 What an agent runs:
@@ -125,6 +134,8 @@ whistle ask --kind look --question "Which illustration should the empty cart sho
   --option "B: the shop's corgi asleep in a shipping box" \
   --pick B --why "it matches the mascot on the home page" \
   --blocks "the empty-cart page" --picture /work/storefront/mockups/empty-cart-corgi.png
+whistle report "The checkout tests pass again; the fix is on branch cart-fix." \
+  --picture /work/storefront/shots/checkout.png
 ```
 
 Your answer arrives in the agent's thread as an ordinary message that names the card:

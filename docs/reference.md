@@ -28,6 +28,8 @@ whistle ask --kind look --question "Which sky colour should the title screen use
   --option "A: dark blue, reads as night" --option "B: violet dusk, matches the logo" \
   --pick B --why "ties the title to the logo" [--priority low|normal|high] [--blocks "title render"] \
   [--picture /abs/path.png]… [--ships-unless]
+whistle report "TEXT" [--priority low|normal|high] [--picture /abs/path]…
+whistle report --stdin …     # the report's text from standard input
 whistle reply ID "TEXT" [--option "LABEL: line"]… [--pick LABEL --why "…"] [--picture /abs/path]…
 whistle reply ID --stdin …   # the text from standard input
 whistle show ID [--json]     # one card, open or closed, with its messages
@@ -40,7 +42,8 @@ whistle withdraw ID          # the question no longer matters
   - `look`: a taste call: how something looks, sounds or reads;
   - `direction`: what to build, scope, a design choice;
   - `approval`: a go for something that cannot easily be undone;
-  - `chore`: something only the user's hands can do.
+  - `chore`: something only the user's hands can do;
+  - `report`: no question, only something the user should know; filed with `whistle report`, not `ask`.
 - **Options**: at most 9, written `"LABEL: what the user would see or get"`, with distinct labels. Every
   kind but a chore needs them. Options need `--pick` (one of the labels) and `--why` (one line).
 - **Priority**: `low` or `normal` (the default). `high` is refused without `--blocks`. An approval is
@@ -51,6 +54,20 @@ whistle withdraw ID          # the question no longer matters
   is refused on anything but a look and without a pick. It is for a look call that one revert undoes,
   that nothing else will be built on before the user looks, and that is not a first impression (title
   screen, logo, store page) or a style other work will copy. Every other question waits.
+- **`report`** files a card of the kind `report`: something the user should know, with no question in
+  it. It prints the card's id, like `ask`. `whistle report --help` says when to file one: work the user
+  waits on is finished or has failed, the thread stops to wait on something long (a build, a training
+  run) and says what it will do when it ends, or there are results worth looking at. One report when it
+  matters, not one per step.
+  - The text is at most 4,000 characters, and line breaks are kept. It is the card's `question` field,
+    whole; the list shows its first line and the open card all of it.
+  - **Priority**: `normal` (the default), `low`, or `high`, which needs no `--blocks`. High is for when
+    the user asked to be told at once, or something the user relies on is broken.
+  - A report takes no `--option`, `--pick`, `--why`, `--blocks`, `--ships-unless`, `--kind` or
+    `--question`: each is refused with a line saying that a question goes through `whistle ask`.
+    `whistle ask --kind report` is refused with a line pointing at `whistle report`.
+  - `reply`, `show`, `mine` and `withdraw` work on a report as on any card. A reply that puts new
+    choices on a report makes it wait on an answer, as a question does.
 - **`reply`** puts the agent's words on a card that this thread filed or was handed, and prints
   `ID turn: owner`, with `(reopened)` after it when the card had been resolved. A reply to a resolved
   card opens it again, with its history; no new card appears.
@@ -80,6 +97,7 @@ changed; a label line and a last line are added around them. The first answer on
 - When you want a reply, the last line is `(Reply on the card, not here: whistle reply ID "…")`.
 - A second or later message on a card, and a card you opened, carry your words alone:
   `[whistle card ID] YOUR WORDS`, then the last line.
+- The first message on a report starts `[whistle card ID] On your report "FIRST LINE": `.
 - An objection to a shipped pick starts
   `[whistle card ID] Objection to what you shipped for "QUESTION" (you went ahead with LABEL): `.
 - A picked option goes as `LABEL: line`, and a note typed after the pick as `LABEL: line — note`.
@@ -116,7 +134,8 @@ place.
 - **The line at the bottom** opens a new card. Typing with no card open goes there.
 - **The status line** shows the last thing that happened (a send, a new card, a reply, an error).
 - **Order** (the default sort, by thread): groups by their best card, cards ranked within each by
-  priority (high, normal, low), then kind (approval, chore, direction, look, none), then the oldest.
+  priority (high, normal, low), then kind (approval, chore, direction, look, report, none), then the
+  oldest.
   After you answer, the next card is the same thread's next one, unless a high card elsewhere outranks
   it; with none left there, the best card of the best group. The other sorts are priority, kind, age and
   workspace.
@@ -161,6 +180,12 @@ In an agent's card:
 | Tab | go to the thread |
 | Esc | back to the list (the draft is kept) |
 
+A report is listed like any card that waits on you, under its thread, and counts in the header. Nothing
+waits on an answer there, so **Enter on an empty input closes it as seen** and sends nothing, and so
+does Ctrl+D. Words typed on it go to the thread as on any card: Enter sends and resolves, Alt+Enter or
+Ctrl+S sends and keeps it open. A digit is typed, since a report has no options; if the thread puts
+choices on it with a reply, it is a question from then on, and the keys above apply.
+
 In a card with the dispatcher (one you opened, or one with proposals on it):
 
 | Key | What it does |
@@ -173,7 +198,7 @@ In a card with the dispatcher (one you opened, or one with proposals on it):
 | Esc | cancel a dispatcher call that is running; else back to the list |
 
 In any card: **Ctrl+D** closes it and sends nothing. It works on a card you opened yourself, a card with
-the dispatcher, a card whose thread is gone, and an agent's card you have already answered. It does not
+the dispatcher, a card whose thread is gone, a report, and an agent's card you have already answered. It does not
 work on a question a live thread still waits on: one you have not answered yet, or one where the thread
 has put new choices to you since your last answer. Answer that one instead; the agent would never hear of
 a silent close. The hints name Ctrl+D only where it works; **Ctrl+P**, **Ctrl+F**, **Ctrl+V** and **Ctrl+R** as in the list; **PgUp PgDn** scroll the
@@ -411,8 +436,8 @@ state, with `WHISTLE_STATE` pointing at the copy and `WHISTLE_READONLY=1`.
 ## The Claude mod
 
 The `whistle` mod for Claude Code ([`mod/`](../mod) in this repository) gives Claude threads native
-tools for cards: `whistle_ask`, `whistle_reply`, `whistle_mine` and `whistle_withdraw`. The rules for
-when to ask and when to reply sit in the tools' descriptions, so no project needs them in its agent
+tools for cards: `whistle_ask`, `whistle_report`, `whistle_reply`, `whistle_mine` and
+`whistle_withdraw`. The rules for when to ask, when to report and when to reply sit in the tools' descriptions, so no project needs them in its agent
 rules. At the end of a turn it checks that a card which asked for a reply got one, and tells the agent
 once if not. Each tool runs this program with the session's own environment, so who is asking is still
 taken from the environment. The command line and the tab work without it. The mod's own

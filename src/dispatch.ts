@@ -162,8 +162,9 @@ What you get, in the user message:
 - <workspaces> W ids, <folders> F ids (project folders), <presets> P ids (an agent, model and effort for a new thread).
 - <threads> T ids: the owner's live agent threads. Each has a title, its folder, its state, a model-written summary
   (about / doing / needs), and its transcript file.
-- <cards> C ids: questions the owner's agents filed, open or resolved, with the owner's answers. A resolved card's
-  thread may be gone.
+- <cards> C ids: questions the owner's agents filed, open or resolved, with the owner's answers, and reports
+  (\`report\`): something an agent told the owner, such as finished or failed work, which asks nothing and waits
+  on no answer. A resolved card's thread may be gone.
 - <this_card>: the conversation this message continues, if any. <message>: what the owner just typed.
 - <pictures>: images the owner pasted, as file paths: those on this card's earlier messages, and those with this
   message. Read one when the words refer to it ("this", "the screenshot", "look at that"). Pictures travel with
@@ -308,20 +309,22 @@ export function dispatchPrompt(card: Card | null, text: string, ctx: DispatchCon
     const t = threadOfCard(c, threads);
     const f = (c as any).from;
     const isOpen = open.includes(c);
+    const said = clamp(
+      lines
+        .slice(1)
+        .filter(l => l.from === "owner")
+        .map(l => l.text)
+        .join(" / "),
+      600,
+    );
+    // A report asks nothing: it reads as a report, and the owner's words on it as replies, not an answer it waits on.
+    const what = c.kind === "report" ? { report: clamp(c.question, 250), owner_replied: said } : { question: clamp(c.question, 250), answer: said };
     L.push(
       `C${i + 1}: ${fenced({
         state: isOpen ? "open" : "resolved",
         when: (isOpen ? c.created : (resolvedAt(c) ?? c.created)).slice(0, 16),
         thread: t ? tid(t) : f ? `gone: ${f.title ?? "untitled"}` : "dispatcher",
-        question: clamp(c.question, 250),
-        answer: clamp(
-          lines
-            .slice(1)
-            .filter(l => l.from === "owner")
-            .map(l => l.text)
-            .join(" / "),
-          600,
-        ),
+        ...what,
       })}`,
     );
   });
@@ -330,6 +333,7 @@ export function dispatchPrompt(card: Card | null, text: string, ctx: DispatchCon
     L.push("<this_card>");
     const t = threadOfCard(card, threads);
     if ((card as any).from) L.push(`thread: ${t ? tid(t) : "gone"}`);
+    if (card.kind === "report") L.push("kind: report (the agent told the owner something; it asks nothing)");
     for (const l of cardLines(card)) L.push(`${l.from}: ${fenced(clamp(l.text, 2000))}`);
     const opts = (card as any).options;
     if (Array.isArray(opts) && opts.length) L.push(`options: ${fenced(opts.map((o: any) => `${o.label}: ${o.line}`))}`);

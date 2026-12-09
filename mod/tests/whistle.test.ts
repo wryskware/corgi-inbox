@@ -58,6 +58,11 @@ function world(on: On, init: Partial<World> = {}) {
       w.cards.set(CARD, asked(CARD, []))
       return done(`${CARD}\n`)
     }
+    if (cmd === 'report') {
+      if (!(e.init?.stdin ?? '').trim()) return done('', 2, 'whistle report: the report is empty\n')
+      w.cards.set(CARD, asked(CARD, []))
+      return done(`${CARD}\n`)
+    }
     if (cmd === 'reply') {
       const shown = w.cards.get(id)
       if (!shown) return done('', 1, `whistle reply: no card ${id}: \`whistle mine\` lists this thread's open cards\n`)
@@ -102,15 +107,21 @@ const reminders = (w: World) =>
   w.prompts.filter(p => (p.origin as { kind?: string; name?: string }).name === 'whistle').map(p => p.text)
 const shows = (w: World) => w.runs.filter(r => r.argv[1] === 'show')
 
-test('the four tools are registered, ask and reply in the prompt from the start, with the rules in them', async ($, on) => {
+test('the five tools are registered, ask, report and reply in the prompt from the start, with the rules in them', async ($, on) => {
   const { w } = world(on)
   await start($)
   const ask = w.tools.whistle_ask?.description ?? ''
   const reply = w.tools.whistle_reply?.description ?? ''
+  const report = w.tools.whistle_report?.description ?? ''
 
-  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_withdraw'])
+  expect(Object.keys(w.tools).sort()).toEqual(['whistle_ask', 'whistle_mine', 'whistle_reply', 'whistle_report', 'whistle_withdraw'])
   expect(w.tools.whistle_ask?.isDeferred).toBe(false)
   expect(w.tools.whistle_reply?.isDeferred).toBe(false)
+  expect(w.tools.whistle_report?.isDeferred).toBe(false)
+  for (const words of ['The user reads the inbox, not each thread', 'finished, or has failed', 'a build, a training run', 'attach pictures', 'not one per step', 'whistle_ask', 'whistle_reply', 'asap']) {
+    expect(report).toContain(words)
+  }
+  expect(ask).toContain('whistle_report')
   // The rule, word for word but for the flag's name.
   expect(ask).toContain(
     'A look call is shipped and filed with ships_unless only when one revert undoes it, nothing else will be built on it before the user looks, and it is not a first impression or a style other work will copy; every other question waits.',
@@ -176,6 +187,28 @@ test('whistle_reply sends the text on standard input, and refuses an id that is 
   const bad = await $.tool.call({ tool: 'mcp__whistle__whistle_reply', id: '--help', text: 'x' })
   expect(bad.deny).toContain('not a card id')
   expect(w.runs).toHaveLength(1)
+})
+
+test('whistle_report sends the text on standard input, with its priority and pictures as flags', async ($, on) => {
+  const { w } = world(on)
+  await start($)
+
+  const text = '-Build 41 finished: every test passes.\nThe renders are attached.'
+  const ran = await $.tool.call({
+    tool: 'mcp__whistle__whistle_report',
+    text,
+    priority: 'high',
+    pictures: ['/work/out/a.png', '/work/out/b.png'],
+  })
+  expect(ran.deny).toBeUndefined()
+  expect(String(ran.result)).toContain(`Filed report ${CARD}`)
+  expect(w.runs[0]?.argv).toEqual([EXE, 'report', '--stdin', '--priority=high', '--picture=/work/out/a.png', '--picture=/work/out/b.png'])
+  expect(w.runs[0]?.stdin).toBe(text)
+  expect(w.runs[0]?.env).toMatchObject(SESSION_ENV)
+
+  const empty = await $.tool.call({ tool: 'mcp__whistle__whistle_report' })
+  expect(empty.deny).toBe('whistle report: the report is empty')
+  expect(w.runs[1]?.argv).toEqual([EXE, 'report', '--stdin'])
 })
 
 test('whistle_mine and whistle_withdraw pass the program through', async ($, on) => {

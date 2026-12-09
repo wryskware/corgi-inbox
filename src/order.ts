@@ -9,7 +9,7 @@ import type { Card } from "./cards";
 
 /** Ranks, best first. Only types are imported from cards.ts, which imports this file. */
 const PRIORITY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
-const KIND_RANK: Record<string, number> = { approval: 0, chore: 1, direction: 2, look: 3 };
+const KIND_RANK: Record<string, number> = { approval: 0, chore: 1, direction: 2, look: 3, report: 4 };
 
 /** The group of cards whose party is the dispatcher. */
 export const YOU_ASKED = "you";
@@ -51,9 +51,9 @@ const created = (c: Card) => {
 };
 const byId = (a: Card, b: Card) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const prio = (c: Card) => PRIORITY_RANK[c.priority] ?? 1;
-const kindRank = (c: Card) => (c.kind ? (KIND_RANK[c.kind] ?? 4) : 4);
+const kindRank = (c: Card) => (c.kind ? (KIND_RANK[c.kind] ?? 5) : 5);
 
-/** Priority (high, normal, low), then kind (approval, chore, direction, look, none), then the oldest, then id. */
+/** Priority (high, normal, low), then kind (approval, chore, direction, look, report, none), then the oldest, then id. */
 export function rankCompare(a: Card, b: Card): number {
   return prio(a) - prio(b) || kindRank(a) - kindRank(b) || created(a) - created(b) || byId(a, b);
 }
