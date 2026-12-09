@@ -12,6 +12,7 @@ import { CardStore, type Asker, type NewCard } from "../src/cards";
 import type { CorgiRunner, RunResult, WatchSummary } from "../src/corgi";
 import { writePins } from "../src/pins";
 import { BUILTIN } from "../src/presets";
+import { cardBrief } from "../src/spawn";
 import { TopicStore } from "../src/topics";
 import type { Summary } from "../src/summaries";
 import { palette, render, width, type Frame } from "../src/tui/render";
@@ -212,11 +213,42 @@ function seedGone(state: string, store: CardStore): string {
   return topic.id;
 }
 
-function tab(columns: number, rows: number, withGone = false) {
+/** Your words about the report that offers a topic (Ctrl+O in it), and the dispatcher's answer: a new topic from
+ * that card, with the brief Whistle writes. Only its own picture seeds it. */
+function seedAbout(_state: string, store: CardStore, ids: Record<string, string>): string {
+  const report = store.get(ids.report)!;
+  const words = "start that as a new topic, and keep the originals untouched";
+  const brief = cardBrief(report, { topic: { title: "Image pipeline" }, session: asker(14), words }, report.offer);
+  return store.file(
+    base({
+      created: ago(1),
+      origin: "owner",
+      party: "dispatcher",
+      question: words,
+      about: report.id,
+      messages: [
+        {
+          at: ago(1),
+          from: "dispatcher",
+          model: "claude-sonnet-5-5",
+          effort: "medium",
+          text: "The three failed photos are their own piece of work, and the report already offers it. I would start it as a topic of its own from this report.",
+          proposals: [
+            { kind: "new_thread", workspace: 1, workspace_name: "storefront", cwd: "/work/storefront", preset: BUILTIN.presets[0], text: brief, verbatim: true, reason: "the report offers it",
+              topic: { title: "Three photos that will not convert", from: { card: report.id }, offer: true } },
+            { kind: "forward", thread: "pane:14", title: "Image pipeline", text: words, verbatim: true, reason: "its own thread could take it" },
+          ],
+        },
+      ],
+    } as Partial<NewCard>),
+  ).id;
+}
+
+function tab(columns: number, rows: number, seedMore?: (state: string, store: CardStore, ids: Record<string, string>) => string) {
   const state = mkdtempSync(join(tmpdir(), "whistle-shots-"));
   const store = new CardStore(state);
   const ids = seed(store);
-  const goneTopic = withGone ? seedGone(state, store) : "";
+  const extra = seedMore ? seedMore(state, store, ids) : "";
   mkdirSync(join(state, "launched"), { recursive: true });
   for (const t of THREADS) writeFileSync(join(state, "launched", `pane-${t.pane}.json`), JSON.stringify({ pane: t.pane, agent: "claude", model: t.on[0], effort: t.on[1], at: ago(600) }));
   // One pinned thread: asleep, with no card, and still one key away.
@@ -284,7 +316,7 @@ function tab(columns: number, rows: number, withGone = false) {
   };
   const frame = (): Frame => render(app.view(), columns, rows);
   const done = () => rmSync(state, { recursive: true, force: true });
-  return { app, ids, ready, keys, until, frame, done, store, goneTopic };
+  return { app, ids, ready, keys, until, frame, done, store, extra };
 }
 
 const CTRL_T = "\x14";
@@ -410,8 +442,8 @@ function used(f: Frame): number {
   return last + 1;
 }
 
-async function shot(name: string, columns: number, rows: number, drive: (t: ReturnType<typeof tab>) => Promise<void>, withGone = false) {
-  const t = tab(columns, rows, withGone);
+async function shot(name: string, columns: number, rows: number, drive: (t: ReturnType<typeof tab>) => Promise<void>, seedMore?: Parameters<typeof tab>[2]) {
+  const t = tab(columns, rows, seedMore);
   try {
     await t.ready();
     await drive(t);
@@ -461,10 +493,14 @@ await shot("new-topic", 112, 46, async t => {
 await shot("continue", 112, 44, async t => {
   // A topic no agent is on: your words in its input, then Enter proposes a new thread on it.
   if (t.app.view().open) await t.keys(ESC);
-  t.app.screen.select("topic:" + t.goneTopic);
+  t.app.screen.select("topic:" + t.extra);
   await t.keys(ENTER, "the sender address is on their list now, go on with the sandbox run", ENTER);
   await t.until(() => !!t.app.view().open?.proposals.length, "");
-}, true);
+}, seedGone);
+await shot("ask-about", 112, 44, async t => {
+  // Ctrl+O in a report, in plain words: your card about it, and the dispatcher's proposals.
+  await openOn(t, t.extra);
+}, seedAbout);
 await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);
   await t.keys(CTRL_R); // the next sort

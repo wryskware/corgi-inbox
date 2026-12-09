@@ -89,6 +89,8 @@ dispatcher's title, after you confirm it.
 
 ![The proposal for the topic a report offered: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
 
+![Asked in plain words with Ctrl+O in a report: your card about it, the dispatcher's answer, and its proposal for a new topic from that report](docs/img/ask-about.png)
+
 ![The command menu above the input](docs/img/commands.png)
 
 ### Pictures go with your words
