@@ -32,7 +32,7 @@ export function readRestartDrafts(dir: string, env = process.env): Drafts | null
   delete env[marker];
   if (!token || !/^[0-9a-f-]{36}$/.test(token)) return null;
   const path = file(dir, token);
-  const saved = JSON.parse(readFileSync(path, "utf8"));
-  unlinkSync(path);
-  return saved;
+  const raw = readFileSync(path, "utf8");
+  unlinkSync(path); // single use, even when the file turns out to be corrupt
+  return JSON.parse(raw);
 }
