@@ -73,6 +73,9 @@ whistle withdraw ID          # the question no longer matters
   card opens it again, with its history; no new card appears.
   - The text is at most 4,000 characters, and line breaks are kept.
   - `--option` gives a new set of choices. A digit in the tab picks from the newest set.
+  - A set is spent once an answer that asked for no reply has reached the thread: a later reply (a
+    report of what was done, say) shows no choices unless it brings its own. A message that asked for a
+    reply, or an answer that did not arrive, leaves the set standing.
   - It is refused on another thread's card, on a withdrawn card, and on a card that is with the
     dispatcher. Each error says what to do instead.
 - **Who asked** is taken from the environment, never typed: `CORGI_PANE`, then Corgi's own list

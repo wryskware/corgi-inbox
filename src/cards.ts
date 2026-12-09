@@ -325,10 +325,15 @@ export function buildReply(input: ReplyInput, exists: (path: string) => boolean 
   return { ok: true, message };
 }
 
-/** The choices a digit picks from: the newest set an agent sent, else the question's. */
+/** The choices a digit picks from: the newest set an agent sent, else the question's. A set is spent
+ * once an answer that asked for no reply has reached the thread after it: what the thread says next
+ * (a report of what it did) is not that question again, so the old choices do not show under it. A
+ * message that asked for a reply (a question back) leaves the set standing, and so does an answer
+ * that did not arrive. */
 export function currentChoices(card: Card): { options: CardOption[]; pick: Card["pick"] } {
   for (let i = card.messages.length - 1; i >= 0; i--) {
     const m = card.messages[i];
+    if (m.from === "owner" && m.reached && !m.wants_reply) return { options: [], pick: null };
     if (m.from === "agent" && m.options?.length) return { options: m.options, pick: m.pick ?? null };
   }
   return { options: card.options, pick: card.pick };

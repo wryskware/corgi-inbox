@@ -350,7 +350,8 @@ function showText(c: Card, where: Where, now: number): string {
     for (const p of m.pictures ?? []) out.push(`  picture: ${p}`);
     if (m.sent_to) out.push(`  sent to ${m.sent_to}${m.reached === false ? " (did not reach it)" : ""}`);
   }
-  if (where === "open" && currentChoices(c).options !== c.options) out.push("", "(a digit picks from the agent's newest set of choices)");
+  const choices = currentChoices(c).options;
+  if (where === "open" && choices.length && choices !== c.options) out.push("", "(a digit picks from the agent's newest set of choices)");
   return out.join("\n") + "\n";
 }
 
