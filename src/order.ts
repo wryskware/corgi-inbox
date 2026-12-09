@@ -1,11 +1,11 @@
 //! Order and views: pure functions over cards, for the screen. Nothing here
 //! reads a file or the clock.
 //!
-//! A card's group is its thread. The key is the one `keyOf` gives; the default,
+//! The queue supplies each card's topic key. Without topics the default,
 //! `groupKey`, works from the card alone (`provider:session` when the asker's
 //! conversation is known, else `pane:N`, `headless:N` or `cwd:PATH`). The screen
-//! may pass its own `keyOf` (say, the live thread's key) to every function.
-import type { Card } from "./cards";
+//! may also use the live thread’s key for a session without a topic file.
+import type { Asker, Card } from "./cards";
 
 /** Ranks, best first. Only types are imported from cards.ts, which imports this file. */
 const PRIORITY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
@@ -39,6 +39,10 @@ export function waitsOnOwner(c: Card): boolean {
 export function groupKey(c: Card): string {
   const f = c.from;
   if (!f || c.party === "dispatcher") return YOU_ASKED;
+  return askerKey(f);
+}
+
+export function askerKey(f: Asker): string {
   if (f.session) return `${f.provider ?? "?"}:${f.session}`;
   if (f.pane !== null && f.pane !== undefined) return `pane:${f.pane}`;
   if (f.headless !== null && f.headless !== undefined) return `headless:${f.headless}`;
@@ -68,7 +72,11 @@ function ageCompare(a: Card, b: Card): number {
 
 function label(c: Card): string {
   if (!c.from || c.party === "dispatcher") return "You asked";
-  return c.from.title?.trim() || (c.from.pane !== null ? `pane ${c.from.pane}` : c.from.headless !== null ? `headless ${c.from.headless}` : c.from.cwd);
+  return askerTitle(c.from);
+}
+
+export function askerTitle(f: Asker): string {
+  return f.title?.trim() || (f.pane !== null ? `pane ${f.pane}` : f.headless !== null ? `headless ${f.headless}` : f.cwd);
 }
 
 /** Cards grouped by `keyOf`, ranked within each group, groups ordered by their best card. */
@@ -88,7 +96,7 @@ function byThread(cards: Card[], keyOf: KeyOf, keyPrefix = ""): Group[] {
 /** The cards as the screen lists them. `thread` (the default) groups by
  * thread; `priority`, `kind` and `age` are one flat list; `workspace` groups
  * by workspace (by name, cards with none last), then by thread. No group is empty. */
-export function groups(cards: Card[], sort: Sort = "thread", keyOf: KeyOf = groupKey): Group[] {
+export function groups(cards: Card[], sort: Sort = "thread", keyOf: KeyOf = groupKey, workspaceOf = (c: Card) => c.from?.workspace ?? null): Group[] {
   if (!cards.length) return [];
   const flat = (cmp: (a: Card, b: Card) => number): Group[] => [{ key: "all", label: "", workspace: null, cards: [...cards].sort(cmp) }];
   switch (sort) {
@@ -101,7 +109,7 @@ export function groups(cards: Card[], sort: Sort = "thread", keyOf: KeyOf = grou
     case "workspace": {
       const ws = new Map<string, { ws: Group["workspace"]; cards: Card[] }>();
       for (const c of cards) {
-        const w = c.from?.workspace ?? null;
+        const w = workspaceOf(c);
         const k = w ? `ws:${w.id}` : "ws:none";
         if (!ws.has(k)) ws.set(k, { ws: w, cards: [] });
         ws.get(k)!.cards.push(c);

@@ -18,6 +18,7 @@
 import { parseArgs } from "node:util";
 import { parseList, type CorgiRunner, type ListSnapshot } from "./corgi";
 import { CardStore, MAX_REPLY, askerPlace, buildCard, buildReply, buildReport, currentChoices, headline, sameAsker, type Asker, type Card, type Where } from "./cards";
+import { TopicStore, topicForCard } from "./topics";
 import { ago } from "./threads";
 
 /** The provider's own session id, for a thread Corgi does not show in a pane. */
@@ -165,7 +166,8 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
       io.err(`whistle ask: ${built.error}\n`);
       return 2;
     }
-    const card = io.store.file(built.card, now());
+    const topic = new TopicStore(io.store.dir).filingId(from, new Date(built.card.created));
+    const card = io.store.file({ ...built.card, topic }, now());
     io.out(card.id + "\n");
     return 0;
   }
@@ -184,7 +186,10 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
       return 1;
     }
     if (json) io.out(JSON.stringify({ status: f.where, card: f.card }, null, 1) + "\n");
-    else io.out(showText(f.card, f.where, now().getTime()));
+    else {
+      const topics = new TopicStore(io.store.dir).all();
+      io.out(showText(f.card, f.where, now().getTime(), topicForCard(f.card, topics).topic?.title));
+    }
     return 0;
   }
   if (cmd === "withdraw") {
@@ -221,7 +226,10 @@ export async function runCardCommand(cmd: string, argv: string[], io: CliIO): Pr
       .sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     if (json) io.out(JSON.stringify(mine, null, 1) + "\n");
     else if (!mine.length) io.out("no open cards\n");
-    else for (const i of mine) io.out(mineLine(i, now().getTime()) + "\n");
+    else {
+      const topics = new TopicStore(io.store.dir).all();
+      for (const i of mine) io.out(mineLine(i, now().getTime(), topicForCard(i, topics).topic?.title) + "\n");
+    }
     return 0;
   }
   throw Error(`not a card command: ${cmd}`);
@@ -265,7 +273,8 @@ async function report(argv: string[], io: CliIO, now: () => Date): Promise<numbe
     io.err(`whistle report: ${built.error}\n`);
     return 2;
   }
-  const card = io.store.file(built.card, now());
+  const topic = new TopicStore(io.store.dir).filingId(from, new Date(built.card.created));
+  const card = io.store.file({ ...built.card, topic }, now());
   io.out(card.id + "\n");
   return 0;
 }
@@ -321,10 +330,10 @@ function turnWords(c: Card): string {
   return c.turn === "owner" ? "the user's turn" : c.turn === "agent" ? "your turn" : "with the dispatcher";
 }
 
-function mineLine(i: Card, now: number): string {
+function mineLine(i: Card, now: number, topic?: string): string {
   const age = ago(now - Date.parse(i.created));
   const shipped = i.ships_unless ? "  (shipped unless the user objects)" : "";
-  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${headline(i)}${shipped}`;
+  return `${i.id}  ${(i.kind ?? "-").padEnd(9)} ${age.padStart(4)}  ${turnWords(i).padEnd(13)} ${headline(i)}${shipped}${topic ? `  · topic: ${topic}` : ""}`;
 }
 
 function indent(s: string, pad: string): string {
@@ -335,11 +344,12 @@ function indent(s: string, pad: string): string {
 }
 
 /** One card as text: what it is, the question (or report) and its choices, then every message. */
-function showText(c: Card, where: Where, now: number): string {
+function showText(c: Card, where: Where, now: number, topic?: string): string {
   const out: string[] = [];
   const state = where === "open" ? `open, ${turnWords(c)}` : where;
   out.push(`${c.id}  ${[c.priority, c.kind].filter(Boolean).join(" · ")}  ${state}`);
   out.push(`from ${askerPlace(c.from)} · ${ago(now - Date.parse(c.created))} ago${c.ships_unless ? " · shipped unless the user objects" : ""}`);
+  if (topic) out.push(`topic: ${topic}`);
   if (c.blocks) out.push(`blocks: ${c.blocks}`);
   out.push("", `${c.origin === "owner" ? "user" : c.kind === "report" ? "report" : "question"}: ${indent(c.question, "  ")}`);
   for (const o of c.options) out.push(`  ${c.pick?.label === o.label ? "*" : " "} ${o.label}${o.line ? `: ${o.line}` : ""}`);

@@ -1,6 +1,9 @@
 // The effect runner, end to end: raw keys in, Corgi calls and card files out.
 // A recording Corgi, the fake model, a real card store in a temporary folder.
 import { afterEach, describe, expect, test } from "bun:test";
+import { TopicStore } from "./topics";
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { App } from "./app";
 import { CardStore, type Card } from "./cards";
 import type { CorgiRunner, RunResult, WatchSummary } from "./corgi";
@@ -151,4 +154,58 @@ describe("the app", () => {
     expect(after.from?.pane).toBe(7);
     expect(after.turn).toBe("agent");
   });
+});
+
+test("a direct card and a forwarded dispatcher card acquire the recipient’s topic", async () => {
+  const h = await harness();
+  await ready(h);
+  const topics = new TopicStore(h.state);
+  expect(existsSync(topics.dir)).toBe(false);
+  h.app.onInput("@Lake\r");
+  h.app.onInput("first delivery\r");
+  await settle();
+  const [direct] = h.store.resolved();
+  expect(direct.topic).toBeDefined();
+  expect(topics.all().map(t => t.id)).toEqual([direct.topic!]);
+  h.app.onInput("who owns the fog?\r");
+  await settle(10);
+  const [pending] = h.store.open();
+  expect(pending.party).toBe("dispatcher");
+  expect(pending.topic).toBeUndefined();
+  h.app.onInput("\r");
+  await settle(10);
+  expect(h.store.get(pending.id)).toMatchObject({ topic: direct.topic, party: "thread", from: { pane: 7 } });
+});
+
+test("a resolved card can determine the lead after a restart, and the tab writes its title only on change", async () => {
+  const h = await harness();
+  const topics = new TopicStore(h.state);
+  const older = file(h.store, { created: "2026-12-01T00:00:00.000Z" });
+  const { id } = topics.ensureFor(older.from!, "Initial");
+  const other = { ...older.from!, pane: 8, session: "s-8" };
+  topics.join(id, other);
+  const newer = file(h.store, { from: other, created: "2026-12-02T00:00:00.000Z" });
+  h.store.say(older.id, "delivered last", { reached: true, resolve: true }, new Date("2026-12-03T00:00:00Z"));
+  await ready(h);
+  expect(h.app.queue().entries.find(e => e.t === "group")).toMatchObject({ title: "Lake", key: "thread:pane:7", cards: 1 });
+  expect(h.app.queue().bestForThread("pane:7")?.id).toBe(newer.id);
+  expect(topics.get(id)?.title).toBe("Lake");
+  const path = join(topics.dir, id + ".json");
+  const before = statSync(path, { bigint: true });
+  h.app.loadCards();
+  h.app.view();
+  expect(statSync(path, { bigint: true }).ctimeNs).toBe(before.ctimeNs);
+  topics.rename(id, "Release blocker");
+  h.app.loadCards();
+  expect(h.app.queue().entries.find(e => e.t === "group")).toMatchObject({ title: "Release blocker" });
+});
+
+test("reading an older state folder keeps its thread rows, selection and files", async () => {
+  const h = await harness();
+  const c = file(h.store);
+  await ready(h);
+  expect(h.app.queue().entries.find(e => e.t === "group")).toMatchObject({ key: "thread:pane:7", group: "pane:7", title: "Lake" });
+  expect(h.app.screen.openKey).toBe(`card:${c.id}`);
+  expect(h.store.get(c.id)).not.toHaveProperty("topic");
+  expect(existsSync(join(h.state, "topics"))).toBe(false);
 });

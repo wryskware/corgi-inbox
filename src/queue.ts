@@ -1,10 +1,11 @@
-//! The queue as the screen lists it: threads are the groups, cards are the
+//! The queue as the screen lists it: topics are the groups, cards are the
 //! lines, then threads that wait with no card, then one line of folds
 //! (shipped without you, working, idle or asleep). A pure function of the
 //! cards, the threads and the owner's view and sort; nothing here reads a
 //! file or the clock.
 import { threadFor, type Card } from "./cards";
-import { groupKey, groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
+import { groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
+import { topicForCard, topicForThread, topicLeads, topicTitle, type Topic } from "./topics";
 import type { Summary } from "./summaries";
 import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 
@@ -49,6 +50,9 @@ export const FOLD_QUIET = "fold:quiet";
 
 export interface QueueInput {
   cards: Card[];
+  topics?: Topic[];
+  /** The tab includes closed cards when choosing among live sessions. */
+  leads?: Map<string, Thread>;
   threads: Thread[];
   /** Whether the threads are known yet (the first `corgi list` has come back). */
   known: boolean;
@@ -88,13 +92,9 @@ export interface Queue {
   keyOf: (c: Card) => string;
 }
 
-/** A card's group: its live thread's key, else its own (`groupKey`). */
-export function keyFor(threads: Thread[]): (c: Card) => string {
-  return c => {
-    if (c.party === "dispatcher" || !c.from) return YOU_ASKED;
-    const t = threadFor(c, threads);
-    return t ? t.key : groupKey(c);
-  };
+/** Persisted topics have stable group keys. Unfiled topics retain the old thread keys. */
+export function keyFor(threads: Thread[], topics: Topic[] = []): (c: Card) => string {
+  return c => topicForCard(c, topics, threads).key;
 }
 
 function threadInView(t: Thread, view: CardView): boolean {
@@ -110,10 +110,23 @@ export function cardPlace(c: Card, t: Thread | null): string {
 }
 
 export function buildQueue(q: QueueInput): Queue {
-  const keyOf = keyFor(q.threads);
+  const topics = q.topics ?? [];
+  const leads = q.leads ?? topicLeads(topics, q.threads, q.cards);
+  const placements = new Map(q.threads.map(t => [t.key, topicForThread(t, topics)]));
+  const cardPlaces = new Map(q.cards.map(c => [c, topicForCard(c, topics, q.threads)]));
+  // nextAfter can ask for the group of a card that has just left the queue.
+  const placeOf = (c: Card) => cardPlaces.get(c) ?? topicForCard(c, topics, q.threads);
+  const keyOf = (c: Card) => placeOf(c).key;
+  const threadTitle = (t: Thread) => {
+    const topic = placements.get(t.key)?.topic;
+    return topic ? topicTitle(topic, leads.get(topic.id)) : t.title || t.key;
+  };
   const byKey = new Map(q.threads.map(t => [t.key, t]));
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
-  const inV = (c: Card) => inView(c, q.view, keyOf);
+  // Ctrl+F still selects a thread. A gone card can also select its topic by group key.
+  const threadKey = keyFor(q.threads);
+  const inV = (c: Card) => !placeOf(c).topic?.closed_at
+    && (inView(c, q.view, threadKey) || ("thread" in q.view && q.view.thread === keyOf(c)));
   const visible = q.cards.filter(c => !c.ships_unless && inV(c));
   const waiting = visible.filter(waitsOnOwner);
   const entries: Entry[] = [];
@@ -125,14 +138,21 @@ export function buildQueue(q: QueueInput): Queue {
   };
 
   // Groups with a card that waits on the owner first, in rank order; then those whose cards all wait on others.
-  const gs = groups(visible, q.sort, keyOf);
+  const gs = groups(visible, q.sort, keyOf, c => {
+    const topic = placeOf(c).topic;
+    return topic && topic.sessions.length > 1
+      ? leads.get(topic.id)?.workspace ?? topic.sessions.at(-1)?.workspace ?? null
+      : c.from?.workspace ?? null;
+  });
   const hasWaiting = (cs: Card[]) => cs.some(waitsOnOwner);
   const ordered = [...gs.filter(g => hasWaiting(g.cards)), ...gs.filter(g => !hasWaiting(g.cards))];
   const flat = q.sort === "priority" || q.sort === "kind" || q.sort === "age";
   const shownThreads = new Set<string>();
-  const draftsLeft = new Set(q.drafts.filter(k => byKey.has(k) && threadInView(byKey.get(k)!, q.view)));
+  const viewThreads = q.threads.filter(t => !placements.get(t.key)?.topic?.closed_at && threadInView(t, q.view));
+  const viewKeys = new Set(viewThreads.map(t => t.key));
+  const draftsLeft = new Set(q.drafts.filter(k => viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
-  const traces = new Map((q.traces ?? []).filter(x => byKey.has(x.thread) && threadInView(byKey.get(x.thread)!, q.view)).map(x => [x.thread, x]));
+  const traces = new Map((q.traces ?? []).filter(x => viewKeys.has(x.thread)).map(x => [x.thread, x]));
   /** Threads whose trace line went under their own group's header. */
   const traced = new Set<string>();
   const sentLine = (x: QueueTrace, t: Thread) => {
@@ -143,9 +163,10 @@ export function buildQueue(q: QueueInput): Queue {
 
   for (const g of ordered) {
     const cards = [...g.cards.filter(waitsOnOwner), ...g.cards.filter(c => !waitsOnOwner(c))];
+    const tk = keyOf(cards[0]);
+    const topic = placeOf(cards[0]).topic;
+    const t = (topic ? leads.get(topic.id) : byKey.get(tk)) ?? null;
     if (!flat) {
-      const tk = q.sort === "workspace" ? g.key.slice(g.key.indexOf("/") + 1) : g.key;
-      const t = byKey.get(tk) ?? null;
       if (t) shownThreads.add(t.key);
       const tr = t ? traces.get(t.key) : undefined;
       if (entries.length) push({ t: "gap" });
@@ -153,7 +174,7 @@ export function buildQueue(q: QueueInput): Queue {
         t: "group",
         key: t && !tr ? `thread:${t.key}` : null,
         group: g.key,
-        title: tk === YOU_ASKED ? "You asked" : t?.title || g.label,
+        title: topic ? topicTitle(topic, t ?? undefined) : tk === YOU_ASKED ? "You asked" : t?.title || g.label,
         thread: t,
         gone: tk !== YOU_ASKED && q.known && !t,
         cards: cards.length,
@@ -167,13 +188,20 @@ export function buildQueue(q: QueueInput): Queue {
     for (const c of cards) {
       const t = live(c);
       groupOf.set(c.id, g.key);
-      push({ t: "card", key: `card:${c.id}`, card: c, group: g.key, thread: t, place: flat ? cardPlace(c, t) : null });
+      let place = null;
+      if (flat) {
+        const topic = placeOf(c).topic;
+        place = topic ? topicTitle(topic, leads.get(topic.id)) : cardPlace(c, t);
+      }
+      push({ t: "card", key: `card:${c.id}`, card: c, group: g.key, thread: t, place });
     }
     if (!flat) {
-      const tk = q.sort === "workspace" ? g.key.slice(g.key.indexOf("/") + 1) : g.key;
-      if (draftsLeft.has(tk)) {
-        draftsLeft.delete(tk);
-        push({ t: "draft", key: `draft:${tk}`, thread: byKey.get(tk)! });
+      const members = topic ? q.threads.filter(th => placements.get(th.key)?.topic === topic) : t ? [t] : [];
+      for (const member of members) {
+        shownThreads.add(member.key);
+        const trace = traces.get(member.key);
+        if (trace && !traced.has(member.key)) sentLine(trace, member);
+        if (draftsLeft.delete(member.key)) push({ t: "draft", key: `draft:${member.key}`, thread: member });
       }
     }
   }
@@ -191,12 +219,11 @@ export function buildQueue(q: QueueInput): Queue {
   }
 
   // Threads that wait on the owner but filed no card, and threads with a card being written.
-  const viewThreads = q.threads.filter(t => threadInView(t, q.view));
   const noCard = waitingThreads(viewThreads, q.since).filter(t => !shownThreads.has(t.key));
   for (const t of noCard) {
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
-    push({ t: "group", key: null, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
     const s = q.summary(t);
     push({ t: "lastmsg", key: `thread:${t.key}`, thread: t, text: s ? s.needs.line || s.inflight || s.about : "", since: q.since.get(t.key) ?? null });
     if (draftsLeft.has(t.key)) {
@@ -208,7 +235,7 @@ export function buildQueue(q: QueueInput): Queue {
     const t = byKey.get(k)!;
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
-    push({ t: "group", key: `thread:${t.key}`, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: null, noCard: false, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: `thread:${t.key}`, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: null, noCard: false, ...(pinned(t) ? { pinned: true } : {}) });
     push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
 
@@ -217,7 +244,7 @@ export function buildQueue(q: QueueInput): Queue {
   for (const x of lone) {
     const t = byKey.get(x.thread)!;
     push({ t: "gap" });
-    push({ t: "group", key: null, group: t.key, title: t.title || t.key, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
     sentLine(x, t);
     if (loneDrafts.has(t.key)) push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
@@ -254,7 +281,8 @@ export function buildQueue(q: QueueInput): Queue {
     if (q.open.quiet) for (const t of quiet) push({ t: "other", key: `thread:${t.key}`, thread: t, about: about(t) });
   }
   function bestForThread(key: string) {
-    const cards = visible.filter(c => keyOf(c) === key).sort(rankCompare);
+    const group = placements.get(key)?.key ?? key;
+    const cards = visible.filter(c => keyOf(c) === group).sort(rankCompare);
     return cards.find(waitsOnOwner) ?? cards[0];
   }
   return { entries, order, waiting, groupOf, keyOf, bestForThread };
