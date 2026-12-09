@@ -265,6 +265,28 @@ terminal as an OSC 52 sequence, which carries it over SSH where the terminal all
 **Going to a thread** runs `corgi focus PANE --viewer ID` for the viewer that is showing this tab. If it
 can't tell which viewer that is, the status line says so; it never guesses.
 
+### Commands in the tab
+
+With no card open, type `/` at the start of the bottom line. ↑ and ↓ highlight a match, Tab completes
+it, and Esc hides the menu. Enter runs the command as typed. With only a partial command name,
+Enter runs the highlighted match. For arguments, use Tab to insert the highlighted value before
+pressing Enter. An unknown command leaves your input in place and shows an error.
+
+Inside a card, slash text stays literal, including agent commands such as `/compact`. On the bottom
+line, `//text` sends `/text` to the dispatcher. Local commands never call a model or send a message.
+
+| Command | What it does |
+| --- | --- |
+| `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
+| `/new [PRESET] WORDS` | Open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
+| `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open. |
+| `/reopen` | Undo the last close in this tab session, including an entire `/seen` batch. An answer that reached a thread stays sent. |
+| `/filter [WORKSPACE\|THREAD]` | Filter by a workspace name or thread title, including spaces. Tab completes names. With no argument, cycle the view as Ctrl+F does. `off` or `all` shows everything. |
+| `/sort [KEY]` | Set the sort to `thread`, `priority`, `kind`, `age` or `workspace`. Tab completes keys. With no argument, cycle as Ctrl+R does. |
+| `/presets` | Create the presets file from the built-ins if it is missing. Open it in `$VISUAL`, falling back to `$EDITOR`, or show the path if neither is set. On return, reload the list. An invalid file shows the reason and uses the built-ins. |
+| `/model [NAME [EFFORT]]` | Show the current dispatcher model and choices, or change it for this session. Use a Claude model ID or a short name (`sonnet`, `opus`, `haiku`, `fable`). Tab completes short names. Omitting effort keeps the current effort. Ctrl+O still uses the escalation model. |
+| `/restart` | Restore the terminal, cancel active dispatcher calls and replace this process with the current program and the same arguments. A send already in flight finishes first. Unsent text, picks and attached pictures carry over. |
+
 ## Pictures
 
 A pasted image becomes a picture on the message you are writing, in any input: the bottom line, an
@@ -396,6 +418,7 @@ A new thread always names its agent, model and effort; there is no "default" lau
 | `launched/` | the agent, model and effort Whistle started each pane on |
 | `pins.json` | the pinned threads, written whole to a temporary name and renamed, 0600 |
 | `pictures/` | Whistle's copies of the pictures you pasted, named by their contents |
+| `restart-<token>.json` | this tab’s unsent drafts during a restart, mode 0600, read once and removed |
 | `empty/` | the empty folder model calls run from |
 
 Each card file is written whole to a temporary name and renamed. Every change first claims the file, so
@@ -462,7 +485,7 @@ Every setting reads `WHISTLE_X` first and the old `CORGI_INBOX_X` name second.
 | `WHISTLE_SUMMARY_MODEL` | `CORGI_INBOX_CARD_MODEL` | the summary model |
 | `WHISTLE_PRESETS` | `CORGI_INBOX_PRESETS` | the presets file |
 
-The dispatcher's models are set in the presets file, not here.
+The presets file sets the dispatcher’s models at startup. The tab’s `/model` command overrides its normal model for the session.
 
 ## Helpers
 

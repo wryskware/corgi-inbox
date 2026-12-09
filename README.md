@@ -54,6 +54,16 @@ searching, writing the answer), how long it has taken, and the model it runs on.
 To skip the dispatcher, start with `@` and a few letters of a thread's title. That opens a card straight
 to that thread, with no model call.
 
+### Commands
+
+With no card open, type `/` to see the commands. Use ↑ and ↓ to choose, Tab to complete, and Enter
+to run. For example, `/new Fable xhigh fix the parser` opens a proposal you can review before
+starting the thread. `/seen` closes reports in your current view, `/reopen` undoes the last close,
+and `/help` lists every command and key. Inside a card, slash text goes through as typed.
+Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
+
+![The command menu above the input](docs/img/commands.png)
+
 ### Pictures go with your words
 
 Press Ctrl+V with a screenshot on the clipboard and it is attached to what you are writing, in any

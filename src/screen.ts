@@ -11,6 +11,7 @@
 //! - The open card changes only on the owner's key or after a send: cards that
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
 import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type Card, type Priority } from "./cards";
+import { completions, parseCommand, type Command, type FilterTarget } from "./commands";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
@@ -68,6 +69,7 @@ export type Effect =
   /** Pin the thread, or unpin it when it is pinned. */
   | { type: "pin"; thread: string }
   | { type: "picture"; path: string }
+  | { type: "command"; command: Command; args: string }
   | { type: "quit" };
 
 /** What the screen needs to know of the world to take a key. */
@@ -83,6 +85,7 @@ export interface World {
   /** Cards whose dispatcher call is running. */
   looking(id: string): boolean;
   presets: PresetFile;
+  filters?(): FilterTarget[];
   /** A paste: the kept copies of the pictures it names, a refusal, or null when it is text. Without it every paste is text. */
   attach?(text: string): { pictures: string[] } | { error: string } | null;
   /** Ctrl+V: the kept copies of the clipboard's pictures, or why nothing was attached. Without it Ctrl+V does nothing. */
@@ -122,6 +125,18 @@ export class Screen {
   bottomPictures: string[] = [];
   /** The highlighted `@` match. */
   match = 0;
+  commandMatch = 0;
+  private dismissed: string | null = null;
+  helpScroll: number | null = null;
+
+  commandMenu(w: World) {
+    const parsed = parseCommand(this.bottom.text);
+    if (this.openKey || !parsed || this.dismissed === this.bottom.text) return null;
+    const rows = completions(parsed, w);
+    this.commandMatch = Math.max(0, Math.min(this.commandMatch, rows.length - 1));
+    return rows;
+  }
+
   view: CardView = { all: true };
   sort: Sort = "thread";
   folds = { shipped: false, working: false, quiet: false };
@@ -132,6 +147,27 @@ export class Screen {
   scroll = 0;
   follow = true;
   private uis = new Map<string, CardUi>();
+
+  /** The editable text, picks and pictures that belong to this tab. */
+  restartDrafts() {
+    const cards = [...this.uis].filter(([, u]) => u.mode.kind !== "sending" && (!u.editor.empty || u.pictures.length || u.pick !== null))
+      .map(([key, u]) => ({ key, text: u.editor.text, pictures: u.pictures, pick: u.pick, choicesSig: u.choicesSig }));
+    return { bottom: this.bottom.text, pictures: this.bottomPictures, cards };
+  }
+
+  restoreDrafts(saved: ReturnType<Screen["restartDrafts"]>) {
+    this.bottom.set(saved.bottom);
+    this.bottomPictures = saved.pictures;
+    for (const d of saved.cards) {
+      if (d.key.startsWith(DRAFT)) this.draftTo(d.key.slice(DRAFT.length));
+      const u = this.ui(d.key);
+      u.editor.set(d.text);
+      u.pictures = d.pictures;
+      u.pick = d.pick;
+      u.choicesSig = d.choicesSig;
+    }
+    this.select(null);
+  }
 
   /** A card's screen state, by row key (`card:ID` or `draft:THREAD`). */
   ui(key: string): CardUi {
@@ -204,6 +240,14 @@ export class Screen {
   // ---- keys ----
 
   key(e: Key, w: World): Effect[] {
+    if (this.helpScroll !== null) {
+      if ("name" in e) {
+        if (e.name === "esc") this.helpScroll = null;
+        else if (e.name === "down" || e.name === "up") this.helpScroll = Math.max(0, this.helpScroll + (e.name === "down" ? 1 : -1));
+        else if (e.name === "pgdn" || e.name === "pgup") this.helpScroll = Math.max(0, this.helpScroll + (e.name === "pgdn" ? 10 : -10));
+      }
+      return [];
+    }
     const k = this.openKey;
     if (k) return this.cardKey(e, k, w);
     return this.listKey(e, w);
@@ -211,6 +255,7 @@ export class Screen {
 
   /** A click: `hit` is what the screen drew at that place. */
   click(hit: string, w: World): Effect[] {
+    if (this.helpScroll !== null) return [];
     if (hit === "head:view") return this.cycleView(w), [];
     if (hit === "head:sort") return this.cycleSort(), [];
     if (hit === "bottom") {
@@ -263,6 +308,10 @@ export class Screen {
   }
 
   wheel(dir: -1 | 1, overCard: boolean) {
+    if (this.helpScroll !== null) {
+      this.helpScroll = Math.max(0, this.helpScroll + dir * 3);
+      return;
+    }
     const k = this.openKey;
     if (k && overCard) {
       const u = this.ui(k);
@@ -288,12 +337,18 @@ export class Screen {
     return c ? w.threadOf(c) : null;
   }
 
+  focusedWorkspace(w: World) {
+    const key = this.selectedKey;
+    const card = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
+    return this.threadOfKey(key, w)?.workspace.id ?? card?.from?.workspace?.id ?? null;
+  }
+
   /** Everything → this workspace → this thread → everything. */
   cycleView(w: World) {
     const key = this.selectedKey;
     const t = this.threadOfKey(key, w);
     const card = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
-    const ws = t?.workspace.id ?? card?.from?.workspace?.id ?? null;
+    const ws = this.focusedWorkspace(w);
     const thread = t?.key ?? (card ? w.queue.keyOf(card) : null);
     if ("all" in this.view) this.view = ws !== null ? { workspace: ws } : thread ? { thread } : { all: true };
     else if ("workspace" in this.view) this.view = thread ? { thread } : { all: true };
@@ -360,12 +415,16 @@ export class Screen {
     // Typing (or pasting) on a thread's line that has no card opens a card to that thread.
     const toThread = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel.slice(THREAD.length) : null;
     if ("text" in e) {
+      this.commandMatch = 0;
+      this.dismissed = null;
       if (toThread) {
-        const key = this.draftTo(toThread);
-        const u = this.ui(key);
-        if (!this.attached(e, u.pictures, w, n => (u.note = n))) u.editor.insert(e.text);
-        this.open(key);
-        return [];
+        const u = this.ui(DRAFT + toThread);
+        const picture = this.attached(e, u.pictures, w, n => (u.note = n));
+        if (picture || !e.text.startsWith("/")) {
+          if (!picture) u.editor.insert(e.text);
+          this.open(this.draftTo(toThread));
+          return [];
+        }
       }
       if (this.attached(e, this.bottomPictures, w, n => (this.note = n))) return [];
       b.insert(e.text);
@@ -373,11 +432,41 @@ export class Screen {
       this.note = "";
       return [];
     }
+    const parsed = parseCommand(b.text);
+    if (parsed) {
+      const menu = this.commandMenu(w);
+      if (menu?.length && (e.name === "up" || e.name === "down")) {
+        this.commandMatch = Math.max(0, Math.min(menu.length - 1, this.commandMatch + (e.name === "up" ? -1 : 1)));
+        return [];
+      }
+      if (e.name === "tab") {
+        this.dismissed = null;
+        const hit = this.commandMenu(w)?.[this.commandMatch];
+        if (hit) b.set(hit.text);
+        this.commandMatch = 0;
+        return [];
+      }
+      if (e.name === "esc") {
+        this.dismissed = b.text;
+        return [];
+      }
+      if (e.name === "enter") {
+        const command = parsed.command ?? (!parsed.hasArgs ? menu?.[this.commandMatch]?.command : undefined);
+        if (!command) this.note = "unknown command · /help lists the commands";
+        else if (!command.args && parsed.args.trim()) this.note = "/" + command.name + " takes no arguments";
+        else return [{ type: "command", command, args: parsed.args }];
+        return [];
+      }
+      if (["backspace", "delete", "ctrl-u", "ctrl-w", "ctrl-c", "newline"].includes(e.name)) {
+        this.commandMatch = 0;
+        this.dismissed = null;
+      }
+    }
     switch (e.name) {
       case "enter":
         if (b.text.trim() || this.bottomPictures.length) {
           if (at) return this.addressed(at, w);
-          const text = b.text.trim() ? b.text : "";
+          const text = b.text.startsWith("//") ? b.text.slice(1) : b.text.trim() ? b.text : "";
           const pictures = this.bottomPictures;
           b.clear();
           this.bottomPictures = [];
