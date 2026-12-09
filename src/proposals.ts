@@ -3,7 +3,7 @@
 //! object, so a restart shows it again; carrying one out looks the target up
 //! fresh. Reads the shape `toStored` (dispatch.ts) writes and the one
 //! `StoredProposal` in cards.ts describes.
-import { ownerPictures, type Card, type Message } from "./cards";
+import { ID_RE, ownerPictures, type Card, type Message } from "./cards";
 import { isAgent, type Preset } from "./presets";
 import { readFrom, type TopicFrom } from "./topics";
 
@@ -11,7 +11,7 @@ import { readFrom, type TopicFrom } from "./topics";
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
 export type Shown =
   | ({ kind: "forward"; thread: string; title: string } & Base)
-  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom; offer?: true } } & Base)
+  | ({ kind: "new_thread"; workspace: { id: number; name: string; cwd: string }; preset: Preset; topic?: { title: string; from: TopicFrom; offer?: true; join?: string; words?: string } } & Base)
   | ({ kind: "reopen"; card: string; question: string } & Base);
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -30,8 +30,12 @@ export function readStored(v: any): Shown | null {
     const w = v.workspace;
     // A new topic's title and link; a link that cannot be read is no link.
     // `offer`: made to take the offer on the card it came from.
+    // `join`: a new thread on that topic, whose sessions are gone; one that is not a plain id is no proposal, so nothing
+    // can start a new topic where a thread on an existing one was meant.
+    if (v.topic && v.topic.join !== undefined && !(typeof v.topic.join === "string" && ID_RE.test(v.topic.join))) return null;
     const topic = v.topic && typeof v.topic.title === "string"
-      ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {}, ...(v.topic.offer === true && { offer: true as const }) } } : {};
+      ? { topic: { title: v.topic.title as string, from: readFrom(v.topic.from) ?? {}, ...(v.topic.offer === true && { offer: true as const }),
+          ...(typeof v.topic.join === "string" && { join: v.topic.join as string }), ...(typeof v.topic.words === "string" && { words: v.topic.words as string }) } } : {};
     if (typeof w === "number") return { kind: "new_thread", workspace: { id: w, name: str(v.workspace_name) || `workspace ${w}`, cwd: str(v.cwd) }, preset, ...topic, ...base };
     if (w && typeof w.id === "number") return { kind: "new_thread", workspace: { id: w.id, name: str(w.name), cwd: str(w.cwd) || str(v.cwd) }, preset, ...topic, ...base };
   }
@@ -53,6 +57,14 @@ export function standingDispatcher(card: Card): Message | null {
 export function activeProposals(card: Card): Shown[] {
   const m = standingDispatcher(card);
   return (m?.proposals ?? []).map(readStored).filter((p): p is Shown => p !== null);
+}
+
+/** The proposals the owner can take on a card whose thread runs (`live`) or not: a new thread on a topic no agent was
+ * on (CONTINUE) no longer stands once the card's own thread runs, since the card was handed to the session that
+ * joined it, and your words go to that session. */
+export function standingProposals(card: Card, live: boolean): Shown[] {
+  const ps = activeProposals(card);
+  return live && ps.length && ps.every(p => p.kind === "new_thread" && p.topic?.join) ? [] : ps;
 }
 
 /** The owner's newest words on a card: the last owner message, else the question of a card the owner opened. */
@@ -83,5 +95,6 @@ export function beforeLastOwner(card: Card): Card | null {
 export function proposalLabel(p: Shown, preset?: Preset): string {
   if (p.kind === "forward") return `Send to ${p.title}`;
   if (p.kind === "reopen") return `Reopen "${p.question || p.card}" and send it there`;
+  if (p.topic?.join) return `Start a thread on ${p.topic.title}`;
   return p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`;
 }

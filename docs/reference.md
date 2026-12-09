@@ -209,6 +209,43 @@ Nothing starts by itself.
   as typed, and `//new …` sends a literal `/new …`. While the input begins with `/new`, the hint says what
   Enter will do.
 
+**A topic no agent is on.** When every session of a topic is gone, the topic stays, and its head says "no agent on
+it". Its input stays too: words kept there while a session was alive are still in it, and typing on the topic's line in
+the list (when it has no card there), `@name WORDS` and `/restart` bring words to it as to any topic. Enter there, or
+Alt+Enter or Ctrl+S, proposes a new thread on the topic, with no model call: a new card of yours opens at once with one
+proposal, "Start a thread on TITLE", its preset (← → change it), the folder and the brief. Enter starts it, once, and you
+are back on the topic; Esc goes back to the topic and leaves the proposal under "You asked". Your words stay in the
+topic's input until the thread starts, and leave it then: they are in its brief. With the input empty, Enter acts on the
+selected line as in any topic, and with no line selected it proposes a thread with no words of yours.
+
+- **Where it starts**: in the folder and workspace of the topic's last session (the latest to join that has both), on
+  the preset its entry in the topic file names, else the default preset. When no session of the topic has a folder and a
+  workspace, it says so and starts nothing.
+- **An answer on a card whose session is gone**, in a topic no agent is on: Enter with your answer puts one proposal on
+  that card, "Start a thread on TITLE", with no model call, and empties the input. Ctrl+O there asks the dispatcher, as on
+  any proposal, so your answer can still go to another live session, and typing there talks to the dispatcher. Taking the
+  proposal starts the thread; your answer is kept on the card as sent to the new thread, and the card gets a note and is
+  closed. A card whose session is gone in a topic that another live session is on is not offered a thread: it is handed
+  to that session (below), and your answer goes there. A gone session's card with no topic file gets one first, as `/new`
+  makes one for its source.
+- **The brief** is Whistle's: that you are continuing a topic whose session is gone and that the topic is now the new
+  session's; the topic's title and id, and what it was about when the last session's summary is known; the folder; the
+  sessions before it (provider, session id, when each joined and left); your words (for an answer: that they answer a
+  card, then the card in full); the topic's other open cards, one line each (id, kind, first line); and that `whistle
+  topic` prints the topic with its recent history and your answers, and `whistle show ID` one card.
+- **The new session joins the topic.** The launch file names the topic (`join`), and the new tab adds its pane to that
+  topic's file as a session with no session id yet, on its preset, before it becomes the agent (the session id is added
+  as for a new topic's session). The topic's sessions still on it are marked as having left at that time, and a closed
+  topic is reopened. An entry on another topic with the same pane number is an older session whose pane was reused: it
+  is left as it is. There is still one file for the topic. The agent starts all the same if the file cannot be written;
+  the tab waits at most a moment for the store's lock.
+- **The topic's open cards become the new session's.** Once the tab knows the sessions and its session id, and sees a
+  live session on a topic that has open cards whose own session is not running, it hands those cards to that session, as
+  a card sent on to another thread is: your answers on them reach it, and it may reply on them. Each card is handed once
+  in a run; a card whose session runs is never handed, nor one in a topic no agent is on. A proposal for a new thread left
+  on such a card stands down once it is handed.
+- `/new` in a topic no agent is on starts nothing, and says why: there is no last message to start a new topic from.
+
 **What an agent reads of its topic.** `whistle topic [ID] [--json]` (and the native tool `whistle_topic`,
 with an optional `id`) prints a topic to the agent that runs it: its own topic by default, the one a
 card it filed now would land on (its open topic, else a closed one it is still on); with `ID`, that one.
@@ -272,13 +309,17 @@ place.
   Tab goes to its pane to answer it. While cards wait in the topic, a message too long for the screen
   shows only its end, under a line that says how many lines are above it, so the cards stay in sight.
   PgUp, the wheel or a click on that line shows the message whole.
-- The input names the session your words will reach. With no live session the topic says so and has
-  no input. Opening a topic or leaving it files nothing. Words you leave in the input are kept, and
-  the session's header in the list says "✎ words not sent" until you send or clear them. A session
+- The input names the session your words will reach. With no live session the topic says so, and Enter
+  in its input proposes a new thread on the topic (see [Topics](#topics)). Opening a topic or leaving it
+  files nothing. Words you leave in the input are kept, and the session's header in the list (the topic's
+  own line when no agent is on it) says "✎ words not sent" until you send or clear them. Words kept for a
+  session that ends stay in its topic's input; only words whose topic has no file and no card, so that no
+  line leads to them, go to the bottom line, and the status line says so. A session
   that would otherwise be folded away (working, idle or asleep) keeps that header in the list while
   its topic holds such words.
 - **Two ways in with words.** Typing on a session's row, or on its topic's line, when that session has
-  no card in the list opens its topic with what you typed in its input, and so does `@name` on the
+  no card in the list opens its topic with what you typed in its input, and so does typing on the line of
+  a topic no agent is on when it has no card in the list, and `@name` on the
   bottom line (see [Keys](#keys)). The cursor is at the end of your words, and words already kept in
   that input stay, yours added after them on a line of their own. Nothing is sent until Enter,
   Alt+Enter or Ctrl+S in the topic.
@@ -346,7 +387,7 @@ In the list:
 | --- | --- |
 | ↑ ↓ | move |
 | Enter | open the selected card, open a topic from its header or any session row, toggle a fold, or object to a shipped pick |
-| typing | starts a new card on the bottom line; on a session's row, or its topic's line, when the session has no card: opens its topic with your words in its input (nothing is sent) |
+| typing | starts a new card on the bottom line; on a session's row, or its topic's line, when the session has no card, and on the line of a topic no agent is on that has no card: opens the topic with your words in its input (nothing is sent) |
 | Tab | go to the selected row's thread |
 | Ctrl+F | change the view: everything, the selected row's workspace, its topic |
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
@@ -366,7 +407,7 @@ On the bottom line:
   type, those with a live session first, then those whose title starts with the letters, then by title;
   ↑ ↓ choose. Enter opens the highlighted topic with your words, and the bottom line's pictures, in its
   input, after any words kept there. Nothing is sent yet, and no model call is made. A topic no agent is
-  on opens too, but it has no input: your words stay on the bottom line, and the status line says why.
+  on opens the same way, and Enter there proposes a new thread on it.
 
 In a topic, the view opens at the bottom with the input in sight.
 
@@ -377,6 +418,7 @@ In a topic, the view opens at the bottom with the input in sight.
 | typing | write to the lead session, with Ctrl+J for a new line |
 | Enter, with words or pictures | send them to the lead session, on a new card of yours, and close it |
 | Alt+Enter or Ctrl+S | send and keep the new card open for a reply |
+| Enter, Alt+Enter or Ctrl+S, no agent on the topic | propose a new thread on the topic, your words in its brief, with no model call (see [Topics](#topics)); with the input empty, Enter still acts on a selected line |
 | Tab | go to the lead session's pane |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from the session's last message (see [Topics](#topics)); nothing is sent |
 | Ctrl+N, input empty | name the topic: the title becomes an input; Enter keeps it, Esc leaves it as it was |
@@ -390,7 +432,7 @@ In an agent's card:
 | --- | --- |
 | a digit | picks that option while the input is empty (Backspace drops the pick) |
 | typing | a free answer, or a note after a picked option |
-| Enter | send and resolve |
+| Enter | send and resolve. Its thread gone: in a topic no agent is on, propose a new thread on the topic with your answer on this card (no model call; Ctrl+O there asks the dispatcher); else ask the dispatcher where it goes |
 | Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
 | Ctrl+J | a new line |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new`. On a card that offers a new topic not taken yet, it takes the offer |
@@ -464,7 +506,7 @@ line, `//text` sends `/text` to the dispatcher. Local commands never call a mode
 | `/sort [KEY]` | Set the sort to `topic`, `priority`, `kind`, `age` or `workspace` (`thread`, the older word for `topic`, still works). Tab completes keys. With no argument, cycle as Ctrl+R does. |
 | `/presets` | Create the presets file from the built-ins if it is missing. Open it in `$VISUAL`, falling back to `$EDITOR`, or show the path if neither is set. On return, reload the list. An invalid file shows the reason and uses the built-ins. |
 | `/model [NAME [EFFORT]]` | Show the current dispatcher model and choices, or change it for this session. Use a Claude model ID or a short name (`sonnet`, `opus`, `haiku`, `fable`). Tab completes short names. Omitting effort keeps the current effort. Ctrl+O still uses the escalation model. |
-| `/restart` | Restore the terminal, cancel active dispatcher calls and replace this process with the current program and the same arguments. A send already in flight finishes first. Unsent text, picks and attached pictures carry over: words kept in a topic's input come back there, and an unsent card to a thread saved by an older tab comes back as words in that session's topic. Words for a session that is gone come back on the bottom line, and the status line says so. |
+| `/restart` | Restore the terminal, cancel active dispatcher calls and replace this process with the current program and the same arguments. A send already in flight finishes first. Unsent text, picks and attached pictures carry over: words kept in a topic's input come back there, and an unsent card to a thread saved by an older tab comes back as words in that session's topic. Words for a session that is gone stay in its topic's input; only words whose topic has no file and no card come back on the bottom line, and the status line says so. |
 
 ## Pictures
 
@@ -529,8 +571,10 @@ writing the answer), how long it has taken, and the model it runs on; Esc cancel
 - **The model**: `claude-sonnet-5-5` at medium effort, named on its message. **Ctrl+O** asks the same
   words again on the escalation model, `claude-opus-5-5` at medium. Both come from the presets file.
   A call times out after 150 s; a failed or cancelled call leaves a note, and Enter asks again.
-- **A thread that is gone**: Enter on its card asks the dispatcher where your answer should go, and you
-  pick a proposal as above.
+- **A thread that is gone**: when another live session is on its card's topic, Enter on the card asks the
+  dispatcher where your answer should go, and you pick a proposal as above. When no agent is on the topic,
+  Enter proposes a new thread on it, with no model call (see [Topics](#topics)); Ctrl+O on that proposal
+  asks the dispatcher.
 
 ## Presets and starting a thread
 
@@ -571,6 +615,9 @@ A new thread always names its agent, model and effort; there is no "default" lau
   - For a new topic from a card or a topic, the launch file also holds the topic's title, where it came
     from, the workspace and folder, and the preset; the new tab makes the topic file in that state folder
     before it becomes the agent.
+  - For a new thread on a topic no agent is on, the topic part also holds `join`, the topic's id: the new
+    tab joins that topic's file instead of making one (see [Topics](#topics)). A `join` that is not a plain
+    id makes no topic at all, and the agent starts all the same.
 
 ## Sending
 
@@ -607,7 +654,8 @@ A new thread always names its agent, model and effort; there is no "default" lau
 
 A topic file holds `id`, `created`, `title`, `title_by` (`auto` or `owner`), `closed_at` and
 `reopened_at` when it was closed, `sessions` (each with the fields of a card's asker, `joined`, `left`
-when it left, and `preset` when Whistle started it), and `from` (`topic` and `card`, plain ids) on a topic
+when it left, and `preset` when Whistle started it; a new thread on a topic no agent was on adds itself
+here, and marks the sessions before it as left), and `from` (`topic` and `card`, plain ids) on a topic
 started from a card or a topic. A `from` that is not two plain ids is ignored, and the topic reads without it.
 
 A card that offers a new topic holds `offer`: `title`, `doc` and `brief` when given, and `started` (`at`, `title`)

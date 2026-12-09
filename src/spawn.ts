@@ -4,19 +4,21 @@
 //! becomes the agent. Text from agents is data here: it is cleaned of control characters and goes into
 //! the prompt file, never through a shell.
 import { basename } from "node:path";
-import { headline, type Asker, type Card, type Message, type Offer } from "./cards";
+import { headline, ID_RE, type Asker, type Card, type Message, type Offer } from "./cards";
 import { isAgent, type Preset } from "./presets";
-import { cleanTitle, readFrom, TopicStore, type Topic, type TopicFrom } from "./topics";
+import { cleanTitle, readFrom, TopicStore, type Topic, type TopicFrom, type TopicSession } from "./topics";
 import { sendable } from "./tui/text";
 import type { Launch } from "./send";
 
-/** What the launch file says of the topic it starts. */
+/** What the launch file says of the topic it starts, or, with `join`, of the topic the new session continues. */
 export interface LaunchTopic {
   title: string;
   from: TopicFrom;
   workspace: { id: number; name: string } | null;
   cwd: string;
   preset?: Preset;
+  /** A topic whose sessions are gone, which the new session joins instead of making a topic (CONTINUE). */
+  join?: string;
 }
 
 /** The longest title a new topic is given; the rest of the words are in the brief. */
@@ -147,6 +149,63 @@ export function topicBrief(s: SpawnSource, message: string | null, about: string
   ].join("\n");
 }
 
+// ---- a topic with no agent on it, continued by a new session (CONTINUE) ----
+
+/** What the brief of a new session on a topic whose sessions are gone is written from. */
+export interface ContinueSource {
+  topic: { title: string; id: string };
+  /** What the topic was about (the last session's summary), when it is known. */
+  about: string | null;
+  /** The folder the new session starts in. */
+  cwd: string;
+  /** The topic's sessions so far, oldest first. */
+  sessions: Pick<TopicSession, "provider" | "session" | "joined" | "left">[];
+  /** Your words, as typed; empty for none. */
+  words: string;
+  /** The card your words answer, when they are an answer. */
+  card?: Card;
+  /** The topic's other open cards. */
+  others: Card[];
+}
+
+/** One open card in a line: its id, its kind and its first line. */
+function openCardLine(c: Card): string {
+  const kind = c.origin === "owner" ? "words the user sent" : c.kind ?? "message";
+  const first = cardFirstLine(c);
+  // Your own words go as typed; an agent's are data.
+  return `- ${c.id} · ${kind} · ${c.origin === "owner" ? first : agentText(first)}`;
+}
+
+/** The brief of a new session on a topic whose sessions are gone, written by Whistle, not by a model. */
+export function continueBrief(s: ContinueSource): string {
+  const lines = [
+    "The user is continuing a topic in Whistle, the user's inbox for agent sessions. The session that worked on it is gone, and the topic is now yours.",
+    "",
+    "The topic:",
+    `- title: "${agentText(s.topic.title)}" (topic ${s.topic.id})`,
+  ];
+  if (s.about?.trim()) lines.push(`- what it was about: ${agentText(s.about.trim())}`);
+  lines.push(`- folder: ${s.cwd}`);
+  if (s.sessions.length) {
+    lines.push("", "The sessions before you, oldest first:");
+    for (const x of s.sessions) {
+      const id = x.session ? `session ${x.session}` : "session id not known";
+      lines.push(`- ${x.provider || "an agent"}, ${id}: joined ${x.joined}, ${x.left ? `left ${x.left}` : "no longer running"}`);
+    }
+  }
+  if (s.card) {
+    lines.push("", "The user's words answer a card that is still open on the topic. The user's answer, as typed:", s.words || "(no words: pictures only)");
+    lines.push("", `The card it answers, in full (card ${s.card.id}):`, "", ...cardText(s.card));
+  } else if (s.words.trim()) lines.push("", "The user's words:", s.words);
+  if (s.others.length) {
+    lines.push("", s.card ? "The topic's other open cards:" : "The topic's open cards:");
+    for (const c of s.others) lines.push(openCardLine(c));
+    lines.push("Whistle hands them to you once it sees this session: the user's answers on them come to you, and you can reply on them with `whistle reply ID \"…\"`.");
+  }
+  lines.push("", "`whistle topic` prints this topic with its recent history and the user's answers, and `whistle show ID` prints one card in full.");
+  return lines.join("\n");
+}
+
 // ---- the launch file's topic, and the topic file made in the new pane ----
 
 const str = (v: unknown) => typeof v === "string";
@@ -163,7 +222,9 @@ export function readLaunchTopic(v: unknown): LaunchTopic | undefined {
   const p = t.preset;
   const preset = p && str(p.name) && isAgent(p.agent) && str(p.model) && str(p.effort)
     ? { name: p.name, agent: p.agent, model: p.model, effort: p.effort } : undefined;
-  return { title: t.title, from, workspace, cwd: t.cwd, ...(preset && { preset }) };
+  // A join that is not a plain id is no join, and no topic: a new topic made in its place would be the same topic twice.
+  if (t.join !== undefined && !(str(t.join) && ID_RE.test(t.join))) return undefined;
+  return { title: t.title, from, workspace, cwd: t.cwd, ...(preset && { preset }), ...(t.join !== undefined && { join: t.join as string }) };
 }
 
 /** In the new pane, before it becomes the agent: the new topic's file, with this pane as its session (the
@@ -173,5 +234,7 @@ export function makeLaunchTopic(state: string, launch: Launch, pane: number, now
   const t = launch.topic;
   if (!t) return null;
   const asker: Asker = { pane, headless: null, provider: launch.agent, session: null, workspace: t.workspace, cwd: t.cwd, title: null };
+  // A topic continued: this pane joins its file, and the sessions before it are marked as having left.
+  if (t.join) return new TopicStore(state).continueOn(t.join, asker, t.preset, now, waitMs);
   return new TopicStore(state).spawn(asker, t.title || basename(t.cwd), t.from, t.preset, now, waitMs);
 }
