@@ -37,6 +37,12 @@ topic gets worked on, and it can end, be replaced or be joined by another withou
   a single long conversation, was turned down: in the first round 22 of 57 questions came from one thread,
   and in one conversation they would interleave, and the count of what is open and what closed today
   would go.
+- **An open topic reads in the order things happened** (2026-12-09, card 20261209-qarkx: "B could be
+  interesting but A is probably the safer choice", with the reason that upward stacking suits inboxes and
+  logs where each item stands alone, "but once the content is a conversation, where each message depends
+  on the one before it, reading order wins and it has to flow the way the text does"). Earlier items
+  folded at the top, then the history, then the cards that wait, the session's last message, and the
+  input at the bottom. The mock-up is `docs/design/mock/topic-a-thread-order.png`.
 - **A standalone version that does not need Corgi is a later ticket** (2026-12-09: "i wonder if we even
   really need corgi or could host a standalone version at some point like as its own harness essentially.
   this would be a later ticket though").
@@ -102,7 +108,7 @@ sessions: [                     oldest first
   Readers take no lock. This is what stops two filings from one session making two topics.
 - Nothing in `topics/` is moved or deleted by any command.
 
-## The screen (a mock-up for the user to react to, not yet agreed)
+## The screen (the open topic is agreed: order A; the list is the planner's)
 
 The list, by topic. A topic's line shows its title, who is on it and what that session is doing.
 
@@ -141,6 +147,59 @@ A topic, opened with Enter on its line. Newest at the bottom, the input under it
 
 Enter on a line of the history opens that card; Tab goes to the session's pane.
 
+### The open topic, in full (package 2, TOPIC-VIEW)
+
+- **What opens it.** Enter or a click on a topic's header line, and on every row that stands for a
+  session and not for a card: a waiting session that filed no card, a "you sent" line, a pinned row, a row
+  of the working and idle folds. A card's own row still opens the card. A session with no topic file opens
+  the same view, with no history yet. This view replaces the new card to a thread that ENTER-OPENS drew.
+- **The head.** The title, bold; to its right the lead session's model and effort and its state, as its
+  row shows them; "2 sessions" and the lead's state when two are live; "no agent on it" when none is.
+  Under it, what the topic is about (the lead's summary), dim.
+- **The history**, oldest first: every closed card of the topic, and each session's joining and leaving
+  from the second session on. A resolved card is one line: a tick, its kind, its question (a report's
+  first line), your answer's first words after "you:", its age. A withdrawn card says so. Only the last
+  five show; the rest are behind one "N earlier" line at the top, which Enter or a click opens.
+  Enter or a click on a history line opens it where it sits, with all its text and its back-and-forth,
+  and again closes it. A closed card is read here, never changed.
+- **The cards that wait**, after the history: one line each, a dot, the kind, the question, then HIGH when
+  it is, whose turn it is ("yours", or the session's live state when it is the agent's) and the age.
+  Enter or a click opens the card, as from the list; Esc from that card comes back to the topic.
+  A shipped pick of the topic is listed there, dim, with what was picked; Enter on it objects, as in its
+  fold.
+- **The session's last message**, as ENTER-OPENS draws it: the label with the age (none while it works),
+  the text with its markdown, "reading" until the first read ends, the plain line when it cannot be read,
+  and the line that says a session is stopped at a prompt of its own and that Tab goes there.
+- **The input**, at the bottom: "write to this topic (goes to NAME)". Enter sends and closes, Alt+Enter or
+  Ctrl+S sends and keeps the new card open with a reply wanted, exactly as a new card to a thread does
+  today, and the card that is filed carries the topic. With no live session there is no input, and a line
+  says no agent is on the topic (starting one comes with CONTINUE).
+- **Keys.** Typing goes to the input. ↑ and ↓ move over the lines when the input is empty; the line first
+  selected is the most pressing card that waits on you, when there is one. Enter with an empty input acts
+  on the selected line. Tab goes to the lead session's pane. Esc goes back to the list and keeps what was
+  typed; with nothing typed it leaves nothing behind. PgUp, PgDn and the wheel scroll; the view opens
+  scrolled to its end, the input in sight.
+- **History is read when the topic opens** and again with the 15-second reload while it is open, never
+  per frame. Cards filed before topics are in a topic's history when who asked is one of its sessions.
+
+### Naming and closing (package 3, TOPIC-CLOSE)
+
+- **Ctrl+N names the topic.** The title becomes an input holding the current title; Enter keeps it, Esc
+  leaves it as it was. A title you typed is yours from then on. Naming a session's topic that has no file
+  yet makes the file.
+- **Ctrl+D closes the topic**, from its header line and from inside it: you are done with it for now.
+  It is refused, with the reason on the status line, while a live session waits on an answer in it.
+  A closed topic's lines leave the list: its header when no card of it is open, its waiting session's
+  line, its "you sent" line, its pinned row, and its rows and counts in the folds. An open card always
+  shows.
+- **A closed topic comes back by itself** when one of its sessions files a card or a report, when you
+  write to it, and when one of its sessions comes to wait on you after the close (its state changed
+  later than `closed_at`). The dispatcher may reopen one too.
+  This is also how a waiting session that filed nothing is dismissed without going to its pane: before
+  ENTER-OPENS, going there marked it read; now Ctrl+D on it closes its topic until it has something new.
+- **Words.** The sort "by thread" is "by topic"; the view "this thread" is "this topic"; `@name` matches
+  topic titles; the bottom line says "send to a topic (@name)".
+
 ## Order of work
 
 Each package is built in its own worktree off the `topics` branch, checked by the parent, tested by an
@@ -149,11 +208,12 @@ independent pass, and merged to main when it stands on its own.
 1. **TOPICS-STORE.** The topic file and its lock; `ask` and `report` give a card its topic; cards
    without one are placed by who asked; the queue groups by topic and a topic's line carries its title.
    `mine` and `show` name the topic. Nothing else on screen changes.
-2. **TOPIC-VIEW.** Enter on a topic's line opens the topic as above; rename and close; the folds hold
-   topics. The mock-up goes to the user first.
-3. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
+2. **TOPIC-VIEW.** Enter on a topic's line opens the topic: its history, the cards that wait, the
+   session's last message and the input, as "The open topic, in full" says.
+3. **TOPIC-CLOSE.** Naming a topic, closing it and its coming back, and the words that say "topic".
+4. **CONTINUE.** A topic with no live session offers a new thread on it; the launch joins the new session
    to the topic and hands it the topic's open cards; `whistle topic` and its native tool.
-4. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
+5. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title, move a card or a session, merge.
 
 Later tickets: two sessions side by side on one topic; a session Whistle runs itself, without Corgi.
@@ -182,3 +242,4 @@ Later tickets: two sessions side by side on one topic; a session Whistle runs it
 ## For the user to decide (one at a time, when the work reaches them)
 
 1. The topic view's look, from the mock-up above, before TOPIC-VIEW is built.
+   **Decided, 2026-12-09: A**, the order things happened (see "Decided by the user").
