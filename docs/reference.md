@@ -156,15 +156,15 @@ nothing, and says so.
   id), your words when there are any, then the source in full. A card gives its kind, priority and time, what
   it blocks, its question or report, its options with the agent's pick, its pictures' paths, and its
   back-and-forth with who said what. A topic gives its lead session's last message, or, when that cannot be
-  read, the topic's title and what it is about. The proposal shows the brief, cut when it is long; it is sent
-  whole, with your pictures' paths after it.
+  read, the topic's title and what it is about. The proposal shows the first rows of the brief, as many as
+  fit the screen (24 at most); it is sent whole, with your pictures' paths after it.
 - **The title** is the first line of your words, else the card's first line, else "from TITLE" for a topic;
   at most 80 characters. It is automatic: the new session's own title takes over when it has one, and Ctrl+N
   makes it yours.
 - **The new topic exists from the start.** The new tab makes its file before it becomes the agent, with its
-  pane as the session (the session id is added when the session files or is written to), the preset, and
-  `from`. The agent starts all the same if the file cannot be made; the tab waits at most a moment for the
-  store's lock.
+  pane as the session (the session id is added when the tab next sees the session in that pane, within 15
+  minutes of the start, or when the session files or is written to), the preset, and `from`. The agent
+  starts all the same if the file cannot be made; the tab waits at most a moment for the store's lock.
 - **The link is stored once**, in the new topic's file. The source's topic file is made first when its
   session has none. The new topic's history opens with "started from TITLE"; the source topic's history has
   "started a topic: TITLE" at the time it started. Enter or a click on either line opens the other topic, and
