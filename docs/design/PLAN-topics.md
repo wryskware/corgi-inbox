@@ -323,6 +323,36 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   last closed cards with the user's answers. `--json` gives the same as data. It writes nothing and takes
   no lock. A session on no topic yet is told so.
 
+### The dispatcher proposes in topics (package 8, DISPATCH-TOPICS)
+
+- **What the dispatcher is shown.** Beside the threads it gets the topics: each with its title, whether
+  it is closed, what it is about, how many cards it has open, and its live sessions (none when no agent is
+  on it). A card names its topic. Titles and summaries are untrusted text, inside the data fence as the
+  rest is.
+- **What it may propose**, each still doing nothing until your key:
+  - **send to a topic**: the words go to the topic's lead session. A send to a live thread, as today, is
+    shown under its topic's title.
+  - **start a thread on a topic** that has no agent on it: package 7's start, with the dispatcher's choice
+    of preset.
+  - **a new topic with a title**: a new thread that starts as a topic of that title (the new pane makes
+    the file, as SPAWN does). The dispatcher gives the title; the folder, workspace and preset as for a new
+    thread today.
+  - **reopen** a card, as today.
+- **Plain words in a card.** Ctrl+O in an agent's card asks the dispatcher with what you typed, and that
+  card as what the words are about; nothing goes to the card's agent and the card is not answered. So
+  "start that as a new topic" on a report gets a proposal for a new topic from that card: the title is the
+  dispatcher's, and the brief is Whistle's own (SPAWN's, the card in full, with your words), not the
+  model's. The proposals show on a card of yours, with Esc back to the card you came from. A card that
+  carries an agent's offer is named to the dispatcher with the offer, and taking a new topic for it marks
+  the offer started, as Ctrl+T does.
+- **Not in this package**: moving a card or a session to another topic, and merging two topics. They need
+  store operations and screens of their own, and are a later ticket.
+- **The rules that stay**: the dispatcher never writes to the topic files or the cards; it reads, and
+  proposes. Everything it is shown from agents and models is data. A proposal that names a topic which is
+  gone, closed since, or has changed its sessions is checked again at your key, and says so if it no longer
+  holds. The fake model in the tests is taught the new kinds; the real prompt is checked once by hand on a
+  made-up state before it reaches main.
+
 ## Order of work
 
 Each package is built in its own worktree off the `topics` branch, checked by the parent, tested by an
@@ -344,9 +374,10 @@ independent pass, and merged to main when it stands on its own.
    on it; the launch joins the new session to the topic, and the topic's open cards become its own.
    `whistle topic` and its native tool are a package of their own, built beside it.
 8. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
-   thread on a topic, a new topic with a title, move a card or a session, merge.
+   thread on a topic, a new topic with a title; Ctrl+O in an agent's card asks it in plain words.
 
-Later tickets: two sessions side by side on one topic; a session Whistle runs itself, without Corgi.
+Later tickets: moving a card or a session to another topic, and merging two topics; two sessions side by
+side on one topic; a session Whistle runs itself, without Corgi.
 
 ## Rules for every worker
 
