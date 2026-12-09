@@ -14,6 +14,7 @@ import { READ_TOOLS, type Activity, type ModelFn, type ModelMeta } from "./model
 import type { Preset, PresetFile } from "./presets";
 import type { Summary } from "./summaries";
 import type { Thread } from "./threads";
+import { sendable } from "./tui/text";
 
 export interface WorkspaceInfo {
   id: number;
@@ -124,7 +125,8 @@ export function settleText(proposed: string, owner: string[]): { text: string; v
   if (!p) return { text: newest, verbatim: true };
   for (let i = owner.length - 1; i >= 0; i--) if (squash(owner[i]) === p) return { text: owner[i], verbatim: true };
   if (owner.length > 1 && squash(owner.join(" ")) === p) return { text: owner.join("\n\n"), verbatim: true };
-  return { text: proposed.trim(), verbatim: false };
+  // The dispatcher's own words: a control character in them would be read as a key by the thread they go to.
+  return { text: sendable(proposed).trim(), verbatim: false };
 }
 
 // ---- the prompt ----

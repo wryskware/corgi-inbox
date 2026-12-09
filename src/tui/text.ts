@@ -8,6 +8,32 @@ export function width(s: string): number {
   return Bun.stringWidth(s.includes("\t") ? s.replaceAll("\t", " ") : s);
 }
 
+// Escape sequences as a terminal reads them: CSI, OSC (to its BEL or ST, or to the end), and the short ones.
+const SEQUENCE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x1b[ -/]*[0-~]?/g;
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
+/** Text for the screen. Cards, titles, summaries and a model's words are written by agents, so nothing in
+ * them may act on the terminal: escape sequences and control characters are taken out, and line breaks
+ * and tabs are drawn as spaces. */
+export function printable(s: string): string {
+  if (!CONTROL.test(s)) return s;
+  return s
+    .replace(SEQUENCE, "")
+    .replace(/[\r\n\t]/g, " ")
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+}
+
+/** A model's words that may be sent on to a thread: the same, with line breaks and tabs kept. A control
+ * character in a message would be read by the thread's program as a key. Words you typed are never
+ * passed through this: they go byte for byte. */
+export function sendable(s: string): string {
+  if (!CONTROL.test(s)) return s;
+  return s
+    .replace(SEQUENCE, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
 /** `s` cut to `w` cells with an ellipsis. Only for one-line summaries in the list. */
 export function truncate(s: string, w: number): string {
   if (w <= 0) return "";

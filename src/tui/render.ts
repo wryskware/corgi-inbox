@@ -12,7 +12,7 @@ import type { CardUi } from "../screen";
 import { liveState, type LiveState } from "../sent";
 import { ago, isWaiting, type Thread } from "../threads";
 import { spinFrame } from "./spinner";
-import { layout, pad, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
+import { layout, pad, printable, truncate, width, wrap, wrapSegs, type Editor, type Rgb, type Seg, type Style } from "./text";
 
 export { width, truncate, pad, wrap };
 export type { Style };
@@ -41,7 +41,7 @@ function line(segs: Seg[], w: number, bg: Rgb = palette.bg): string {
     used = 0;
   for (const [text0, st = {}] of segs) {
     if (used >= w) break;
-    const text = truncate(text0.replace(/[\r\n\t]/g, " "), w - used);
+    const text = truncate(printable(text0), w - used);
     out += bgc(st.bg ?? bg) + fgc(st.fg ?? palette.fg) + (st.bold ? "\x1b[1m" : "\x1b[22m") + text;
     used += width(text);
   }
@@ -145,16 +145,6 @@ export function shortModel(model: string | undefined, effort?: string): string {
   return e ? `${name} ${e}` : name;
 }
 
-/** A tool's input as one safe line: no control characters or escape sequences
- * (it is the model's text, and they would reach the terminal), line breaks as spaces. */
-function oneSafeLine(s: string): string {
-  return s
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b./g, "")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[\x00-\x1f\x7f-\x9f]/g, "")
-    .trim();
-}
-
 const WHAT_CELLS = 48;
 
 /** A path for the open card's line: `~` for the home folder, and a long one keeps its end, where the file's name is. */
@@ -174,7 +164,7 @@ function shownPath(p: string, home: string): string {
 /** What the dispatcher's model is doing, in words for the open card ("looking" before it says). */
 export function activityWords(a: Activity | null | undefined, home = homedir()): string {
   if (!a) return "looking";
-  const what = "what" in a ? oneSafeLine(a.what) : "";
+  const what = "what" in a ? printable(a.what).trim() : "";
   switch (a.kind) {
     case "thinking":
       return "thinking";
