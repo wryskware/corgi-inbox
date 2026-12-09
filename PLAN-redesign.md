@@ -333,6 +333,7 @@ with the claim-then-rename that `closeInto` and `update` use today):
 | `retag(id, priority)` | the owner's tag, `priority_by "owner"` |
 | `withdraw(id)` | as today |
 | `expireShipped()` | as today |
+| `resolved({sinceMs, limit})` | reads resolved cards, newest first, for the dispatcher and the screen |
 
 **What a thread receives.** One function builds every message a card sends, so the label is the same
 everywhere. The owner's words are never changed; the label line and the last line are added around them.
@@ -396,7 +397,8 @@ interface PresetFile {
   (the default), Opus xhigh, Fable high, Fable xhigh, on the newest ids `corgi launcher models claude
   --json` lists. A bad file is reported and the built-in list is used.
 - Codex presets (Sol high, Astra high) join the built-in list only if `corgi agent codex --help` shows
-  how to pass a model and an effort; say in the report what you found.
+  how to pass a model and an effort; say in the report what you found. (Seen on 2026-12-08: it has
+  `-m, --model MODEL` and `-c, --config key=value`. The effort key is not confirmed.)
 - `startNewThread(corgi, workspace, text, preset, options)` opens the tab as today. The outbox file now
   holds the agent, its arguments and the prompt; `launch-new` becomes `corgi agent AGENT FLAGS… PROMPT`.
   For Claude the flags are `--model ID --effort LEVEL`. No thread is ever started without a preset.
