@@ -14,7 +14,7 @@ import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type C
 import { cardCommand, completions, parseCommand, type Command, type FilterTarget } from "./commands";
 import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
-import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
+import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, standingProposals, type Shown } from "./proposals";
 import { FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type Queue } from "./queue";
 import { topicLines, type HistoryLine, type TopicContent, type TopicReading } from "./topic_view";
 import type { Outcome } from "./send";
@@ -81,6 +81,9 @@ export type Effect =
   /** `/new [PRESET] [WORDS]` in a card or an open topic (`source`, its key): propose a new topic from it. Nothing starts yet.
    * `offer`: Ctrl+T, which takes the card's offer or nothing; `plain`: `args` are your words alone, with no preset in them. */
   | { type: "spawn"; source: string; args: string; pictures?: string[]; offer?: true; plain?: true }
+  /** A topic no agent is on (`source`, the topic's key), or an answer on a card whose session is gone in such a topic
+   * (`source`, the card's key): propose a new thread on that topic, with `words` in its brief. No model call; nothing starts yet. */
+  | { type: "continue"; source: string; words: string; pictures?: string[] }
   | { type: "quit" };
 
 /** What the screen needs to know of the world to take a key. */
@@ -207,13 +210,18 @@ export class Screen {
     this.select(null);
   }
 
-  /** Once the sessions are known: words /restart brought back for a topic no agent is on have no input to wait
-   * in, so they go to the bottom line, and the status line says so. */
+  /** Once the sessions are known (and again with each update): words kept in a topic's input stay there, whether an
+   * agent is on it or not, /restart's included. Only words for a topic that has nowhere to be shown (a session that is
+   * gone, with no topic file and no card) go to the bottom line, and the status line says so: no row would lead to them. */
   settleRestored(queue: Queue) {
-    if (!this.restored.size) return;
     let moved = 0;
     for (const [key, u] of [...this.uis]) {
-      if (!this.restored.has(u) || queue.topicAt(key)?.lead) continue;
+      if (!key.startsWith(TOPIC) || u.mode.kind !== "edit") continue;
+      const restored = this.restored.has(u);
+      // An input that is open stays where it is: you are reading it.
+      if (!restored && (this.openKey === key || (u.editor.empty && !u.pictures.length))) continue;
+      const topic = queue.topicAt(key);
+      if (topic && (topic.lead || topic.topic || topic.cards.length)) continue;
       if (!u.editor.empty || u.pictures.length) {
         this.bottom.set(this.bottom.empty ? u.editor.text : joinWords(this.bottom.text, u.editor.text));
         for (const p of u.pictures) if (!this.bottomPictures.includes(p)) this.bottomPictures.push(p);
@@ -590,11 +598,10 @@ export class Screen {
   }
 
   /** Opens the topic of `row` with `text` and `pictures` in its input, after any words kept there, the cursor at their
-   * end. Nothing is sent. False, and nothing opens, when it has no input to take them: no agent is on it, or a send
-   * from it is on its way. */
+   * end. Nothing is sent, whether an agent is on it or not. False, and nothing opens, when a send from it is on its way. */
   private intoTopic(row: string, w: World, text: string, pictures: readonly string[]): boolean {
     const topic = w.queue.topicAt(row);
-    if (!topic?.lead || this.uis.get(this.inputKey(topic, w))?.mode.kind === "sending") return false;
+    if (!topic || this.uis.get(this.inputKey(topic, w))?.mode.kind === "sending") return false;
     this.openTopic(row, w);
     const u = this.ui(this.openKey!);
     addWords(u, text, pictures);
@@ -632,8 +639,10 @@ export class Screen {
     const at = atMatches(b.text, () => w.queue.topicNames());
     const bottomEmpty = b.empty && !this.bottomPictures.length;
     // Typing (or pasting) on a session's row, or its topic's header, when the session has no card opens its topic,
-    // the words in its input.
-    const toTopic = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel : null;
+    // the words in its input; so does typing on the header of a topic no agent is on, when it has no card in the list.
+    const toTopic = !bottomEmpty || !sel ? null
+      : sel.startsWith(THREAD) ? (!this.threadHasCard(sel.slice(THREAD.length), w) ? sel : null)
+      : sel.startsWith(TOPIC) && this.typeOpensTopic(sel, w.queue) ? sel : null;
     if ("text" in e) {
       this.commandMatch = 0;
       this.dismissed = null;
@@ -778,31 +787,27 @@ export class Screen {
     return w.queue.entries.some(x => x.t === "card" && x.thread?.key === tk);
   }
 
-  /** `@name words` on the bottom line: that topic opens with the words and the bottom line's pictures in its input;
-   * nothing is sent yet. A topic no agent is on opens too, and the words stay on the bottom line: it has no input. */
+  /** Whether typing on a topic's header (`topic:…`) opens it: no agent is on it, and no card of it is in the list. */
+  typeOpensTopic(row: string, queue: Queue): boolean {
+    const topic = queue.topicAt(row);
+    return !!topic && !topic.lead && !queue.entries.some(x => x.t === "card" && queue.topicKeyOf(x.card) === topic.key);
+  }
+
+  /** `@name words` on the bottom line: that topic opens with the words and the bottom line's pictures in its input,
+   * whether an agent is on it or not; nothing is sent yet. */
   private addressed(at: NonNullable<ReturnType<typeof atMatches>>, w: World): Effect[] {
     const t = at.topics[Math.min(this.match, at.topics.length - 1)];
     if (!t) {
       this.note = `no topic's title matches "${at.name}"`;
       return [];
     }
-    const words = !!at.rest || this.bottomPictures.length > 0;
     if (this.intoTopic(t.row, w, at.rest, this.bottomPictures)) {
       this.bottomPictures = [];
       this.bottom.clear();
       this.match = 0;
       return [];
     }
-    if (t.lead) {
-      this.note = "a send from that topic is on its way: your words stay here until it is done";
-      return [];
-    }
-    if (!words) {
-      this.bottom.clear();
-      this.match = 0;
-    }
-    this.openTopic(t.row, w);
-    if (words) this.note = "no agent is on this topic, so it has no input: your words stay on the bottom line";
+    this.note = "a send from that topic is on its way: your words stay here until it is done";
     return [];
   }
 
@@ -874,8 +879,9 @@ export class Screen {
         }
         return name === "ctrl-n" ? this.startNaming(key, w, true) : [{ type: "close-topic", topic: topic.key }];
       }
-      if (!topic.lead || (u.editor.empty && !u.pictures.length)) {
-        if (name === "enter") return this.actOnLine(this.reading.selected, key, w);
+      if (u.editor.empty && !u.pictures.length) {
+        // With no agent on the topic and no line selected, Enter proposes a new thread on it, with no words.
+        if (name === "enter" && (topic.lead || this.reading.selected)) return this.actOnLine(this.reading.selected, key, w);
         if (name === "up" || name === "down") {
           const lines = topicLines(w.history ?? [], topic.cards, this.reading.earlier);
           const i = lines.indexOf(this.reading.selected ?? "");
@@ -886,16 +892,15 @@ export class Screen {
           return [];
         }
       }
-      if (!topic.lead) return name === "ctrl-c" ? [{ type: "quit" }] : [];
       if ("text" in e) {
         u.scroll = 0;
         this.reading.showInput = true;
       }
-      return this.topicInput(e, key, u, w, topic.lead.key);
+      return this.topicInput(e, key, u, w, topic.lead?.key ?? null);
     }
     if (!card) return [];
     if (name === "ctrl-t") return this.takeOffer(card, u);
-    const proposals = activeProposals(card);
+    const proposals = standingProposals(card, !!w.threadOf(card));
     const withDispatcher = card.party === "dispatcher" || proposals.length > 0;
     if (withDispatcher) return this.ownerKey(e, card, u, proposals, w);
     return this.agentKey(e, card, u, w);
@@ -960,18 +965,34 @@ export class Screen {
     return null;
   }
 
-  /** The open topic's input: its words go to the lead session `tk`. */
-  private topicInput(e: Key, key: string, u: CardUi, w: World, tk: string): Effect[] {
+  /** The open topic's input: its words go to the lead session `tk`. With no agent on the topic (`tk` null), Enter,
+   * Alt+Enter and Ctrl+S propose a new thread on it, the words in its brief; the words stay in the input until it starts. */
+  private topicInput(e: Key, key: string, u: CardUi, w: World, tk: string | null): Effect[] {
     const c = this.common(e, key, u, null, w);
     if (c) return c;
     if (!("name" in e)) return [];
     if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
       // In an open topic, `/new` proposes a new topic from it, and `//new` sends a literal `/new`.
       const command = cardCommand(u.editor.text);
-      if (command && "name" in command) return this.spawn(key, command.args, u);
+      if (command && "name" in command) {
+        // A new topic starts from the session's last message, and no session is on this one.
+        if (!tk) {
+          u.note = "no agent is on this topic, so /new has no last message to start a new topic from; nothing was started · Enter without /new proposes a new thread on this topic";
+          return [];
+        }
+        return this.spawn(key, command.args, u);
+      }
       const typed = command ? command.literal : u.editor.text;
       // The words go exactly as typed; only an input of nothing but spaces counts as empty.
       const words = typed.trim() ? typed : "";
+      if (!tk) {
+        if (!w.known) {
+          u.note = "the sessions are not known yet; nothing was proposed";
+          return [];
+        }
+        u.note = "";
+        return [{ type: "continue", source: key, words, ...withPics(u.pictures) }];
+      }
       if (!words && !u.pictures.length) {
         u.note = "type what to send";
         return [];
@@ -1029,11 +1050,17 @@ export class Screen {
         }
         const t = w.threadOf(card);
         if (!t) {
-          // The thread is gone: the dispatcher proposes somewhere else to send it. Nothing is sent.
           if (w.looking(card.id)) {
             u.note = "the dispatcher is still looking; Esc cancels";
             return [];
           }
+          // The thread is gone and no agent is on its topic: a new thread on the topic is proposed on this card, with
+          // your answer in its brief. No model call; the input is cleared once the proposal is on the card.
+          if (!w.queue.topicAt(w.queue.topicKeyOf(card))?.lead) {
+            u.note = "";
+            return [{ type: "continue", source: key, words, ...withPics(u.pictures) }];
+          }
+          // Another session is on its topic: the dispatcher proposes where it goes. Nothing is sent.
           const pictures = u.pictures;
           u.editor.clear();
           u.pick = null;
@@ -1105,9 +1132,11 @@ export class Screen {
           u.note = "the dispatcher is still looking; Esc cancels it";
           return [];
         }
-        // A gone thread's answer is not stored: its words and pictures are the proposal's.
+        // A gone thread's answer is not stored: its words and pictures are the proposal's (a new thread on its topic
+        // keeps your words apart from its brief).
         const last = lastOwnerWords(card);
-        const words = last ?? proposals[0]?.text ?? null;
+        const first = proposals[0];
+        const words = last ?? (first?.kind === "new_thread" && first.topic?.join ? first.topic.words ?? "" : first?.text) ?? null;
         const pictures = last !== null ? lastOwnerPictures(card) : (proposals[0]?.pictures ?? []);
         if (!words && !pictures.length) {
           u.note = "nothing to ask again yet";
@@ -1148,7 +1177,7 @@ export class Screen {
   }
 
   private carry(card: Card, u: CardUi, index: number, w: World, confirmed: boolean): Effect[] {
-    const p = activeProposals(card)[index];
+    const p = standingProposals(card, !!w.threadOf(card))[index];
     if (!p) {
       u.mode = { kind: "edit" };
       return [];

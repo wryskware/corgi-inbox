@@ -55,6 +55,11 @@ searching, writing the answer), how long it has taken, and the model it runs on.
 
 ![The dispatcher answering, then proposing a new thread](docs/img/dispatcher.png)
 
+A topic outlives its sessions. When every session on it is gone, it says no agent is on it and keeps its
+input: Enter there, or on your answer to one of its cards, proposes a new thread on the topic, in the
+folder and on the preset of the session before it, briefed by Whistle with no model call. The new thread
+joins the topic, and the topic's open cards become its own.
+
 To skip the dispatcher, start with `@` and a few letters of a topic's title. That opens the topic with your
 words in its input, with no model call, and nothing is sent until Enter there. Typing on a session's row in
 the list does the same for its topic.

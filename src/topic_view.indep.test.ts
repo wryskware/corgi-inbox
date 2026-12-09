@@ -483,7 +483,7 @@ describe("opening and leaving leave no trace", () => {
     expect(topicFiles(h)).toEqual([]);
   });
 
-  test("a topic whose session is gone: its header is a stop for the arrows and opens the topic, which says no agent is on it, has no input, takes no words, and still opens its history and its cards", async () => {
+  test("a topic whose session is gone: its header is a stop for the arrows and opens the topic, which says no agent is on it, keeps an input whose words propose a thread on it with no model call, and still opens its history and its cards", async () => {
     const h = harness({ now: () => T0 });
     const topic = new TopicStore(h.state).ensureFor(h.asker(99), "Old survey", at(300));
     answered(h, 99, 100, "Old resolved question?", "keep the north gauge", { topic: topic.id });
@@ -496,14 +496,23 @@ describe("opening and leaving leave no trace", () => {
     await h.keys(ENTER);
     expect(topicOpen(h)?.key).toBe(`topic:${topic.id}`);
     expect(boxText(h)).toMatch(/no agent/);
-    expect(boxText(h)).not.toContain("> write");
+    expect(boxText(h)).not.toContain("> write to this topic");
 
+    // Words land in its input; Ctrl+S proposes a thread on the topic on one card of yours, with no model call; Esc
+    // comes back to the topic with the words kept, and Ctrl+C clears them.
     const openFiles = readdirSync(join(h.state, "open")).sort();
-    await h.keys("stray words" + CTRL_S + ALT_ENTER);
-    expect(h.app.view().open?.ui.editor.text ?? "").toBe("");
-    expect(boxText(h)).not.toContain("stray words");
-    expect(readdirSync(join(h.state, "open")).sort()).toEqual(openFiles);
+    await h.keys("stray words");
+    expect(h.app.view().open?.ui.editor.text).toBe("stray words");
+    await h.keys(CTRL_S);
+    expect(h.app.view().open?.card?.party).toBe("dispatcher");
+    expect(readdirSync(join(h.state, "open")).filter(f => !openFiles.includes(f))).toHaveLength(1);
+    expect(h.modelCalls).toEqual([]);
     expect(h.corgi.writes()).toEqual([]);
+    await h.keys(ESC);
+    expect(topicOpen(h)?.key).toBe(`topic:${topic.id}`);
+    expect(h.app.view().open?.ui.editor.text).toBe("stray words");
+    await h.keys("\x03");
+    expect(h.app.view().open?.ui.editor.text).toBe("");
 
     for (let i = 0; i < 5 && !(selectedLine(h) ?? "").startsWith("history:"); i++) await h.keys(UP);
     await h.keys(ENTER);

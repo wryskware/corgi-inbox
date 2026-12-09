@@ -141,7 +141,7 @@ test("@name matches topic titles: a named topic by its name, live ones before th
   expect(titles()).toEqual([]);
 });
 
-test("a topic no agent is on opens from @name, and the words stay on the bottom line with a note", async () => {
+test("a topic no agent is on opens from @name with the words in its input, as any topic does", async () => {
   const h = harness({ threads: WAITING });
   const id = new TopicStore(h.state).ensureFor({ ...h.asker(5), title: "Old plan" }, "Old plan").id;
   await h.ready();
@@ -149,12 +149,13 @@ test("a topic no agent is on opens from @name, and the words stay on the bottom 
   await h.keys(ENTER);
   expect(open(h)?.topic?.key).toBe("topic:" + id);
   expect(open(h)?.thread).toBeNull();
-  expect(h.app.screen.bottom.text).toBe("@old plan these words");
-  expect(h.sink.text()).toContain("your words stay on the bottom line");
+  expect(input(h)?.text).toBe("plan these words");
+  expect(h.app.screen.bottom.text).toBe("");
   expect(h.sink.text()).toContain("no agent is on this topic");
   await h.keys(ESC);
-  expect(h.app.screen.bottom.text).toBe("@old plan these words");
+  expect(h.app.screen.keptTopics()).toEqual(["topic:" + id]);
   expect(h.corgi.messages()).toEqual([]);
+  expect(h.modelCalls).toEqual([]);
 
   // With no words, it just opens, and the bottom line is cleared.
   h.app.screen.bottom.clear();

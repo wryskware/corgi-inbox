@@ -96,15 +96,15 @@ describe("an agent's card", () => {
     expect(press(s, world([c], undefined, s), K("enter"))).toEqual([]);
   });
 
-  test("a gone thread: Enter asks the dispatcher where the answer goes, and sends nothing", () => {
+  test("a gone thread in a topic no agent is on: Enter proposes a new thread on the topic, asks no dispatcher, and sends nothing", () => {
     const c = agentCard(t7);
     const s = new Screen();
     s.openCard(c.id);
     const w = world([c], [t8], s);
     const out = press(s, w, "keep it", K("enter"));
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ type: "dispatch", id: c.id, text: "keep it", record: false });
-    expect(out.some(e => e.type === "send")).toBe(false);
+    expect(out[0]).toMatchObject({ type: "continue", source: "card:" + c.id, words: "keep it" });
+    expect(out.some(e => e.type === "send" || e.type === "dispatch")).toBe(false);
   });
 
   test("before the threads are known, nothing is sent", () => {

@@ -382,7 +382,10 @@ describe("a thread that is gone", () => {
     await h.ready();
     await openCard(h, c.id);
     expect(flat(h.sink.text())).toMatch(/gone/i);
+    // No agent is on its topic: Enter proposes a new thread on it with no model call; Ctrl+O there asks the dispatcher.
     await h.keys("violet" + ENTER);
+    expect(h.modelCalls).toHaveLength(0);
+    await h.keys("\x0f");
     await until("the dispatcher call", () => h.modelCalls.length === 1);
     expect(h.corgi.messages()).toHaveLength(0);
     h.modelCalls[0].resolve({ say: "The lake thread can take it.", proposals: [proposal({ target: idFor(h.modelCalls[0].req.prompt, "T", "Lake drawdown"), text: "violet" })] });
@@ -408,7 +411,7 @@ describe("a thread that is gone", () => {
     const c = h.file(9);
     await h.ready();
     await openCard(h, c.id);
-    await h.keys("violet" + ENTER);
+    await h.keys("violet" + ENTER + "\x0f");
     await until("the dispatcher call", () => h.modelCalls.length === 1);
     h.modelCalls[0].resolve({ say: "", proposals: [proposal({ target: idFor(h.modelCalls[0].req.prompt, "T", "Lake drawdown"), text: "violet" })] });
     await until("the answer", () => (h.store.get(c.id)?.messages ?? []).some(m => m.from === "dispatcher"));

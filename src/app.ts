@@ -11,17 +11,17 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, untakenOffer, withPictures, type Asker, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
-import { cleanTitle, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
+import { cleanTitle, topicForCard, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
 import { inView, nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, defaultPreset, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
 import { newThreadArgs, type FilterTarget } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
-import { activeProposals, carriedPictures, type Shown } from "./proposals";
+import { carriedPictures, standingProposals, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
 import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
-import { cardBrief, cardFirstLine, spawnTitle, topicBrief } from "./spawn";
+import { cardBrief, cardFirstLine, continueBrief, spawnTitle, topicBrief } from "./spawn";
 import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
 import { Pins } from "./pins";
 import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
@@ -71,6 +71,8 @@ const SORT_LABEL: Record<string, string> = { thread: "by topic", priority: "prio
 type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
 /** How long after a topic was started from a card the tab still takes the session in its pane for its own. */
 const IDENTIFY_WITHIN_MS = 15 * 60_000;
+/** How long after a thread was started on a topic a second start on it is refused, unless the tab has seen the session. */
+const CONTINUE_GUARD_MS = 120_000;
 /** How many closes /reopen can go back through. */
 const UNDO_DEPTH = 50;
 
@@ -127,6 +129,11 @@ export class App {
   private modelOverride: ModelChoice | null = null;
   /** What /reopen undoes, the last close last. */
   private closes: Closed[] = [];
+  /** Cards handed to their topic's new session in this run (CONTINUE), so none is handed twice. */
+  private handed = new Set<string>();
+  /** Topics a thread was started on a moment ago (CONTINUE), topic id → when: the tab does not see the new session
+   * for some seconds, and a second proposal for the same topic must not start a second thread meanwhile. */
+  private continuing = new Map<string, number>();
   /** Cards whose offer a proposal is starting now, so a second proposal for it cannot start it twice. */
   private offersStarting = new Set<string>();
   /** Whether each thread waited when it was last seen, by thread key: a closed topic comes back when one of its sessions comes to wait. */
@@ -651,6 +658,26 @@ export class App {
         try { this.topics[index] = this.topicStore.setAutoTitle(topic.id, title, 0); } catch {}
       }
     }
+    this.handOver();
+  }
+
+  /** A topic's open cards whose own session is not running become its live lead's (CONTINUE), as a card sent on to
+   * another thread does: your answers on them reach it, and it may reply on them. Only once the sessions are known and
+   * the lead's session id is, only to the lead of the card's own topic, never a card whose session is running, and
+   * each card once in a run. A busy card is tried again with the next reload. */
+  private handOver() {
+    if (!this.list) return;
+    let handed = false;
+    for (const c of this.cards) {
+      if (c.party !== "thread" || !c.from || this.handed.has(c.id) || threadFor(c, this.threads)) continue;
+      const topic = topicForCard(c, this.topics, this.threads).topic;
+      const lead = topic && this.leads.get(topic.id);
+      if (!topic || !lead?.session || topicForThread(lead, this.topics).topic?.id !== topic.id) continue;
+      const r = this.d.cards.handTo(c.id, askerOf(lead), topic.id);
+      if (r.ok || r.why !== "busy") this.handed.add(c.id);
+      if (r.ok) handed = true;
+    }
+    if (handed) this.cards = this.d.cards.open();
   }
 
   /** A closed topic comes back when one of its live sessions comes to wait on you after the close: seen going
@@ -759,12 +786,13 @@ export class App {
         open.model = session?.preset?.name ?? open.model;
         const trace = t && this.traces.get(t.key);
         const waitSince = t && this.since.get(t.key);
-        let state = t ? threadState(t) : "no agent on it";
+        const starting = !t && !!topic.topic && this.startingOn(topic.topic.id);
+        let state = t ? threadState(t) : starting ? "a thread is starting" : "no agent on it";
         if (trace) state = liveState(t, trace.at, trace.seen, now).label;
         else if (state === "waiting" && waitSince != null) state += " " + ago(now - waitSince);
         if (topic.topic?.closed_at) state = "closed · " + state;
         if (s.naming?.key === topic.key) open.naming = s.naming.editor;
-        open.topic = { ...topic, state, history: w.history ?? [], reading: s.reading, stateOf: c => {
+        open.topic = { ...topic, state, ...(starting && { starting }), history: w.history ?? [], reading: s.reading, stateOf: c => {
           const session = w.threadOf(c);
           return this.waitOf(c, session)?.label ?? (session ? threadState(session) : "thread gone");
         } };
@@ -774,6 +802,8 @@ export class App {
           const t = w.threadOf(c);
           const state = c.party === "dispatcher" || !c.from ? "dispatcher" : !this.list ? "unknown" : t ? "live" : "gone";
           open = this.openCard(key, c, t, state, ui, now);
+          // A card whose session is gone, in a topic no agent is on: Enter proposes a new thread on the topic.
+          if (state === "gone") open.noAgent = !q.topicAt(q.topicKeyOf(c))?.lead;
           open.fromTopic = !!s.parentTopic;
           const back = s.focus.kind === "card" ? s.focus.back : undefined;
           if (back) open.back = back.kind === "topic" ? "topic" : "card";
@@ -786,9 +816,14 @@ export class App {
     for (const e of q.entries) if (e.t === "card" && s.hasUi(e.key) && (!s.ui(e.key).editor.empty || s.ui(e.key).pictures.length)) drafted.add(e.key);
     // Words left in a topic's input are marked on its session's header.
     for (const k of s.keptTopics()) {
-      const lead = q.topicAt(k)?.lead;
-      if (lead) drafted.add(`thread:${lead.key}`);
+      const topic = q.topicAt(k);
+      if (topic?.lead) drafted.add(`thread:${topic.lead.key}`);
+      // A topic no agent is on: its own header.
+      else if (topic) drafted.add(topic.key);
     }
+    // Topics a thread was started on a moment ago, by header key: the tab has not seen the new session yet.
+    const starting = new Set<string>();
+    for (const id of [...this.continuing.keys()]) if (this.startingOn(id)) starting.add(TOPIC + id);
     const at = !key ? atMatches(s.bottom.text, () => q.topicNames()) : null;
     if (at && s.match >= at.topics.length) s.match = Math.max(0, at.topics.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
@@ -812,6 +847,7 @@ export class App {
       looking: new Map([...this.looking].map(([id, l]) => [id, l.started])),
       activity: new Map([...this.looking].flatMap(([id, l]) => (l.activity ? [[id, l.activity] as const] : []))),
       drafted,
+      starting,
       modelOf: t => this.modelOf(t),
       viewLabel: this.viewLabel(),
       sortLabel: SORT_LABEL[s.sort] ?? s.sort,
@@ -839,7 +875,7 @@ export class App {
         lastMessage: this.threadMessage?.focus === this.screen.focus ? this.threadMessage.message : null,
       } : {}),
       ui,
-      proposals: card ? activeProposals(card) : [],
+      proposals: card ? standingProposals(card, !!thread) : [],
       presets: this.presets,
       presetFor: (i, p) => this.screen.presetFor(ui, i, p, this.presets),
       looking: l ? now - l.started : null,
@@ -883,7 +919,7 @@ export class App {
       ? "↑ ↓ move"
       : sel.startsWith(CARD)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
-        : sel.startsWith(TOPIC) ? "Enter open the topic · Ctrl+N name it · Ctrl+D close it"
+        : sel.startsWith(TOPIC) ? `Enter open the topic${this.queueCache && s.typeOpensTopic(sel, this.queueCache) ? " · type to write to it" : ""} · Ctrl+N name it · Ctrl+D close it`
         : sel.startsWith("thread:")
           ? `Enter open the topic${this.typeOpens(sel) ? " · type to write to it" : ""} · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))} · Ctrl+N name the topic · Ctrl+D close it`
           : sel.startsWith("fold:")
@@ -1046,6 +1082,8 @@ export class App {
     switch (e.type) {
       case "spawn":
         return this.spawnTopic(e.source, e.args, e.pictures ?? [], { offer: e.offer, plain: e.plain });
+      case "continue":
+        return this.continueTopic(e.source, e.words, e.pictures ?? []);
       case "command": {
         const original = this.screen.bottom.text;
         this.screen.bottom.clear();
@@ -1330,7 +1368,11 @@ export class App {
       const where: WorkspaceInfo = { id: p.workspace.id, name: ws?.name ?? p.workspace.name, cwd: p.workspace.cwd || ws?.cwd || "" };
       if (!where.cwd) return this.finish(key, fail("NoFolder", `workspace ${where.name} is not known now; nothing was started`), null);
       // A new topic from a card or a topic: the new pane makes its file, titled and linked, before it becomes the agent.
-      const topic = p.topic ? { title: p.topic.title, from: p.topic.from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset } : undefined;
+      // A new thread on a topic no agent is on (`join`): the new pane joins that topic's file instead.
+      const join = p.topic?.join;
+      const on = join ? this.queue().topicAt(TOPIC + join)?.lead : null;
+      if (on) return this.finish(key, fail("HasAgent", `${on.title || "a session"} is on that topic now; nothing was started. Ctrl+D closes this proposal`), null);
+      const topic = p.topic ? { title: p.topic.title, from: p.topic.from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset, ...(join && { join }) } : undefined;
       // One offer starts one topic: a proposal made for an offer that has started since (or is starting) starts nothing.
       const offerCard = p.topic?.offer ? p.topic.from.card : undefined;
       if (offerCard) {
@@ -1338,6 +1380,13 @@ export class App {
         if (started || this.offersStarting.has(offerCard))
           return this.finish(key, fail("OfferStarted", `that offer was started already${started ? `, as "${cleanTitle(started.title)}"` : ""}; nothing was started. Ctrl+D closes this proposal`), null);
         this.offersStarting.add(offerCard);
+      }
+      if (join) {
+        if (this.startingOn(join)) {
+          if (offerCard) this.offersStarting.delete(offerCard);
+          return this.finish(key, fail("JustStarted", "a thread was started on that topic a moment ago; nothing was started. Ctrl+D closes this proposal"), null);
+        }
+        this.continuing.set(join, this.now());
       }
       let outcome: Outcome;
       try {
@@ -1349,12 +1398,21 @@ export class App {
       }
       // Wherever the source card is by now; nothing else on it changes. A card an older tab rewrote without its offer has none to mark.
       if (outcome.ok && offerCard && topic) this.d.cards.startOffer(offerCard, topic.title, new Date(this.now()));
+      if (!outcome.ok && join) this.continuing.delete(join);
       if (!outcome.ok) return this.finish(key, outcome, null);
-      const what = topic ? `the new topic "${topic.title}"` : "a new thread";
+      const what = join ? `a new thread on "${topic!.title}"` : topic ? `the new topic "${topic.title}"` : "a new thread";
+      if (join && card.party === "thread") {
+        // Your answer to a gone session's card went to the new thread in its brief: it is kept on the card, as an answer that reached it.
+        const had = ownerPictures(card);
+        this.d.cards.say(id, p.topic?.words ?? "", { reached: true, sentTo: what, pictures: pictures.filter(x => !had.includes(x)) });
+      }
       this.d.cards.note(id, `started ${what} in ${where.name} (${where.cwd}) on ${preset.name}: ${preset.model}, effort ${preset.effort}`);
       this.rememberClose(this.d.cards.resolve(id));
+      if (join) this.clearContinued(join, p.topic?.words ?? "", pictures);
       this.loadCards();
-      return this.finish(key, { ok: true, reply: topic ? `started the topic "${topic.title}" on ${preset.name}` : `started a thread in ${where.name} on ${preset.name}` }, this.nextAfter(null));
+      const reply = join ? `started a thread on "${topic!.title}" on ${preset.name}`
+        : topic ? `started the topic "${topic.title}" on ${preset.name}` : `started a thread in ${where.name} on ${preset.name}`;
+      return this.finish(key, { ok: true, reply }, this.nextAfter(null));
     }
     // reopen: the words go to the resolved card's thread, and the card opens again with them on it.
     const found = this.d.cards.find(p.card);
@@ -1557,6 +1615,111 @@ export class App {
     this.loadCards();
     s.openProposal(card.id, back);
     this.draw();
+  }
+
+  /** CONTINUE: Enter in a topic no agent is on (`source`, its key), or your answer on a card whose session is gone in
+   * such a topic (`source`, the card's key): one proposal to start a new thread on the topic, briefed by Whistle, with
+   * no model call. From the topic it is a new card of yours, opened at once (Esc goes back to the topic, whose input
+   * keeps your words until the thread starts); from a card it is put on that card, whose input is then cleared. It
+   * starts in the folder and workspace of the topic's last session, on that session's preset when the file has one.
+   * Nothing starts before Enter on it, and the topic's file is not changed; a topic that has no file gets one first,
+   * as `/new` makes one for its source. */
+  private continueTopic(source: string, words: string, pictures: string[]) {
+    const s = this.screen;
+    if (s.openKey !== source) return;
+    const u = s.ui(source);
+    const say = (why: string) => {
+      u.note = why + "; nothing was started";
+      this.draw();
+    };
+    if (!this.list) return say("the sessions are not known yet");
+    const now = new Date(this.now());
+    const q = this.queue();
+    let card: Card | null = null;
+    if (source.startsWith(CARD)) {
+      // Read again: it may have been answered, handed on or closed since.
+      card = this.d.cards.get(source.slice(CARD.length));
+      if (!card?.from || card.party !== "thread") return say("that card is no longer one whose session is gone");
+      if (threadFor(card, this.threads)) return say("its session is running again: Enter sends your answer to it");
+    }
+    const content = q.topicAt(card ? q.topicKeyOf(card) : source);
+    if (!content) return say("that topic is no longer listed");
+    if (content.lead) return say(`${content.lead.title || "a session"} is on this topic now: Enter sends your words to it`);
+    // The topic's file: one that has none (a gone session's cards, placed by who asked) gets one first.
+    let topic = content.topic;
+    if (!topic) {
+      const asker = card?.from ?? this.askerOfTopic(content);
+      const id = asker ? this.topicStore.filingId(asker, now) : undefined;
+      topic = (id && this.topicStore.get(id)) || undefined;
+      if (!topic) return say("this topic's file could not be made");
+    }
+    if (this.startingOn(topic.id)) return say("a thread was started on this topic a moment ago, and it shows here once it is running");
+    // The session before it: the latest to join that has a workspace and a folder Whistle knows.
+    const last = topic.sessions.findLast(x => x.workspace && x.cwd);
+    if (!last?.workspace) return say("no session of this topic has a workspace or folder that Whistle knows");
+    const preset = this.presetLike(last.preset);
+    const title = cleanTitle(content.title) || topic.title;
+    const about = last.provider && last.session ? this.d.summaries.get(`${last.provider}:${last.session}`)?.about ?? null : null;
+    const brief = continueBrief({
+      topic: { title, id: topic.id }, about, cwd: last.cwd, sessions: topic.sessions, words, ...(card && { card }),
+      others: content.cards.filter(c => c.id !== card?.id),
+    });
+    const proposal: StoredProposal = { kind: "new_thread", workspace: last.workspace.id, workspace_name: last.workspace.name, cwd: last.cwd,
+      preset, text: brief, verbatim: true, reason: "", topic: { title, from: {}, join: topic.id, words } };
+    if (card) {
+      // On the card itself, as the dispatcher's proposals are; your answer's pictures go with it.
+      const r = this.d.cards.dispatcherSaid(card.id, { text: "", proposals: [{ ...proposal, ...(pictures.length ? { pictures: [...pictures] } : {}) }] }, now);
+      if (!r.ok) return say("that card is no longer open");
+      u.editor.clear();
+      u.pick = null;
+      u.pictures = [];
+      u.proposal = 0;
+      u.presets = new Map();
+      u.note = "";
+      this.loadCards();
+      return this.draw();
+    }
+    const back = s.focus;
+    let filed: Card;
+    try {
+      filed = this.fileOwnerCard(`a new thread on "${title}"` + (words.trim() ? `: ${words}` : ""), pictures,
+        [{ at: now.toISOString(), from: "dispatcher", text: "", proposals: [proposal] }]);
+    } catch (e) {
+      return say(`could not file the proposal: ${(e as Error).message}`);
+    }
+    u.note = "";
+    this.loadCards();
+    s.openProposal(filed.id, back);
+    this.draw();
+  }
+
+  /** Whether a thread was started on this topic a moment ago and the tab has not seen its session yet. Over once a
+   * session is seen on the topic, or after two minutes: a start that never showed must not lock the topic. */
+  private startingOn(topicId: string): boolean {
+    const at = this.continuing.get(topicId);
+    if (at === undefined) return false;
+    if (this.leads.get(topicId) || this.now() - at >= CONTINUE_GUARD_MS) {
+      this.continuing.delete(topicId);
+      return false;
+    }
+    return true;
+  }
+
+  /** The preset a session was started on, as the presets list has it now; the default when none is known. */
+  private presetLike(p?: Preset): Preset {
+    if (!p) return defaultPreset(this.presets);
+    return this.presets.presets.find(x => x.agent === p.agent && x.model === p.model && x.effort === p.effort) ?? p;
+  }
+
+  /** A thread on a topic no agent was on has started: the words you wrote there went in its brief, so the topic's input
+   * is cleared of them, when it still holds just those words. */
+  private clearContinued(topicId: string, words: string, pictures: string[]) {
+    const key = TOPIC + topicId;
+    if (!this.screen.hasUi(key)) return;
+    const u = this.screen.ui(key);
+    if (u.mode.kind !== "edit" || u.editor.text !== words) return;
+    u.editor.clear();
+    u.pictures = u.pictures.filter(x => !pictures.includes(x));
   }
 
   chooseModel(args: string) {

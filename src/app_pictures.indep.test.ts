@@ -464,7 +464,8 @@ describe("the dispatcher sees the pictures; a carried proposal sends them", () =
     await openCard(h, c.id);
     const copy = copyIn(h, "violet sky");
     await h.keys(paste(shot("violet sky")));
-    await h.keys("violet" + ENTER);
+    // No agent is on its topic: Enter proposes a new thread on it; Ctrl+O there asks the dispatcher, the picture going with the answer.
+    await h.keys("violet" + ENTER + "\x0f");
     await until("the dispatcher call", () => h.modelCalls.length === 1);
     expect(h.corgi.messages()).toHaveLength(0);
     const req = h.modelCalls[0].req;

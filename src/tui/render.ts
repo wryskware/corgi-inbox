@@ -62,7 +62,9 @@ export const NAMING_HINT = "Enter keep this name · Esc leave the name as it was
 
 /** The open card, with everything the screen shows on it. */
 export interface OpenCard {
-  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string };
+  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string;
+    /** No agent is on it yet, and a thread was started on it a moment ago. */
+    starting?: boolean };
   /** The open topic's title as you type it (Ctrl+N), drawn in its head. */
   naming?: Editor | null;
   fromTopic?: boolean;
@@ -93,6 +95,8 @@ export interface OpenCard {
   showPlace: boolean;
   /** A card that waits on its thread: the thread's live state since your words reached it. */
   wait?: LiveState | null;
+  /** A card whose thread is gone, in a topic no agent is on: Enter proposes a new thread on the topic. */
+  noAgent?: boolean;
 }
 
 export interface View {
@@ -110,6 +114,8 @@ export interface View {
   activity?: Map<string, Activity>;
   /** Row keys with an unsent draft. */
   drafted: Set<string>;
+  /** Headers of topics a thread was started on a moment ago, which the tab has not seen yet. */
+  starting?: ReadonlySet<string>;
   /** A thread's model and effort, when known. */
   modelOf: (t: Thread) => string | null;
   viewLabel: string;
@@ -296,7 +302,7 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
     if (!live) right.push(threadState(e.thread));
     const m = v.modelOf(e.thread);
     if (m) right.push(m);
-  } else if (e.gone) right.push("thread gone");
+  } else if (e.gone) right.push(e.key !== null && v.starting?.has(e.key) ? "a thread is starting" : "no agent on it");
   if (e.noCard) right.push("filed no card");
   else if (!live || e.cards) right.push(`${e.cards} card${e.cards === 1 ? "" : "s"}`);
   const title = e.workspace ? `${e.workspace} · ${e.title}` : e.title;
@@ -305,7 +311,8 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
     [
       [sel ? "▌" : " ", { fg: palette.magenta, bg }],
       [title, { fg: e.gone ? palette.dim : palette.fg, bold: true, bg }],
-      ...(e.thread && v.drafted.has(`thread:${e.thread.key}`) ? ([["  ✎ words not sent", { fg: palette.warm, bg }]] as Seg[]) : []),
+      // Words kept in the topic's input: on its session's header, or on its own when no agent is on it.
+      ...((e.thread ? v.drafted.has(`thread:${e.thread.key}`) : e.key !== null && v.drafted.has(e.key)) ? ([["  ✎ words not sent", { fg: palette.warm, bg }]] as Seg[]) : []),
     ],
     live
       ? [
@@ -506,7 +513,9 @@ function drawCardText(out: ReturnType<typeof rowWriter>, c: Card, o: OpenCard, i
   if (archived && c.answer && !c.messages.some(m => m.text === c.answer) && !(c.origin === "owner" && c.question === c.answer)) {
     msgs.push({ from: "owner", at: c.answered_at ?? c.created, text: c.answer });
   }
-  for (const m of msgs) lines.push({ m, text: m.text });
+  // Proposals Whistle made itself (`/new`, a new thread on a topic no agent is on) are a dispatcher message with no
+  // words and no model: no model said anything, so it has no line; its proposals are drawn below.
+  for (const m of msgs) if (!(m.from === "dispatcher" && !m.text && !m.model)) lines.push({ m, text: m.text });
   if (lines.length) blank();
   const hasDisp = lines.some(l => l.m.from === "dispatcher");
   const lw = Math.max(0, Math.min(hasDisp ? 12 : 7, inner - 2));
@@ -645,14 +654,11 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
   if (o.topic) {
     const summary = o.summary;
     naming = drawTopic(out, o, o.topic, inner, now);
-    if (!o.thread) {
-      blank();
-      para([["no agent is on this topic", { fg: palette.dim }]]);
-      para([[o.naming ? NAMING_HINT : "↑ ↓ choose · Enter open · Ctrl+N name · Ctrl+D close the topic · Esc back to the list", { fg: palette.dim }]]);
-      return { rows, cursor: naming, message };
-    }
     blank();
-    if (o.lastMessage) {
+    if (!o.thread) {
+      // No session is on it: the input stays, and Enter there proposes a new thread on the topic.
+      para([[o.topic.starting ? "a thread was started on this topic a moment ago: it shows here once it is running" : "no agent is on this topic: its sessions are gone", { fg: palette.dim }]]);
+    } else if (o.lastMessage) {
       // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
       const age = o.thread && o.thread.status !== "working" ? ` · ${ago(now - o.lastMessage.mtimeMs)} ago` : "";
       para([[`its last message${age}`, { fg: palette.cyan }]]);
@@ -699,7 +705,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
       const segs: Seg[] = [[sel ? "▸ " : "  ", { fg: palette.magenta, bold: true }]];
       if (p.kind === "new_thread") {
         const preset = o.presetFor(i, p);
-        segs.push([p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
+        segs.push([p.topic?.join ? `Start a thread on ${printable(p.topic.title)}` : p.topic ? `Start a new topic in ${p.workspace.name}` : `Start a thread in ${p.workspace.name}`, { fg: palette.cyan, bold: sel }]);
         segs.push([`  ‹ ${preset?.name ?? "no preset"} ›`, { fg: palette.magenta, bold: sel }]);
       } else if (p.kind === "forward") segs.push([`Send to ${p.title}`, { fg: palette.fg, bold: sel }]);
       else segs.push([`Reopen "${p.question || p.card}" and send it there`, { fg: palette.fg, bold: sel }]);
@@ -713,7 +719,8 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
       }
       if (p.kind === "new_thread" && p.topic) {
         // What the new session is told, written by Whistle: shown here, cut when long, and sent whole.
-        para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
+        if (p.topic.join) para([[`    it joins the topic in ${p.workspace.name}, whose sessions are gone; the topic's open cards become its own`, { fg: palette.faint }]], 4, `proposal:${i}`);
+        else para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
         para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
         const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
         let shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
@@ -724,7 +731,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
         if (rest) add([[truncate(`      … ${rest} more line${rest === 1 ? "" : "s"}, all of it is sent`, inner), { fg: palette.faint }]], `proposal:${i}`);
         briefDrawn += shown.length + (rest ? 1 : 0);
       }
-      if (sel && (!p.verbatim || c?.party === "thread")) {
+      if (sel && (!p.verbatim || c?.party === "thread") && !(p.kind === "new_thread" && p.topic)) {
         para([["    " + (p.verbatim ? "sends your words: " : "sends the dispatcher's words: "), { fg: palette.faint }], [p.text, { fg: palette.dim }]], 4, `proposal:${i}`);
       }
       const n = sel && c ? carriedPictures(c, p).length : 0;
@@ -762,13 +769,14 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
   ed.width = Math.max(4, inner - pw - 1);
   const recipient = o.topic && o.topic.liveCount > 1 && o.model
     ? `${o.thread?.title || o.thread?.key} · ${o.model}` : o.model || o.thread?.title || o.thread?.key;
-  const placeholder = o.topic ? `write to this topic (goes to ${recipient})` :
+  const placeholder = o.topic ? (o.thread ? `write to this topic (goes to ${recipient})`
+    : o.topic.starting ? "write here; your words can go to the new thread once it shows" : "write here; Enter proposes a new thread on this topic, no model call") :
     o.threadState === "dispatcher" || o.proposals.length
       ? o.proposals.length
         ? "type to talk to the dispatcher, or Enter takes the highlighted proposal"
         : "type to talk to the dispatcher"
       : o.threadState === "gone"
-        ? "type your answer; the dispatcher proposes where it goes"
+        ? o.noAgent ? "type your answer; Enter proposes a new thread on this topic with it" : "type your answer; the dispatcher proposes where it goes"
         : choices.options.length
           ? `1–${choices.options.length} picks · or type an answer`
           : c && seenCloses(c)
@@ -796,7 +804,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
   let hint = hintFor(o, choices.options.length);
   if (o.fromTopic) hint = hint.replace("back to the list", "back to the topic");
   if (o.back) hint = hint.replace("back to the list", `back to the ${o.back}`);
-  if (o.topic && (!ed.empty || u.pictures.length) && !commandHint(o)) hint = `to ${recipient} · ${hint}`;
+  if (o.topic && o.thread && (!ed.empty || u.pictures.length) && !commandHint(o)) hint = `to ${recipient} · ${hint}`;
   para([[hint + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
   return { rows, cursor, message, brief: briefDrawn };
 }
@@ -810,6 +818,10 @@ function commandHint(o: OpenCard): string | null {
   if (!o.topic && (!o.card || o.card.party !== "thread" || o.proposals.length)) return null;
   const command = cardCommand(o.ui.editor.text);
   if (!command) return null;
+  if (o.topic && !o.thread)
+    return "literal" in command
+      ? `Enter proposes a new thread on this topic, with "${truncate(printable(command.literal.split("\n")[0]), 24)}" as your words, the first slash taken off`
+      : "no agent is on this topic, so /new has no last message to start a new topic from · Enter without /new proposes a new thread on this topic";
   if ("literal" in command) return `Enter sends "${truncate(printable(command.literal.split("\n")[0]), 24)}" to the agent, the first slash taken off · it is not Whistle's /new`;
   const { preset } = newThreadArgs(command.args, o.presets);
   if (!o.topic && o.card && o.card.origin === "agent" && untakenOffer(o.card))
@@ -824,6 +836,18 @@ function hintFor(o: OpenCard, options: number): string {
   if (o.topic && o.naming) return NAMING_HINT;
   const command = commandHint(o);
   if (command) return command;
+  if (o.topic && !o.thread && o.topic.starting) {
+    // A thread was started on it and is not seen yet: nothing more is proposed meanwhile.
+    const lines = o.topic.history.length || o.topic.cards.length;
+    return (lines && u.editor.empty && !u.pictures.length ? "↑ ↓ choose · Enter open · " : "") + "the new thread shows here in a moment · Ctrl+N name · Esc back to the list";
+  }
+  if (o.topic && !o.thread) {
+    // No agent is on it: what you write goes in the brief of a new thread on it, and nothing starts before Enter on the proposal.
+    if (!u.editor.empty || u.pictures.length) return "Enter proposes a new thread on this topic, your words in its brief · nothing starts until Enter on the proposal · Ctrl+J new line · Esc back to the list";
+    const lines = o.topic.history.length || o.topic.cards.length;
+    return (lines ? "↑ ↓ choose · Enter open · type, then Enter proposes a new thread on this topic" : "Enter proposes a new thread on this topic · type to give it your words")
+      + " · Ctrl+N name · Ctrl+D close the topic · Esc back to the list";
+  }
   if (o.topic && u.editor.empty && !u.pictures.length)
     return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Ctrl+N name · Ctrl+D close the topic · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
@@ -839,7 +863,9 @@ function hintFor(o: OpenCard, options: number): string {
   // A report with nothing typed: Enter closes it as seen, and sends nothing.
   if (seenCloses(o.card) && u.editor.empty && !u.pictures.length)
     return `Enter seen, close${offer} · type to reply${o.threadState === "gone" ? "" : " · Tab go to the thread"} · Esc back to the list`;
-  if (o.threadState === "gone") return `the thread is gone: Enter asks the dispatcher where your answer should go${offer} · Ctrl+D close · Esc back to the list`;
+  if (o.threadState === "gone") return o.noAgent
+    ? `the thread is gone and no agent is on its topic: Enter proposes a new thread on the topic with your answer, then Ctrl+O there asks the dispatcher${offer} · Ctrl+D close · Esc back to the list`
+    : `the thread is gone: Enter asks the dispatcher where your answer should go${offer} · Ctrl+D close · Esc back to the list`;
   const pick = options ? "digit pick · " : "";
   // Ctrl+D is named only where it works: not on a question its thread still waits on.
   const close = closable(o.card, true) ? " · Ctrl+D close, nothing sent" : "";

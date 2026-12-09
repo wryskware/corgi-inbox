@@ -348,6 +348,21 @@ export class TopicStore {
     });
   }
 
+  /** A new session that starts on a topic whose sessions are gone (`launch-new`, CONTINUE): this pane joins the topic
+   * as a session with no session id yet (`identify` completes it), on `preset`. The topic's sessions still on it are
+   * marked as having left now: the tab offered the start because none of them was running, and the pane they may have
+   * had is gone or is this one. Unlike `join`, no other topic is looked at: an entry elsewhere with this pane number is
+   * an older session whose pane was reused, and it is neither a reason to refuse nor pulled in. A closed topic is
+   * reopened. `waitMs` bounds the wait on the lock, as `spawn`'s does. */
+  continueOn(id: string, asker: Asker, preset?: Preset, now = new Date(), waitMs?: number): Topic {
+    return this.change(id, t => {
+      const at = now.toISOString();
+      for (const s of t.sessions) if (!s.left) s.left = at;
+      reopen(t, now);
+      t.sessions.push({ ...asker, joined: at, ...(preset && { preset }) });
+    }, waitMs);
+  }
+
   leave(id: string, asker: Asker, now = new Date()): Topic {
     return this.change(id, t => {
       const member = membership([t], asker);

@@ -76,7 +76,7 @@ test("a topic reads in order, with five recent entries, read-only conversations 
   expect(h.corgi.writes()).toEqual([]);
 });
 
-test("a sessionless header opens by keyboard, reads its cards and takes no input", async () => {
+test("a sessionless header opens by keyboard, reads its cards, and its input proposes a thread on it with no model call", async () => {
   const h = harness();
   const topics = new TopicStore(h.state);
   const topic = topics.ensureFor(h.asker(99), "Old survey");
@@ -86,8 +86,18 @@ test("a sessionless header opens by keyboard, reads its cards and takes no input
   await h.keys(ESC + UP + ENTER);
   expect(h.app.view().open?.topic?.key).toBe("topic:" + topic.id);
   expect(h.sink.text()).toContain("no agent is on this topic");
-  expect(h.sink.text()).not.toContain("> write");
-  await h.keys("ignore this" + CTRL_S + TAB);
+  expect(h.sink.text()).toContain("Enter proposes a new thread on this topic");
+  await h.keys("ignore this");
+  expect(h.app.view().open?.ui.editor.text).toBe("ignore this");
+  // Ctrl+S proposes a new thread on the topic, on a card of yours; Esc comes back with the words kept.
+  await h.keys(CTRL_S);
+  expect(h.app.view().open?.card?.party).toBe("dispatcher");
+  expect(h.sink.text()).toContain("Start a thread on Old survey");
+  expect(h.modelCalls).toEqual([]);
+  await h.keys(ESC);
+  expect(h.app.view().open?.topic?.key).toBe("topic:" + topic.id);
+  expect(h.app.view().open?.ui.editor.text).toBe("ignore this");
+  await h.keys("\x03" + TAB);
   expect(h.app.view().open?.ui.editor.text).toBe("");
   await h.keys(ENTER);
   expect(h.openId()).toBe(card.id);
@@ -97,6 +107,7 @@ test("a sessionless header opens by keyboard, reads its cards and takes no input
   await h.keys(ESC);
   expect(h.app.view().open).toBeNull();
   expect(h.corgi.writes()).toEqual([]);
+  expect(h.modelCalls).toEqual([]);
 });
 
 for (const [name, key] of [["Enter", ENTER], ["Alt+Enter", ALT_ENTER], ["Ctrl+S", CTRL_S]]) {
