@@ -691,7 +691,9 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
         para([["    titled ", { fg: palette.faint }], [p.topic.title, { fg: palette.fg, bold: true }]], 4, `proposal:${i}`);
         para([["    the brief it gets:", { fg: palette.faint }]], 4, `proposal:${i}`);
         const brief = p.text.split("\n").flatMap(l => wrap(l, Math.max(1, inner - 6)));
-        const shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
+        let shown = brief.length > briefRows ? brief.slice(0, briefRows - 1) : brief;
+        // A cut brief does not end on a heading or an empty row.
+        if (shown.length < brief.length) while (shown.length > 1 && /(^|:)\s*$/.test(shown[shown.length - 1])) shown = shown.slice(0, -1);
         for (const r of shown) add([["      " + r, { fg: palette.dim }]], `proposal:${i}`);
         const rest = brief.length - shown.length;
         if (rest) add([[truncate(`      … ${rest} more line${rest === 1 ? "" : "s"}, all of it is sent`, inner), { fg: palette.faint }]], `proposal:${i}`);

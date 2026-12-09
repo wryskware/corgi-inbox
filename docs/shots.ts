@@ -432,6 +432,11 @@ await shot("topic", 112, 30, async t => {
   await t.keys(ENTER);
   for (let i = 0; i < 20 && !t.app.view().open?.lastMessage; i++) await t.keys("");
 });
+await shot("new-topic", 112, 42, async t => {
+  await openOn(t, t.ids.report);
+  await t.keys("/new find out why three photos failed to convert", ENTER);
+  await t.until(() => !!t.app.view().open?.proposals.length);
+});
 await shot("list", 112, 27, async t => {
   if (t.app.view().open) await t.keys(ESC);
   await t.keys(CTRL_R); // the next sort

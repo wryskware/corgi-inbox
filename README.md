@@ -68,6 +68,8 @@ in a card or an open topic it starts a new topic from what you are reading, brie
 back, after you confirm it.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
+![A new topic proposed from a report: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
+
 ![The command menu above the input](docs/img/commands.png)
 
 ### Pictures go with your words
