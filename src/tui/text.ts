@@ -49,7 +49,10 @@ export function truncate(s: string, w: number): string {
   if (width(s) <= w) return s;
   let out = "",
     used = 0;
-  for (const ch of s) {
+  // By what the screen draws as one glyph: an emoji and its presentation selector take two cells together,
+  // and one and none when measured apart.
+  const clusters = graphemes(s);
+  for (const ch of clusters ? Array.from(clusters, c => c.segment) : s) {
     const cw = width(ch);
     if (used + cw > w - 1) break;
     out += ch;
