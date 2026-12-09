@@ -1,4 +1,4 @@
-// Independent tests of `whistle migrate --from DIR` (PLAN-redesign.md, "# Build
+// Independent tests of `whistle migrate --from DIR` (docs/design/PLAN-redesign.md, "# Build
 // contract" → "State folder"): each file moves to its new folder (items → open,
 // answered → resolved, cards → summaries, the rest under their own names) with
 // its bytes unchanged, a name already there is skipped, a symlink is left at the

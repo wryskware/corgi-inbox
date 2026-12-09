@@ -1,4 +1,4 @@
-// Independent tests of the list around the cards (PLAN-redesign.md, the
+// Independent tests of the list around the cards (docs/design/PLAN-redesign.md, the
 // screen's mock-up: "Shipped without you, working, and idle or asleep are
 // three folds on one line"; build contract "The screen": "Shipped without you
 // keeps today's rules (3 days, object with a key)"), driven through `App` with

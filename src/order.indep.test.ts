@@ -1,4 +1,4 @@
-// Independent tests of the order and views (PLAN-redesign.md, "Decided" →
+// Independent tests of the order and views (docs/design/PLAN-redesign.md, "Decided" →
 // "The next card stays with the thread", and "# Build contract" → "Order and
 // views"). Pure functions over hand-made cards; the expected orders are worked
 // out by hand from the rank: priority, then kind (approval, chore, direction,

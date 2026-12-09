@@ -1,4 +1,4 @@
-// Independent tests of the tab (PLAN-redesign.md, "Decided by the user", "Called by
+// Independent tests of the tab (docs/design/PLAN-redesign.md, "Decided by the user", "Called by
 // the planner", the screen's keys, and the build contract's "The card", "Order
 // and views" and "The screen"), driven through `App` with raw terminal bytes:
 // an agent's card, the send rule, and the order after a send. Expectations come

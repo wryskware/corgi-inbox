@@ -1,4 +1,4 @@
-// Independent tests of the card store and what a thread receives (PLAN-redesign.md,
+// Independent tests of the card store and what a thread receives (docs/design/PLAN-redesign.md,
 // "# Build contract" → "The card": the shapes, "Old files", "What changes a card",
 // "What a thread receives"). Expectations come from the contract, not the code.
 // Every test uses its own temporary state folder; times are passed in.

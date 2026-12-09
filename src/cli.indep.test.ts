@@ -1,4 +1,4 @@
-// Independent tests of the card commands as an agent runs them (PLAN-redesign.md,
+// Independent tests of the card commands as an agent runs them (docs/design/PLAN-redesign.md,
 // "# Build contract" → "The command line" and "What changes a card"):
 // `whistle ask --priority`, `reply`, `show`, `mine`, `withdraw`, each a real
 // child process against the fake `corgi` and a temporary state folder, judged

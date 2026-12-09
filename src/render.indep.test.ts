@@ -1,4 +1,4 @@
-// Independent tests of what the tab draws (PLAN-redesign.md: "The open card
+// Independent tests of what the tab draws (docs/design/PLAN-redesign.md: "The open card
 // shows everything, wrapped and never cut"; build contract "The screen":
 // "Every text wraps and is never cut: the question, options, messages, picture
 // paths. An input grows with its text. A card taller than the screen scrolls

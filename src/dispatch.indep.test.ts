@@ -1,4 +1,4 @@
-// Independent tests of the dispatcher (PLAN-redesign.md, "The dispatcher", "Presets and
+// Independent tests of the dispatcher (docs/design/PLAN-redesign.md, "The dispatcher", "Presets and
 // starting a thread", and the owner's decision that it has read-only tools and never writes).
 // The model is a function of our own that records what it was given and returns what we choose.
 // Short ids (T1, C1, W1, F1, P1) are looked up in the prompt by the line that names the thing,

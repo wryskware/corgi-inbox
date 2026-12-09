@@ -1,3 +1,5 @@
 node_modules/
 *.log
 .test-tmp/
+docs/img/*.svg
+docs/img/*.txt

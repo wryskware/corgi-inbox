@@ -1,4 +1,4 @@
-// Independent tests of the cards you open (PLAN-redesign.md: the dispatcher
+// Independent tests of the cards you open (docs/design/PLAN-redesign.md: the dispatcher
 // "answers on the card ... proposes one action to confirm", "Nothing is sent
 // ... without a key", the second mock-up and its keys, and the build
 // contract's "The dispatcher" and "The screen"), driven through `App` with raw

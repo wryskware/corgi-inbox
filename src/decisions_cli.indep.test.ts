@@ -1,4 +1,4 @@
-// Independent tests of the writing side of declared decisions (PLAN-decisions.md,
+// Independent tests of the writing side of declared decisions (docs/design/PLAN-decisions.md,
 // README "Decisions: what agents ask you"): `whistle ask | withdraw | mine`
 // run as a real subprocess against a fake `corgi`, judged by what it prints and
 // the JSON files it leaves; and the daily count, through the store with
