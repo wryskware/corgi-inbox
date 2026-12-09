@@ -9,21 +9,22 @@ import { dispatch, MAX_RESOLVED, RESOLVED_DAYS, toStored, type DispatchContext, 
 import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
-import { askerOf, cardMessage, closable, headline, ownerPictures, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
+import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, threadFor, withPictures, type Card, type CardStore, type DailyCount, type StoredProposal } from "./cards";
 import { topicLeads, TopicStore, type Topic } from "./topics";
 import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { loadPresets, type Preset, type PresetFile } from "./presets";
 import { activeProposals, carriedPictures, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
-import { CARD, DRAFT, atMatches, Screen, type Effect, type World } from "./screen";
+import { CARD, DRAFT, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
+import { topicHistory, type HistoryLine } from "./topic_view";
 import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
 import { Pins } from "./pins";
 import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
 import { SPIN_MS } from "./tui/spinner";
 import { readLaunched, type Launched } from "./launched";
 import { InputParser, type Event, type Mouse } from "./tui/input";
-import { diff, palette, render, shortModel, type Frame, type OpenCard, type View } from "./tui/render";
+import { diff, palette, render, shortModel, threadState, type Frame, type OpenCard, type View } from "./tui/render";
 import { paint, selectedText, spans, wordAt, type Point, type Selection } from "./tui/select";
 
 export interface AppDeps {
@@ -42,6 +43,7 @@ export interface AppDeps {
   /** The state folder, for what Whistle started each pane on; none when not given. */
   state?: string;
   now?: () => number;
+  readArchived?: () => Card[] | Promise<Card[]>;
   readLastMessage?: typeof lastAssistantMessage;
   /** Ctrl+V: the clipboard's pictures, kept in the given state folder. Ctrl+V does nothing when not given. */
   clipboard?: (state: string) => { pictures: string[] } | { error: string };
@@ -98,6 +100,8 @@ export class App {
   private readonly topicStore: TopicStore;
   private topics: Topic[] = [];
   private archived: Card[] = [];
+  private history: { focus: Screen["focus"]; lines: HistoryLine[] } | null = null;
+  private historyRead = 0;
   private leads = new Map<string, Thread>();
   private seen: Map<string, number> | null = null;
   private count: DailyCount | null = null;
@@ -235,6 +239,9 @@ export class App {
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
     this.refreshTopicLeads();
     this.followSends();
+    const oldKey = this.screen.openKey;
+    this.screen.updateTopicKeys(this.queue());
+    if (this.screen.openKey !== oldKey) void this.refreshHistory();
     void this.refreshThreadMessage();
   }
 
@@ -308,11 +315,37 @@ export class App {
     }
   }
 
+  private async refreshHistory(archived?: Card[]) {
+    const focus = this.screen.focus;
+    const key = this.screen.openKey;
+    const read = ++this.historyRead;
+    if (!key?.startsWith(TOPIC)) {
+      this.history = null;
+      return;
+    }
+    let cards: Card[];
+    try {
+      cards = await (archived ?? this.d.readArchived?.() ?? this.d.cards.archived());
+    } catch {
+      if (!this.closed && read === this.historyRead && focus === this.screen.focus) {
+        this.status = "the topic's history could not be read";
+        this.draw();
+      }
+      return;
+    }
+    if (this.closed || read !== this.historyRead || this.screen.focus !== focus) return;
+    const q = this.queue();
+    const topic = q.topicAt(this.screen.openKey!)!;
+    this.history = { focus, lines: topicHistory(cards.filter(c => q.topicKeyOf(c) === topic.key), topic.topic) };
+    this.draw();
+  }
+
   /** Check on opening a draft, on thread updates, and on the one-second tick. */
   private async refreshThreadMessage() {
     const key = this.screen.openKey;
     const focus = this.screen.focus;
-    const thread = key?.startsWith(DRAFT) ? this.threads.find(t => DRAFT + t.key === key) : null;
+    const thread = key?.startsWith(TOPIC) ? this.queue().topicAt(key)?.lead
+      : key?.startsWith(DRAFT) ? this.threads.find(t => DRAFT + t.key === key) : null;
     const path = thread?.transcript;
     const stamp = path && parserFor(thread.provider) ? transcriptStamp(path) : null;
     if (!thread || !path || !stamp) {
@@ -461,8 +494,13 @@ export class App {
     } catch {}
     this.cards = store.open();
     this.topics = this.topicStore.all();
-    this.archived = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : [];
+    const forLeads = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : undefined;
+    this.archived = forLeads ?? [];
     this.refreshTopicLeads(true);
+    if (this.screen.reading) {
+      void this.refreshHistory(forLeads);
+      void this.refreshThreadMessage();
+    }
     try {
       this.count = store.count();
     } catch {}
@@ -549,6 +587,7 @@ export class App {
     this.queueCache = queue;
     return {
       queue,
+      history: this.history?.focus === this.screen.focus ? this.history.lines : [],
       card: id => this.cards.find(c => c.id === id) ?? null,
       threadOf: c => (this.list ? threadFor(c, this.threads) : null),
       known: this.list !== null,
@@ -570,7 +609,23 @@ export class App {
     let open: OpenCard | null = null;
     if (key) {
       const ui = s.ui(key);
-      if (key.startsWith(DRAFT)) {
+      if (key.startsWith(TOPIC) && s.reading) {
+        const topic = q.topicAt(key)!;
+        const t = topic.lead;
+        if (!t && !topic.topic && !topic.cards.length) topic.title = s.reading.title;
+        open = this.openCard(key, null, t, t ? "live" : "gone", ui, now, topic.title);
+        const session = t && topic.topic?.sessions.findLast(member => !member.left && sameAsker(member, askerOf(t)));
+        open.model = session?.preset?.name ?? open.model;
+        const trace = t && this.traces.get(t.key);
+        const waitSince = t && this.since.get(t.key);
+        let state = t ? threadState(t) : "no agent on it";
+        if (trace) state = liveState(t, trace.at, trace.seen, now).label;
+        else if (state === "waiting" && waitSince != null) state += " " + ago(now - waitSince);
+        open.topic = { ...topic, state, history: w.history ?? [], reading: s.reading, stateOf: c => {
+          const session = w.threadOf(c);
+          return this.waitOf(c, session)?.label ?? (session ? threadState(session) : "thread gone");
+        } };
+      } else if (key.startsWith(DRAFT)) {
         const t = this.threads.find(x => x.key === key.slice(DRAFT.length)) ?? null;
         open = this.openCard(key, null, t, t ? "live" : "gone", ui, now, t?.title ?? key.slice(DRAFT.length));
       } else {
@@ -579,6 +634,7 @@ export class App {
           const t = w.threadOf(c);
           const state = c.party === "dispatcher" || !c.from ? "dispatcher" : !this.list ? "unknown" : t ? "live" : "gone";
           open = this.openCard(key, c, t, state, ui, now, "");
+          open.fromTopic = !!s.parentTopic;
         }
       }
     }
@@ -671,8 +727,9 @@ export class App {
       ? "↑ ↓ move"
       : sel.startsWith(CARD) || sel.startsWith(DRAFT)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
-        : sel.startsWith("thread:")
-          ? `Enter open its card · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))}`
+        : sel.startsWith(TOPIC) ? "Enter open the topic"
+        : sel.startsWith("thread:") || sel.startsWith("header:")
+          ? `Enter open the topic · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))}`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"
             : sel.startsWith("shipped:")
@@ -727,7 +784,10 @@ export class App {
   onInput(chunk: string) {
     const focus = this.screen.focus;
     for (const e of this.input.feed(chunk)) this.onEvent(e);
-    if (this.screen.focus !== focus) void this.refreshThreadMessage();
+    if (this.screen.focus !== focus) {
+      void this.refreshHistory();
+      void this.refreshThreadMessage();
+    }
     this.draw();
   }
 
@@ -824,7 +884,7 @@ export class App {
       case "send":
         return this.send(e.id, e.words, e.wantsReply, e.resolve, e.pictures ?? []);
       case "send-new":
-        return this.sendNew(e.thread, e.words, e.wantsReply, e.resolve, e.pictures ?? []);
+        return this.sendNew(e.thread, e.words, e.wantsReply, e.resolve, e.pictures ?? [], e.source);
       case "ask":
         return this.ask(e.text, e.pictures ?? []);
       case "dispatch":
@@ -892,19 +952,21 @@ export class App {
   }
 
   /** A card the owner opened to a thread: filed, then its first words sent. */
-  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[]) {
-    const key = DRAFT + threadKey;
+  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[], source?: string) {
+    const key = source ?? DRAFT + threadKey;
     const t = this.threads.find(x => x.key === threadKey);
     if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
     let card: Card;
     try {
       const from = askerOf(t);
+      const filedTopic = this.topicStore.filingId(from, new Date(this.now()));
+      const topic = source ? this.queue().topicAt(source)?.topic?.id ?? filedTopic : filedTopic;
       card = this.d.cards.file({
         created: new Date(this.now()).toISOString(),
         origin: "owner",
         party: "thread",
         from,
-        topic: this.topicStore.filingId(from, new Date(this.now())),
+        topic,
         kind: null,
         question: words,
         options: [],
@@ -928,7 +990,8 @@ export class App {
     this.d.cards.say(card.id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
     this.loadCards();
     if (resolve) this.traceSend(t, words, pictures.length);
-    this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}` }, this.nextAfter(null) ?? (resolve ? null : CARD + card.id));
+    const next = source && !resolve ? CARD + card.id : this.nextAfter(null) ?? (resolve ? null : CARD + card.id);
+    this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}` }, next);
   }
 
   private finish(key: string, outcome: Outcome, next: string | null) {
@@ -1115,7 +1178,7 @@ export class App {
       this.status = "that card is no longer open";
       return this.draw();
     }
-    this.screen.openCard(id);
+    if (this.screen.openKey !== CARD + id) this.screen.openCard(id);
     this.screen.ui(CARD + id).note = "write what you want instead; Enter sends it as an objection";
     this.draw();
   }

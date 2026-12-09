@@ -11,6 +11,7 @@ import type { Entry } from "../queue";
 import type { CardUi } from "../screen";
 import { liveState, type LiveState } from "../sent";
 import type { Summary } from "../summaries";
+import type { HistoryLine, TopicContent, TopicReading } from "../topic_view";
 import type { TranscriptExcerpt } from "../transcript";
 import { ago, isWaiting, type Thread } from "../threads";
 import { markdown, markdownRows, questionSegs } from "./markdown";
@@ -57,6 +58,8 @@ const prioColor = (p: string): Rgb => (p === "high" ? palette.magenta : p === "l
 
 /** The open card, with everything the screen shows on it. */
 export interface OpenCard {
+  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string };
+  fromTopic?: boolean;
   key: string;
   /** Null for a card the owner is writing to a thread, not yet filed. */
   card: Card | null;
@@ -381,7 +384,7 @@ interface CardRows {
 const label = (m: Message) => (m.from === "owner" ? "you" : m.from === "agent" ? "agent" : m.from === "dispatcher" ? "dispatcher" : "note");
 const labelColor: Record<string, Rgb> = { owner: palette.warm, agent: palette.cyan, dispatcher: palette.violet, note: palette.dim };
 
-function cardRows(o: OpenCard, inner: number, now: number): CardRows {
+function rowWriter(inner: number) {
   const rows: CardRows["rows"] = [];
   const add = (segs: Seg[], hit?: string) => rows.push({ segs, hit });
   const blank = () => add([]);
@@ -391,19 +394,198 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   const drawMarkdown = (text: string) => {
     for (const r of markdownRows(markdown(text), inner)) add(r);
   };
+  const pictureRows = (paths: readonly string[], hit: (i: number) => string | undefined) =>
+    paths.forEach((p, i) => para([["picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], 8, hit(i)));
+  return { rows, add, blank, para, drawMarkdown, pictureRows };
+}
+
+/** The same question, choices, pictures and conversation are readable in the archive. */
+function drawCardText(out: ReturnType<typeof rowWriter>, c: Card, o: OpenCard, inner: number, now: number, archived: boolean) {
+  const { add, blank, para, drawMarkdown, pictureRows } = out;
+  const pictures = (paths: string[], start: number) => pictureRows(paths, i => archived ? undefined : `picture:${o.key}:${start + i}`);
+  let choices = archived ? { options: c.options, pick: c.pick } : currentChoices(c);
+  const choicesFromCard = choices.options === c.options;
+  const optionRows = () => {
+    const labelW = Math.min(16, Math.max(1, ...choices.options.map(x => width(x.label))));
+    choices.options.forEach((opt, i) => {
+      const chosen = !archived && o.ui.pick === i;
+      const agents = choices.pick?.label === opt.label;
+      para(
+        [
+          [chosen ? "▸ " : "  ", { fg: palette.magenta, bold: true }],
+          [`${i + 1}  `, { fg: palette.dim }],
+          [opt.label.padEnd(labelW - (width(opt.label) - opt.label.length)) + "  ", { fg: chosen ? palette.magenta : palette.violet, bold: true }],
+          [opt.line, { fg: palette.fg, bold: chosen }],
+          [agents ? "   (agent's pick)" : "", { fg: palette.warm }],
+        ],
+        5 + labelW + 2,
+        archived ? undefined : `option:${i}`,
+      );
+      if (agents && choices.pick?.why) para([[" ".repeat(5 + labelW + 2) + "why: " + choices.pick.why, { fg: palette.dim }]], 5 + labelW + 7);
+    });
+  };
+
+  // The question, its options and pictures.
+  if (c.origin === "agent") {
+    blank();
+    if (archived && c.kind === "report") drawMarkdown(c.question);
+    else if (c.kind === "report") {
+      // A report shows all of its text: its first line as the title, the rest as written.
+      const [first, ...rest] = sendable(c.question).split("\n");
+      para([[first, { fg: palette.fg, bold: true }]]);
+      if (rest.length) drawMarkdown(rest.join("\n"));
+    } else para(questionSegs(c.question));
+    if (choicesFromCard && choices.options.length) {
+      blank();
+      optionRows();
+    }
+    if (c.pictures.length) {
+      blank();
+      pictures(c.pictures, 0);
+    }
+  }
+
+  // The back-and-forth.
+  const msgs = [...c.messages];
+  const lines: { m: Message; text: string }[] = [];
+  if (c.origin === "owner") {
+    // The owner's first words are the question; a first message that repeats them is the record of their send.
+    const first = msgs[0];
+    if (first && first.from === "owner" && first.text === c.question) lines.push({ m: msgs.shift()!, text: c.question });
+    else lines.push({ m: { at: c.created, from: "owner", text: c.question }, text: c.question });
+  }
+  if (archived && c.answer && !c.messages.some(m => m.text === c.answer) && !(c.origin === "owner" && c.question === c.answer)) {
+    msgs.push({ from: "owner", at: c.answered_at ?? c.created, text: c.answer });
+  }
+  for (const m of msgs) lines.push({ m, text: m.text });
+  if (lines.length) blank();
+  const hasDisp = lines.some(l => l.m.from === "dispatcher");
+  const lw = Math.max(0, Math.min(hasDisp ? 12 : 7, inner - 2));
+  let pic = c.pictures.length;
+  lines.forEach(({ m, text }, i) => {
+    if (i > 0 && (m.from === "dispatcher" || lines[i - 1].m.from === "dispatcher")) blank();
+    const extra: string[] = [];
+    if (m.from === "owner" && m.sent_to) extra.push(`sent to ${m.sent_to}`);
+    if (m.from === "owner" && m.reached === false && c.origin === "agent" && m.sent_to !== undefined) extra.push("did not reach it");
+    if (m.from === "owner" && m.wants_reply) extra.push("reply wanted");
+    const textRows = m.from === "agent" || m.from === "dispatcher"
+      ? markdownRows(markdown(text), inner - lw)
+      : wrap(text, inner - lw).map((t): Seg[] => [[t, { fg: m.from === "note" ? palette.dim : palette.fg }]]);
+    if (!textRows.length) textRows.push([]); // An empty fenced block still has a speaker.
+    const sub = m.from === "dispatcher" ? shortModel(m.model, m.effort) : "";
+    textRows.forEach((segs, j) => {
+      const lab = j === 0 ? label(m) : j === 1 ? sub : "";
+      add([
+        [pad(lab, lw), { fg: j === 0 ? labelColor[m.from] : palette.faint, bold: j === 0 }],
+        ...segs,
+      ]);
+    });
+    if (textRows.length === 1 && sub) add([[pad(sub, lw), { fg: palette.faint }]]);
+    if (extra.length) para([[" ".repeat(lw) + extra.join(" · "), { fg: palette.faint }]], lw);
+    // A card the owner opened: its own pictures came with its first words.
+    if (i === 0 && c.origin === "owner" && c.pictures.length) pictures(c.pictures, 0);
+    if (archived && m.options?.length) {
+      choices = { options: m.options, pick: m.pick ?? null };
+      optionRows();
+    }
+    if (m.pictures?.length) {
+      pictures(m.pictures, pic);
+      pic += m.pictures.length;
+    }
+  });
+  if (!choicesFromCard && choices.options.length) {
+    blank();
+    optionRows();
+  }
+  if (!archived && c.turn === "agent" && c.party === "thread") {
+    const live = o.wait ?? null;
+    para([["waiting for its reply", { fg: palette.faint }], ...(live ? ([[" · ", { fg: palette.faint }], [liveText(live, now), { fg: toneColor(live) }]] as Seg[]) : [])]);
+  }
+}
+
+/** Clip each side before padding, so a long question leaves room for the age and turn. */
+function topicRow(left: Seg[], right: string, cells: number, selected = false): Seg[] {
+  const bg = selected ? palette.selBg : palette.bg;
+  const tail = truncate(printable(right), Math.floor(cells * 0.6));
+  let remaining = Math.max(0, cells - width(tail) - 1);
+  const segs: Seg[] = [];
+  for (const [text, style] of left) {
+    const shown = truncate(printable(text), remaining);
+    segs.push([shown, { ...style, bg }]);
+    remaining -= width(shown);
+  }
+  segs.push([" ".repeat(remaining + 1), { bg }], [tail, { fg: palette.dim, bg }]);
+  return segs;
+}
+
+function drawTopic(out: ReturnType<typeof rowWriter>, o: OpenCard, topic: NonNullable<OpenCard["topic"]>, inner: number, now: number) {
+  const { add, para, blank } = out;
+  const dim = { fg: palette.dim };
+  const status = [topic.liveCount > 1 && `${topic.liveCount} sessions`, o.model, topic.state].filter(Boolean).join(" · ");
+  add(topicRow([[topic.title, { bold: true }]], status, inner));
+  if (o.summary?.about) para([[o.summary.about, dim]]);
+  blank();
+  const item = (key: string, left: Seg[], right = "") =>
+    add(topicRow(left, right, inner, topic.reading.selected === key), "topic-line:" + key);
+  if (topic.history.length > 5) {
+    item("earlier", [[(topic.reading.earlier ? "▾ " : "▸ ") + (topic.history.length - 5) + " earlier", dim]]);
+  }
+  for (const entry of topic.reading.earlier ? topic.history : topic.history.slice(-5)) {
+    const age = ageOf(now, entry.at);
+    if ("event" in entry) {
+      add(topicRow([["  " + entry.event, dim]], age, inner));
+      continue;
+    }
+    const card = entry.card;
+    const answer = card.messages.findLast(m => m.from === "owner")?.text;
+    const kind = pad(card.kind ?? "message", 10);
+    const prefix = `${card.withdrawn_at ? "withdrawn" : "✓"} ${kind} `;
+    const room = inner - width(prefix) - width(age) - 1;
+    const snippet = answer ? truncate("   you: " + printable(answer).trim(), Math.max(0, Math.floor(room / 2))) : "";
+    const question = truncate(printable(headline(card)), Math.max(1, room - width(snippet)));
+    item(entry.key, [[prefix + question, dim], [snippet, { fg: palette.warm }]], age);
+    if (topic.reading.expanded.has(entry.key)) {
+      if (card.blocks) para([["blocks: " + card.blocks, dim]]);
+      drawCardText(out, card, o, inner, now, true);
+      blank();
+    }
+  }
+  for (const card of topic.cards) {
+    const kind = card.kind ?? "message";
+    const color = card.ships_unless ? palette.dim : kindColor[kind] ?? palette.fg;
+    const pick = card.options.find(opt => opt.label === card.pick?.label);
+    const turn = card.ships_unless ? `shipped ${card.pick?.label ?? ""}${pick?.line ? ": " + pick.line : ""}`
+      : [card.priority === "high" && "HIGH", card.turn === "owner" ? "yours" : topic.stateOf(card)].filter(Boolean).join(" · ");
+    const left: Seg[] = [
+      ["● ", { fg: card.priority === "high" && !card.ships_unless ? palette.magenta : color }],
+      [pad(kind, 10) + " ", { fg: color }],
+      [headline(card), { fg: card.ships_unless ? palette.dim : palette.fg }],
+    ];
+    item("card:" + card.id, left, turn + " · " + ageOf(now, card.created));
+  }
+}
+
+function cardRows(o: OpenCard, inner: number, now: number): CardRows {
+  const out = rowWriter(inner);
+  const { rows, add, blank, para, drawMarkdown, pictureRows } = out;
   const c = o.card;
   const u = o.ui;
-  const pictureRows = (paths: readonly string[], hit: (i: number) => string) =>
-    paths.forEach((p, i) => para([["picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], 8, hit(i)));
-  const pictures = (paths: string[], start: number) => pictureRows(paths, i => `picture:${o.key}:${start + i}`);
-
   // The head.
   if (!c) {
-    para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
     const state = o.thread ? threadState(o.thread) : "thread gone";
-    para([[o.model ? `${state} · ${o.model}` : state, { fg: palette.dim }]]);
     const summary = o.summary;
-    if (summary?.about) para([[summary.about, { fg: palette.fg }]]);
+    if (o.topic) {
+      drawTopic(out, o, o.topic, inner, now);
+      if (!o.thread) {
+        para([["no agent is on this topic", { fg: palette.dim }]]);
+        para([["↑ ↓ choose · Enter open · Esc back to the list", { fg: palette.dim }]]);
+        return { rows, cursor: null };
+      }
+    } else {
+      para([["to ", { fg: palette.dim }], [o.toTitle, { fg: palette.fg, bold: true }], [" · a new card, nothing sent yet", { fg: palette.dim }]], 3);
+      para([[o.model ? `${state} · ${o.model}` : state, { fg: palette.dim }]]);
+      if (summary?.about) para([[summary.about, { fg: palette.fg }]]);
+    }
     blank();
     if (o.lastMessage) {
       // The age is the transcript's, which a working thread keeps writing: it says nothing about the message then.
@@ -436,97 +618,7 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   }
 
   const choices = c ? currentChoices(c) : { options: [], pick: null };
-  const choicesFromCard = !!c && choices.options === c.options;
-  const optionRows = () => {
-    const labelW = Math.min(16, Math.max(1, ...choices.options.map(x => width(x.label))));
-    choices.options.forEach((opt, i) => {
-      const chosen = u.pick === i;
-      const agents = choices.pick?.label === opt.label;
-      para(
-        [
-          [chosen ? "▸ " : "  ", { fg: palette.magenta, bold: true }],
-          [`${i + 1}  `, { fg: palette.dim }],
-          [opt.label.padEnd(labelW - (width(opt.label) - opt.label.length)) + "  ", { fg: chosen ? palette.magenta : palette.violet, bold: true }],
-          [opt.line, { fg: palette.fg, bold: chosen }],
-          [agents ? "   (agent's pick)" : "", { fg: palette.warm }],
-        ],
-        5 + labelW + 2,
-        `option:${i}`,
-      );
-      if (agents && choices.pick?.why) para([[" ".repeat(5 + labelW + 2) + "why: " + choices.pick.why, { fg: palette.dim }]], 5 + labelW + 7);
-    });
-  };
-
-  // The question, its options and pictures.
-  if (c && c.origin === "agent") {
-    blank();
-    if (c.kind === "report") {
-      // A report shows all of its text: its first line as the title, the rest as written.
-      const [first, ...rest] = sendable(c.question).split("\n");
-      para([[first, { fg: palette.fg, bold: true }]]);
-      if (rest.length) drawMarkdown(rest.join("\n"));
-    } else para(questionSegs(c.question));
-    if (choicesFromCard && choices.options.length) {
-      blank();
-      optionRows();
-    }
-    if (c.pictures.length) {
-      blank();
-      pictures(c.pictures, 0);
-    }
-  }
-
-  // The back-and-forth.
-  if (c) {
-    const msgs = [...c.messages];
-    const lines: { m: Message; text: string }[] = [];
-    if (c.origin === "owner") {
-      // The owner's first words are the question; a first message that repeats them is the record of their send.
-      const first = msgs[0];
-      if (first && first.from === "owner" && first.text === c.question) lines.push({ m: msgs.shift()!, text: c.question });
-      else lines.push({ m: { at: c.created, from: "owner", text: c.question }, text: c.question });
-    }
-    for (const m of msgs) lines.push({ m, text: m.text });
-    if (lines.length) blank();
-    const hasDisp = lines.some(l => l.m.from === "dispatcher");
-    const lw = Math.min(hasDisp ? 12 : 7, inner - 2);
-    let pic = c.pictures.length;
-    lines.forEach(({ m, text }, i) => {
-      if (i > 0 && (m.from === "dispatcher" || lines[i - 1].m.from === "dispatcher")) blank();
-      const extra: string[] = [];
-      if (m.from === "owner" && m.sent_to) extra.push(`sent to ${m.sent_to}`);
-      if (m.from === "owner" && m.reached === false && c.origin === "agent" && m.sent_to !== undefined) extra.push("did not reach it");
-      if (m.from === "owner" && m.wants_reply) extra.push("reply wanted");
-      const textRows = m.from === "agent" || m.from === "dispatcher"
-        ? markdownRows(markdown(text), inner - lw)
-        : wrap(text, inner - lw).map((t): Seg[] => [[t, { fg: m.from === "note" ? palette.dim : palette.fg }]]);
-      if (!textRows.length) textRows.push([]); // An empty fenced block still has a speaker.
-      const sub = m.from === "dispatcher" ? shortModel(m.model, m.effort) : "";
-      textRows.forEach((segs, j) => {
-        const lab = j === 0 ? label(m) : j === 1 ? sub : "";
-        add([
-          [pad(lab, lw), { fg: j === 0 ? labelColor[m.from] : palette.faint, bold: j === 0 }],
-          ...segs,
-        ]);
-      });
-      if (textRows.length === 1 && sub) add([[pad(sub, lw), { fg: palette.faint }]]);
-      if (extra.length) para([[" ".repeat(lw) + extra.join(" · "), { fg: palette.faint }]], lw);
-      // A card the owner opened: its own pictures came with its first words.
-      if (i === 0 && c.origin === "owner" && c.pictures.length) pictures(c.pictures, 0);
-      if (m.pictures?.length) {
-        pictures(m.pictures, pic);
-        pic += m.pictures.length;
-      }
-    });
-    if (!choicesFromCard && choices.options.length) {
-      blank();
-      optionRows();
-    }
-    if (c.turn === "agent" && c.party === "thread") {
-      const live = o.wait ?? null;
-      para([["waiting for its reply", { fg: palette.faint }], ...(live ? ([[" · ", { fg: palette.faint }], [liveText(live, now), { fg: toneColor(live) }]] as Seg[]) : [])]);
-    }
-  }
+  if (c) drawCardText(out, c, o, inner, now, false);
 
   // The dispatcher's proposals.
   if (o.proposals.length) {
@@ -584,7 +676,9 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
   const pw = width(prompt);
   const ed = u.editor;
   ed.width = Math.max(4, inner - pw - 1);
-  const placeholder =
+  const recipient = o.topic && o.topic.liveCount > 1 && o.model
+    ? `${o.thread?.title || o.thread?.key} · ${o.model}` : o.model || o.thread?.title || o.thread?.key;
+  const placeholder = o.topic ? `write to this topic (goes to ${recipient})` :
     o.threadState === "dispatcher" || o.proposals.length
       ? o.proposals.length
         ? "type to talk to the dispatcher, or Enter takes the highlighted proposal"
@@ -614,13 +708,17 @@ function cardRows(o: OpenCard, inner: number, now: number): CardRows {
     return { rows, cursor };
   }
   if (u.note) para([[u.note, { fg: palette.violet }]]);
-  para([[hintFor(o, choices.options.length) + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
+  let hint = hintFor(o, choices.options.length);
+  if (o.fromTopic) hint = hint.replace("back to the list", "back to the topic");
+  if (o.topic && (!ed.empty || u.pictures.length)) hint = `to ${recipient} · ${hint}`;
+  para([[hint + (o.ui.pictures.length ? " · Backspace on an empty line removes a picture" : ""), { fg: palette.dim }]]);
   return { rows, cursor };
 }
 
 function hintFor(o: OpenCard, options: number): string {
   const u = o.ui;
   const p = o.proposals[u.proposal];
+  if (o.topic && u.editor.empty && !u.pictures.length) return "↑ ↓ choose · Enter open · type to write · Tab go to the thread · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
@@ -641,7 +739,9 @@ function hintFor(o: OpenCard, options: number): string {
 
 /** The open card in its box, at most `maxH` lines; a taller card scrolls inside itself, newest part showing. */
 function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] {
-  const inner = Math.max(8, w - 5);
+  const margin = Math.min(3, Math.max(0, w - 3));
+  const edge = Math.min(2, Math.max(0, w - margin - 1));
+  const inner = w - margin - edge;
   const { rows, cursor } = cardRows(o, inner, now);
   const room = Math.max(1, maxH - 2);
   let start = 0,
@@ -651,6 +751,18 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
   if (rows.length > room) {
     const win = Math.max(1, room - 2);
     const maxScroll = rows.length - win;
+    if (o.topic?.reading.showInput && cursor) {
+      // On a short screen the hint alone can fill the last page.
+      o.ui.scroll = Math.max(0, maxScroll - cursor.row);
+    }
+    if (o.topic?.reading.reveal) {
+      const selected = rows.findIndex(r => r.hit === "topic-line:" + o.topic!.reading.selected);
+      if (selected >= 0) {
+        const start = maxScroll - Math.min(o.ui.scroll, maxScroll);
+        if (selected < start) o.ui.scroll = maxScroll - selected;
+        if (selected >= start + win) o.ui.scroll = rows.length - selected - 1;
+      }
+    }
     const scroll = Math.min(o.ui.scroll, maxScroll);
     o.ui.scroll = scroll;
     start = rows.length - win - scroll;
@@ -658,6 +770,7 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
     above = start > 0;
     below = end < rows.length;
   } else o.ui.scroll = 0;
+  if (o.topic) o.topic.reading.reveal = false;
   const border = palette.indigo;
   const out: BodyLine[] = [];
   const key = o.key;
@@ -665,11 +778,11 @@ function cardBox(o: OpenCard, w: number, maxH: number, now: number): BodyLine[] 
   const framed = (segs: Seg[], hit?: string, cursorX?: number, text = true) => {
     const body = line(segs, inner);
     out.push({
-      text: line([[" │ ", { fg: border }]], 3).replace(/\x1b\[0m$/, "") + body.replace(/\x1b\[0m$/, "") + line([[" │", { fg: border }]], 2),
+      text: line([[" │ ", { fg: border }]], margin).replace(/\x1b\[0m$/, "") + body.replace(/\x1b\[0m$/, "") + line([[" │", { fg: border }]], edge),
       key,
       hits: hit ? [{ x0: 0, x1: w, key: hit }] : [{ x0: 0, x1: w, key: `in:${key}` }],
-      cursorX: cursorX === undefined ? undefined : 3 + cursorX,
-      ...(text ? { inner: [3, 3 + inner] as [number, number] } : {}),
+      cursorX: cursorX === undefined ? undefined : Math.min(w - 1, margin + cursorX),
+      ...(text ? { inner: [margin, margin + inner] as [number, number] } : {}),
     });
   };
   if (above) framed([[`↑ ${start} more line${start === 1 ? "" : "s"} above · PgUp`, { fg: palette.faint }]], undefined, undefined, false);
@@ -723,46 +836,48 @@ export function render(v: View, w: number, h: number): Frame {
   // The bottom: the new card's line (it grows), the @ matches, the hints and the status.
   const bot: { text: string; hit?: string; cursorX?: number }[] = [];
   bot.push({ text: rule });
-  const b = v.bottom;
-  if (b.matches.length) {
-    b.matches.slice(0, 4).forEach((t, i) => {
-      const sel = i === b.match;
-      const bg = sel ? palette.selBg : palette.bg;
-      bot.push({
-        text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [t.title, { fg: palette.fg, bold: sel, bg }], [`  ${t.workspace.name} · ${threadState(t)}`, { fg: palette.dim, bg }]], [], w, bg),
+  if (!v.open?.topic) {
+    const b = v.bottom;
+    if (b.matches.length) {
+      b.matches.slice(0, 4).forEach((t, i) => {
+        const sel = i === b.match;
+        const bg = sel ? palette.selBg : palette.bg;
+        bot.push({
+          text: row([[sel ? " ▸ " : "   ", { fg: palette.magenta, bg }], [t.title, { fg: palette.fg, bold: sel, bg }], [`  ${t.workspace.name} · ${threadState(t)}`, { fg: palette.dim, bg }]], [], w, bg),
+        });
       });
+      if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
+    }
+    // Pictures pasted into the bottom line, not sent yet: directly above it, drawn as a card's are.
+    (b.pictures ?? []).forEach((p, i) => {
+      for (const r of wrapSegs([["   picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], w, 11)) bot.push({ text: line(r, w), hit: `attached:bottom:${i}` });
     });
-    if (b.matches.length > 4) bot.push({ text: line([[`   … ${b.matches.length - 4} more; type more of the title`, { fg: palette.faint }]], w) });
-  }
-  // Pictures pasted into the bottom line, not sent yet: directly above it, drawn as a card's are.
-  (b.pictures ?? []).forEach((p, i) => {
-    for (const r of wrapSegs([["   picture ", { fg: palette.dim }], [p, { fg: palette.cyan }]], w, 11)) bot.push({ text: line(r, w), hit: `attached:bottom:${i}` });
-  });
-  const prompt = " + ";
-  const pw = width(prompt);
-  b.editor.width = Math.max(4, w - pw - 1);
-  if (b.editor.empty) {
-    bot.push({
-      text: line([[prompt, { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [w >= 72 ? "type to ask a question, send to a thread (@name), or start one" : w >= 44 ? "type to ask, @name a thread, or start one" : "type to ask", { fg: palette.faint }]], w),
-      hit: "bottom",
-      cursorX: b.focused ? pw : undefined,
-    });
-  } else {
-    const lay = b.editor.layout();
-    const maxRows = Math.max(1, Math.floor(h / 4));
-    const first = Math.max(0, Math.min(lay.cursor.row - maxRows + 1, lay.rows.length - maxRows));
-    lay.rows.slice(first, first + maxRows).forEach((r, i) => {
-      const ri = first + i;
+    const prompt = " + ";
+    const pw = width(prompt);
+    b.editor.width = Math.max(4, w - pw - 1);
+    if (b.editor.empty) {
       bot.push({
-        text: line([[ri === 0 ? prompt : " ".repeat(pw), { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [r, { fg: b.focused ? palette.fg : palette.dim }]], w),
+        text: line([[prompt, { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [w >= 72 ? "type to ask a question, send to a thread (@name), or start one" : w >= 44 ? "type to ask, @name a thread, or start one" : "type to ask", { fg: palette.faint }]], w),
         hit: "bottom",
-        cursorX: b.focused && ri === lay.cursor.row ? pw + lay.cursor.x : undefined,
+        cursorX: b.focused ? pw : undefined,
       });
-    });
-    if (b.addressed && !b.matches.length) bot.push({ text: line([["   no live thread's title matches", { fg: palette.warm }]], w) });
+    } else {
+      const lay = b.editor.layout();
+      const maxRows = Math.max(1, Math.floor(h / 4));
+      const first = Math.max(0, Math.min(lay.cursor.row - maxRows + 1, lay.rows.length - maxRows));
+      lay.rows.slice(first, first + maxRows).forEach((r, i) => {
+        const ri = first + i;
+        bot.push({
+          text: line([[ri === 0 ? prompt : " ".repeat(pw), { fg: b.focused ? palette.magenta : palette.faint, bold: true }], [r, { fg: b.focused ? palette.fg : palette.dim }]], w),
+          hit: "bottom",
+          cursorX: b.focused && ri === lay.cursor.row ? pw + lay.cursor.x : undefined,
+        });
+      });
+      if (b.addressed && !b.matches.length) bot.push({ text: line([["   no live thread's title matches", { fg: palette.warm }]], w) });
+    }
+    bot.push({ text: rule });
+    for (const r of wrapSegs([[" " + v.hint, { fg: palette.dim }]], w, 1)) bot.push({ text: line(r, w) });
   }
-  bot.push({ text: rule });
-  for (const r of wrapSegs([[" " + v.hint, { fg: palette.dim }]], w, 1)) bot.push({ text: line(r, w) });
   const status = (v.connected ? "" : "not connected to Corgi · ") + v.status;
   for (const r of wrapSegs([[" " + status, { fg: v.connected ? palette.dim : palette.warm }]], w, 1)) bot.push({ text: line(r, w) });
 
@@ -771,7 +886,8 @@ export function render(v: View, w: number, h: number): Frame {
   // The body.
   const body: BodyLine[] = [];
   const folds: Record<string, boolean> = {};
-  for (const e of v.entries) {
+  if (v.open?.topic || v.open?.fromTopic) body.push(...cardBox(v.open, w, room, v.now));
+  else for (const e of v.entries) {
     switch (e.t) {
       case "gap":
         body.push({ text: line([], w), key: null });
