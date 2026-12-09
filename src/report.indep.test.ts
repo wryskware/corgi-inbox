@@ -455,7 +455,7 @@ describe("a report its thread puts choices on", () => {
 
 function order(cards: Card[], sort: Sort): string[] {
   const s = new Screen();
-  const q = buildQueue({ cards, threads: [t7, t8, t9], known: true, since: new Map(), summary: () => null, view: s.view, sort, drafts: s.drafts, open: s.folds });
+  const q = buildQueue({ cards, threads: [t7, t8, t9], known: true, since: new Map(), summary: () => null, view: s.view, sort, kept: s.keptTopics(), open: s.folds });
   return q.entries.flatMap(e => (e.t === "card" ? [e.card.id] : []));
 }
 const rep = (over: Partial<Card> = {}) => agentCard(t7, { kind: "report", question: "Build 41 finished", options: [], pick: null, ...over });

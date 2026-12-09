@@ -12,7 +12,6 @@ const input = (over: Partial<QueueInput>): QueueInput => ({
   summary: () => null,
   view: { all: true },
   sort: "thread",
-  drafts: [],
   open: { shipped: false, working: false, quiet: false },
   ...over,
 });
@@ -89,9 +88,11 @@ describe("the queue", () => {
     expect(q.entries.find(e => e.t === "group")).toMatchObject({ title: "Old thread", gone: true, key: expect.stringMatching(/^topic:/) });
   });
 
-  test("an unfiled card to a thread shows under that thread", () => {
-    const q = buildQueue(input({ drafts: ["pane:8"] }));
-    expect(q.order).toContain("draft:pane:8");
+  test("a session whose topic holds words you have not sent keeps its header in the list, with no row of its own", () => {
+    const q = buildQueue(input({ kept: ["topic:~claude:s-8"] }));
+    expect(q.order).toContain("thread:pane:8");
+    expect(q.entries.filter(e => "thread" in e && e.thread?.key === "pane:8").map(e => e.t)).toEqual(["group"]);
+    expect(q.order.some(k => k.startsWith("draft:"))).toBe(false);
   });
 });
 

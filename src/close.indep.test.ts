@@ -22,7 +22,7 @@ const CTRL_D = "\x04";
 function world(cards: Card[], s: Screen, known = true): World {
   const threads: Thread[] = [t7, t8, t9]; // t10 is not among them: its thread is gone
   return {
-    queue: buildQueue({ cards, threads, known, since: new Map(), summary: () => null, view: s.view, sort: s.sort, drafts: s.drafts, open: s.folds }),
+    queue: buildQueue({ cards, threads, known, since: new Map(), summary: () => null, view: s.view, sort: s.sort, kept: s.keptTopics(), open: s.folds }),
     card: id => cards.find(c => c.id === id) ?? null,
     threadOf: c => threadFor(c, threads),
     known,

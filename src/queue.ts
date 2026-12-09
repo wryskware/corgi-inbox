@@ -7,6 +7,7 @@ import { askerOf, threadFor, type Card } from "./cards";
 import { askerKey, groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
 import { topicForCard, topicForThread, topicLeads, topicTitle, type Topic } from "./topics";
 import type { TopicContent } from "./topic_view";
+import type { TopicName } from "./screen";
 import type { Summary } from "./summaries";
 import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 
@@ -35,7 +36,6 @@ export type Entry =
       closed?: boolean;
     }
   | { t: "card"; key: string; card: Card; group: string; thread: Thread | null; place: string | null }
-  | { t: "draft"; key: string; thread: Thread }
   | { t: "lastmsg"; key: string; thread: Thread; text: string; since: number | null }
   | { t: "folds"; items: { key: string; label: string; n: number }[] }
   | { t: "shipped"; key: string; card: Card; thread: Thread | null }
@@ -64,8 +64,9 @@ export interface QueueInput {
   summary: (t: Thread) => Summary | null;
   view: CardView;
   sort: Sort;
-  /** Threads with an unfiled card the owner is writing, by thread key. */
-  drafts: string[];
+  /** Topics whose input holds words or pictures you have not sent, by key: a session of theirs that would be
+   * folded away keeps a header in the list, which says so. */
+  kept?: string[];
   open: { shipped: boolean; working: boolean; quiet: boolean };
   /** Sends in flight whose card closed: each shows as a "sent" trace. */
   traces?: QueueTrace[];
@@ -85,6 +86,8 @@ export interface QueueTrace {
 export interface Queue {
   topicAt(key: string): TopicContent | null;
   topicKeyOf(c: Card): string;
+  /** Every topic `@name` can point at: one per live session's topic, then each topic file no agent is on. */
+  topicNames(): TopicName[];
   /** The most pressing ordinary card in the list view for this thread, one that is yours to answer first.
    * None when it has no card there. A shipped pick is not one: it has its own fold, and Enter there objects. */
   bestForThread(key: string): Card | undefined;
@@ -142,7 +145,7 @@ export function buildQueue(q: QueueInput): Queue {
       ? byKey.get(row.slice(7)) : undefined;
     let key = thread ? threadTopicKey(thread) : row;
     if (!key.startsWith("topic:")) return null;
-    // A session may have filed its first card since this view or draft opened.
+    // A session may have filed its first card since this view or its input opened.
     const topic = key.startsWith("topic:~")
       ? topics.find(t => t.sessions.some(s => !s.left && "topic:~" + askerKey(s) === key))
       : topics.find(t => "topic:" + t.id === key);
@@ -188,7 +191,7 @@ export function buildQueue(q: QueueInput): Queue {
   const shownThreads = new Set<string>();
   const viewThreads = q.threads.filter(t => threadInView(t, q.view));
   const viewKeys = new Set(viewThreads.map(t => t.key));
-  const draftsLeft = new Set(q.drafts.filter(k => viewKeys.has(k)));
+  const keptLeft = new Set((q.kept ?? []).map(k => topicAt(k)?.lead?.key).filter((k): k is string => !!k && viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
   const traces = new Map((q.traces ?? []).filter(x => viewKeys.has(x.thread) && !closed(byKey.get(x.thread)!)).map(x => [x.thread, x]));
   /** Threads whose trace line went under their own group's header. */
@@ -240,7 +243,6 @@ export function buildQueue(q: QueueInput): Queue {
         shownThreads.add(member.key);
         const trace = traces.get(member.key);
         if (trace && !traced.has(member.key)) sentLine(trace, member);
-        if (draftsLeft.delete(member.key)) push({ t: "draft", key: `draft:${member.key}`, thread: member });
       }
     }
   }
@@ -251,13 +253,9 @@ export function buildQueue(q: QueueInput): Queue {
 
   // Sent traces with no group of their own come after what waits on the owner; their threads are not listed twice.
   const lone = [...traces.values()].filter(x => !traced.has(x.thread));
-  const loneDrafts = new Set<string>();
-  for (const x of lone) {
-    shownThreads.add(x.thread);
-    if (draftsLeft.delete(x.thread)) loneDrafts.add(x.thread);
-  }
+  for (const x of lone) shownThreads.add(x.thread);
 
-  // Threads that wait on the owner but filed no card, and threads with a card being written.
+  // Threads that wait on the owner but filed no card, then sessions whose topic holds words you have not sent.
   const noCard = waitingThreads(viewThreads, q.since).filter(t => !shownThreads.has(t.key) && !closed(t));
   for (const t of noCard) {
     shownThreads.add(t.key);
@@ -265,17 +263,13 @@ export function buildQueue(q: QueueInput): Queue {
     push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: true, ...(pinned(t) ? { pinned: true } : {}) });
     const s = q.summary(t);
     push({ t: "lastmsg", key: `thread:${t.key}`, thread: t, text: s ? s.needs.line || s.inflight || s.about : "", since: q.since.get(t.key) ?? null });
-    if (draftsLeft.has(t.key)) {
-      draftsLeft.delete(t.key);
-      push({ t: "draft", key: `draft:${t.key}`, thread: t });
-    }
   }
-  for (const k of draftsLeft) {
+  for (const k of keptLeft) {
     const t = byKey.get(k)!;
+    if (shownThreads.has(t.key) || closed(t)) continue;
     shownThreads.add(t.key);
     if (entries.length) push({ t: "gap" });
     push({ t: "group", key: `thread:${t.key}`, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: null, noCard: false, ...(pinned(t) ? { pinned: true } : {}) });
-    push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
 
   // A topic with neither a live session nor an ordinary open card still has a home.
@@ -297,7 +291,6 @@ export function buildQueue(q: QueueInput): Queue {
     push({ t: "gap" });
     push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
     sentLine(x, t);
-    if (loneDrafts.has(t.key)) push({ t: "draft", key: `draft:${t.key}`, thread: t });
   }
 
   // The folds.
@@ -336,5 +329,22 @@ export function buildQueue(q: QueueInput): Queue {
     const cards = visible.filter(c => keyOf(c) === group).sort(rankCompare);
     return cards.find(waitsOnOwner) ?? cards[0];
   }
-  return { entries, order, waiting, groupOf, keyOf, bestForThread, topicAt, topicKeyOf };
+  function topicNames(): TopicName[] {
+    const out: TopicName[] = [];
+    const seen = new Set<string>();
+    for (const t of q.threads) {
+      const topic = placements.get(t.key)?.topic;
+      const key = topic ? "topic:" + topic.id : sessionKey(t);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const lead = (topic && leads.get(topic.id)) || t;
+      out.push({ row: `thread:${lead.key}`, title: topic ? topicTitle(topic, lead) : t.title, lead, workspace: lead.workspace.name });
+    }
+    for (const topic of topics) {
+      if (seen.has("topic:" + topic.id)) continue;
+      out.push({ row: "topic:" + topic.id, title: topic.title, lead: null, workspace: topic.sessions.at(-1)?.workspace?.name ?? null });
+    }
+    return out;
+  }
+  return { entries, order, waiting, groupOf, keyOf, bestForThread, topicAt, topicKeyOf, topicNames };
 }

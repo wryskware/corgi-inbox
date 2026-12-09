@@ -19,7 +19,7 @@ import { newThreadArgs, type FilterTarget } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
 import { activeProposals, carriedPictures, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
-import { CARD, DRAFT, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
+import { CARD, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
 import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
 import { cardBrief, cardFirstLine, spawnTitle, topicBrief } from "./spawn";
 import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
@@ -65,9 +65,8 @@ export function threadLabel(t: Thread): string {
   return `${t.workspace.name} · ${t.title || t.key} (${t.key})`;
 }
 
-const SORT_LABEL: Record<string, string> = { thread: "by thread", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
+const SORT_LABEL: Record<string, string> = { thread: "by topic", priority: "priority", kind: "kind", age: "age", workspace: "workspace" };
 
-/** The last message of the thread whose unfiled card is open, for that one opening. */
 /** One close /reopen can undo: cards (one, or a /seen batch), or a topic as it was closed. */
 type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
 /** How long after a topic was started from a card the tab still takes the session in its pane for its own. */
@@ -293,6 +292,8 @@ export class App {
     this.followSends();
     const oldKey = this.screen.openKey;
     this.screen.updateTopicKeys(this.queue());
+    // Words /restart brought back wait until the sessions are known to find their topic's input.
+    if (this.list) this.screen.settleRestored(this.queue());
     if (this.screen.openKey !== oldKey) void this.refreshHistory();
     void this.refreshThreadMessage();
   }
@@ -421,12 +422,11 @@ export class App {
     return links;
   }
 
-  /** Check on opening a draft, on thread updates, and on the one-second tick. */
+  /** Check on opening a topic, on thread updates, and on the one-second tick. */
   private async refreshThreadMessage() {
     const key = this.screen.openKey;
     const focus = this.screen.focus;
-    const thread = key?.startsWith(TOPIC) ? this.queue().topicAt(key)?.lead
-      : key?.startsWith(DRAFT) ? this.threads.find(t => DRAFT + t.key === key) : null;
+    const thread = key?.startsWith(TOPIC) ? this.queue().topicAt(key)?.lead : null;
     const path = thread?.transcript;
     const stamp = path && parserFor(thread.provider) ? transcriptStamp(path) : null;
     if (!thread || !path || !stamp) {
@@ -715,7 +715,7 @@ export class App {
       summary: t => this.summary(t),
       view: this.screen.view,
       sort: this.screen.sort,
-      drafts: this.screen.drafts,
+      kept: this.screen.keptTopics(),
       open: this.screen.folds,
       traces: this.liveTraces().map(tr => ({ thread: tr.thread, words: traceWords(tr), at: tr.at, seen: tr.seen })),
       pinned: t => this.pins.has(t),
@@ -734,7 +734,7 @@ export class App {
       threads: this.threads,
       looking: id => this.looking.has(id),
       presets: this.presets,
-      filters: () => this.filterTargets(queue.keyOf),
+      filters: () => this.filterTargets(queue),
       // Pasted pictures are kept in the state folder the cards are in.
       attach: text => attachPaste(this.d.cards.dir, text),
       ...(this.d.clipboard ? { clipboard: () => this.d.clipboard!(this.d.cards.dir) } : {}),
@@ -754,7 +754,7 @@ export class App {
         const topic = q.topicAt(key)!;
         const t = topic.lead;
         if (!t && !topic.topic && !topic.cards.length) topic.title = s.reading.title;
-        open = this.openCard(key, null, t, t ? "live" : "gone", ui, now, topic.title);
+        open = this.openCard(key, null, t, t ? "live" : "gone", ui, now);
         const session = t && topic.topic?.sessions.findLast(member => !member.left && sameAsker(member, askerOf(t)));
         open.model = session?.preset?.name ?? open.model;
         const trace = t && this.traces.get(t.key);
@@ -768,15 +768,12 @@ export class App {
           const session = w.threadOf(c);
           return this.waitOf(c, session)?.label ?? (session ? threadState(session) : "thread gone");
         } };
-      } else if (key.startsWith(DRAFT)) {
-        const t = this.threads.find(x => x.key === key.slice(DRAFT.length)) ?? null;
-        open = this.openCard(key, null, t, t ? "live" : "gone", ui, now, t?.title ?? key.slice(DRAFT.length));
       } else {
         const c = w.card(key.slice(CARD.length));
         if (c) {
           const t = w.threadOf(c);
           const state = c.party === "dispatcher" || !c.from ? "dispatcher" : !this.list ? "unknown" : t ? "live" : "gone";
-          open = this.openCard(key, c, t, state, ui, now, "");
+          open = this.openCard(key, c, t, state, ui, now);
           open.fromTopic = !!s.parentTopic;
           const back = s.focus.kind === "card" ? s.focus.back : undefined;
           if (back) open.back = back.kind === "topic" ? "topic" : "card";
@@ -786,14 +783,14 @@ export class App {
     // The selected row, for the list; the open card is drawn in its place.
     const selected = s.focus.kind === "list" ? s.focus.key : null;
     const drafted = new Set<string>();
-    for (const e of q.entries) if ((e.t === "card" || e.t === "draft") && s.hasUi(e.key) && (!s.ui(e.key).editor.empty || s.ui(e.key).pictures.length)) drafted.add(e.key);
+    for (const e of q.entries) if (e.t === "card" && s.hasUi(e.key) && (!s.ui(e.key).editor.empty || s.ui(e.key).pictures.length)) drafted.add(e.key);
     // Words left in a topic's input are marked on its session's header.
     for (const k of s.keptTopics()) {
       const lead = q.topicAt(k)?.lead;
       if (lead) drafted.add(`thread:${lead.key}`);
     }
-    const at = !key ? atMatches(s.bottom.text, this.threads) : null;
-    if (at && s.match >= at.threads.length) s.match = Math.max(0, at.threads.length - 1);
+    const at = !key ? atMatches(s.bottom.text, () => q.topicNames()) : null;
+    if (at && s.match >= at.topics.length) s.match = Math.max(0, at.topics.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
     const oldest = q.waiting.reduce<number | null>((m, c) => {
       const t = Date.parse(c.created);
@@ -819,7 +816,7 @@ export class App {
       viewLabel: this.viewLabel(),
       sortLabel: SORT_LABEL[s.sort] ?? s.sort,
       counts: { open: q.waiting.length, high, oldest },
-      bottom: { editor: s.bottom, pictures: s.bottomPictures, focused: !key, matches: at && !at.rest ? at.threads : [], match: s.match, addressed: !!at, commands: s.commandMenu(w), commandMatch: s.commandMatch },
+      bottom: { editor: s.bottom, pictures: s.bottomPictures, focused: !key, matches: at && !at.rest ? at.topics : [], match: s.match, addressed: !!at && !at.topics.length, commands: s.commandMenu(w), commandMatch: s.commandMatch },
       hint: this.hint(),
       status,
       connected: this.connected,
@@ -829,14 +826,13 @@ export class App {
     };
   }
 
-  private openCard(key: string, card: Card | null, thread: Thread | null, state: OpenCard["threadState"], ui: ReturnType<Screen["ui"]>, now: number, toTitle: string): OpenCard {
+  private openCard(key: string, card: Card | null, thread: Thread | null, state: OpenCard["threadState"], ui: ReturnType<Screen["ui"]>, now: number): OpenCard {
     const l = card ? this.looking.get(card.id) : undefined;
     return {
       key,
       card,
       thread,
       threadState: state,
-      toTitle,
       ...(!card && thread ? {
         model: this.modelOf(thread),
         summary: this.summary(thread),
@@ -859,8 +855,11 @@ export class App {
     const v = this.screen.view;
     if ("all" in v) return "everything";
     if ("workspace" in v) return this.workspaces().find(w => w.id === v.workspace)?.name ?? this.threads.find(t => t.workspace.id === v.workspace)?.workspace.name ?? `workspace ${v.workspace}`;
+    // The view holds a thread's key, or a topic's when no session of it is live.
+    const topic = this.queueCache?.topicAt(v.thread.startsWith(TOPIC) ? v.thread : "thread:" + v.thread);
+    if (topic?.title) return topic.title;
     const t = this.threads.find(x => x.key === v.thread);
-    return t?.title || this.cards.find(c => this.queueCache?.keyOf(c) === v.thread)?.from?.title || "one thread";
+    return t?.title || this.cards.find(c => this.queueCache?.keyOf(c) === v.thread)?.from?.title || "one topic";
   }
 
   private hint(): string {
@@ -873,8 +872,7 @@ export class App {
     }
     if (!s.bottom.empty || s.bottomPictures.length) {
       if (s.bottom.text.startsWith("/") && !s.bottom.text.startsWith("//")) return "↑ ↓ choose · Tab complete · Enter run · Esc hide menu";
-      const at = atMatches(s.bottom.text, this.threads);
-      if (at) return "Enter open a card to the highlighted thread · ↑ ↓ choose · nothing is sent yet · Ctrl+C clear";
+      if (s.bottom.text.startsWith("@")) return "Enter open the highlighted topic, your words in its input · ↑ ↓ choose · nothing is sent yet · Ctrl+C clear";
       return `Enter ask the dispatcher (nothing is sent anywhere without your key) · Ctrl+J new line · Ctrl+C clear${s.bottomPictures.length ? " · Backspace on an empty line removes a picture" : ""}`;
     }
     const sel = s.focus.kind === "list" ? s.focus.key : null;
@@ -883,17 +881,22 @@ export class App {
     const close = card && closable(card, !this.list || !!threadFor(card, this.threads)) ? " · Ctrl+D close" : "";
     const what = !sel
       ? "↑ ↓ move"
-      : sel.startsWith(CARD) || sel.startsWith(DRAFT)
+      : sel.startsWith(CARD)
         ? `Enter open · Tab go to its thread · Ctrl+P priority${close}`
         : sel.startsWith(TOPIC) ? "Enter open the topic · Ctrl+N name it · Ctrl+D close it"
         : sel.startsWith("thread:")
-          ? `Enter open the topic · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))} · Ctrl+N name the topic · Ctrl+D close it`
+          ? `Enter open the topic${this.typeOpens(sel) ? " · type to write to it" : ""} · Tab go to the thread · ${this.pinHint(sel.slice("thread:".length))} · Ctrl+N name the topic · Ctrl+D close it`
           : sel.startsWith("fold:")
             ? "Enter list them or fold them"
             : sel.startsWith("shipped:")
               ? "Enter object to what it shipped"
               : "";
     return `${what}${sel ? " · ↑ ↓ move" : ""} · ${keys} · / commands · type to start a card · Ctrl+C quit`;
+  }
+
+  /** Whether typing on a session's row opens its topic: its session has no card in the list. */
+  private typeOpens(row: string): boolean {
+    return !this.queueCache?.entries.some(e => e.t === "card" && `thread:${e.thread?.key}` === row);
   }
 
   private pinHint(threadKey: string): string {
@@ -1131,16 +1134,15 @@ export class App {
     this.finish(key, { ok: true, reply: note }, this.nextAfter(card) ?? (resolve ? null : key));
   }
 
-  /** A card the owner opened to a thread: filed, then its first words sent. */
-  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[], source?: string) {
-    const key = source ?? DRAFT + threadKey;
+  /** Words from an open topic's input (`key`) to its lead session: a card of yours is filed, then they are sent. */
+  private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[], key: string) {
     const t = this.threads.find(x => x.key === threadKey);
     if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
     let card: Card;
     try {
       const from = askerOf(t);
       const filedTopic = this.topicStore.filingId(from, new Date(this.now()));
-      const topic = source ? this.queue().topicAt(source)?.topic?.id ?? filedTopic : filedTopic;
+      const topic = this.queue().topicAt(key)?.topic?.id ?? filedTopic;
       card = this.d.cards.file({
         created: new Date(this.now()).toISOString(),
         origin: "owner",
@@ -1172,7 +1174,7 @@ export class App {
     if (resolve) this.rememberClose(r);
     this.loadCards();
     if (resolve) this.traceSend(t, words, pictures.length);
-    const next = source && !resolve ? CARD + card.id : this.nextAfter(null) ?? (resolve ? null : CARD + card.id);
+    const next = resolve ? this.nextAfter(null) : CARD + card.id;
     this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}${reopened}` }, next);
   }
 
@@ -1438,9 +1440,11 @@ export class App {
       + (busy.length ? " · some cards are busy, try /reopen again" : "");
   }
 
-  private filterTargets(keyOf: Queue["keyOf"]): FilterTarget[] {
+  private filterTargets(queue: Queue): FilterTarget[] {
+    const keyOf = queue.keyOf;
     const workspaces = new Map(this.workspaces().map(w => [w.id, w.name]));
-    const threads = new Map(this.threads.map(t => [t.key, t.title || t.key]));
+    // A live session is named by its topic's title, as its header shows it.
+    const threads = new Map(this.threads.map(t => [t.key, queue.topicAt("thread:" + t.key)?.title || t.title || t.key]));
     for (const t of this.threads) workspaces.set(t.workspace.id, t.workspace.name);
     for (const c of this.cards) {
       const ws = c.from?.workspace;
@@ -1452,7 +1456,8 @@ export class App {
       ...Array.from(workspaces, ([workspace, name]) => ({ name, view: { workspace } })),
       ...Array.from(threads, ([thread, name]) => ({ name, view: { thread } })),
     ];
-    const counts = new Map<string, number>([["off", 1], ["all", 1]]);
+    // A name that is one of /filter's own words gets its key added, so the word keeps its meaning.
+    const counts = new Map<string, number>([["off", 1], ["all", 1], ["topic", 1], ["thread", 1]]);
     for (const { name } of targets) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1);
     for (const target of targets) {
       if (counts.get(target.name.toLowerCase())! > 1) {

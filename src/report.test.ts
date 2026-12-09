@@ -163,7 +163,7 @@ function world(cards: Card[], threads: Thread[] = [t7, t8, t9], s: Screen): Worl
       summary: () => null,
       view: s.view,
       sort: s.sort,
-      drafts: s.drafts,
+      kept: s.keptTopics(),
       open: s.folds,
     }),
     card: id => cards.find(c => c.id === id) ?? null,

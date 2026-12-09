@@ -16,7 +16,7 @@ import { SORTS, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, type Shown } from "./proposals";
 import { FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type Queue } from "./queue";
-import { topicLines, type HistoryLine, type TopicReading } from "./topic_view";
+import { topicLines, type HistoryLine, type TopicContent, type TopicReading } from "./topic_view";
 import type { Outcome } from "./send";
 import type { Thread } from "./threads";
 import type { Key } from "./tui/input";
@@ -34,7 +34,7 @@ export type CardMode =
   /** A proposal whose text is not the owner's own words, shown in full before it goes. */
   | { kind: "confirm"; index: number };
 
-/** What the screen keeps for one card (or one unfiled card to a thread). */
+/** What the screen keeps for one card, or for one topic's input. */
 export interface CardUi {
   editor: Editor;
   /** The picked option's index among `currentChoices`. */
@@ -57,8 +57,8 @@ export interface CardUi {
 export type Effect =
   /** The owner's words to the card's live thread. */
   | { type: "send"; id: string; words: string; wantsReply: boolean; resolve: boolean; pictures?: string[] }
-  /** The first words of a card the owner opens to a thread: file it, then send. */
-  | { type: "send-new"; thread: string; source?: string; words: string; wantsReply: boolean; resolve: boolean; pictures?: string[] }
+  /** Words from an open topic's input (`source`, its key) to its lead session: a card of yours is filed, then they are sent. */
+  | { type: "send-new"; thread: string; source: string; words: string; wantsReply: boolean; resolve: boolean; pictures?: string[] }
   /** The bottom line: file an owner's card and ask the dispatcher. */
   | { type: "ask"; text: string; pictures?: string[] }
   /** Ask the dispatcher on a card. `record`: the words are the owner's new message, stored first.
@@ -106,7 +106,8 @@ export interface World {
 
 const withPics = (p: readonly string[]) => (p.length ? { pictures: [...p] } : {});
 
-export const DRAFT = "draft:";
+/** The key an older tab saved an unsent card to a thread under, in a /restart file. */
+const OLD_DRAFT = "draft:";
 export const CARD = "card:";
 export const THREAD = "thread:";
 export const TOPIC = "topic:";
@@ -115,18 +116,29 @@ function topicRow(key: string) {
   return key.startsWith(THREAD) || key.startsWith(TOPIC);
 }
 
-const VIEW_NAMES = ["all", "workspace", "thread"] as const;
+const VIEW_NAMES = ["all", "workspace", "topic"] as const;
 
-/** The threads an `@name` at the start of the bottom line points at: titles that contain the letters typed. */
-export function atMatches(text: string, threads: Thread[]): { name: string; rest: string; threads: Thread[] } | null {
+/** A topic `@name` can point at: the row that opens it, its title as the list shows it, and its live lead session. */
+export interface TopicName {
+  /** `thread:KEY` for a topic with a live session, else `topic:ID`. */
+  row: string;
+  title: string;
+  /** Null when no agent is on it. */
+  lead: Thread | null;
+  workspace: string | null;
+}
+
+/** The topics an `@name` at the start of the bottom line points at: titles that contain the letters typed,
+ * those with a live session first, then titles that start with them, then by title. */
+export function atMatches(text: string, topics: () => TopicName[]): { name: string; rest: string; topics: TopicName[] } | null {
   const m = /^@(\S*)(?:\s+([\s\S]*))?$/.exec(text);
   if (!m) return null;
-  const name = m[1].toLowerCase();
   const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const n = squash(name);
-  const hits = threads.filter(t => t.title && (!n || squash(t.title).includes(n)));
-  hits.sort((a, b) => Number(!squash(b.title).startsWith(n)) - Number(!squash(a.title).startsWith(n)) || a.title.localeCompare(b.title));
-  return { name: m[1], rest: m[2] ?? "", threads: hits };
+  const n = squash(m[1]);
+  const hits = topics().filter(t => t.title && (!n || squash(t.title).includes(n)));
+  const starts = (t: TopicName) => squash(t.title).startsWith(n);
+  hits.sort((a, b) => Number(!a.lead) - Number(!b.lead) || Number(!starts(a)) - Number(!starts(b)) || a.title.localeCompare(b.title));
+  return { name: m[1], rest: m[2] ?? "", topics: hits };
 }
 
 /** Names the set of choices a card shows now, so a pick can be tied to the set it was made among. */
@@ -159,13 +171,13 @@ export class Screen {
   view: CardView = { all: true };
   sort: Sort = "thread";
   folds = { shipped: false, working: false, quiet: false };
-  /** Threads with an unfiled card the owner is writing, by thread key. */
-  drafts: string[] = [];
   note = "";
   /** Lines the list is scrolled by; `follow` keeps the focus in view. */
   scroll = 0;
   follow = true;
   private uis = new Map<string, CardUi>();
+  /** Topic inputs brought back by /restart, until the sessions are known (`settleRestored`). */
+  private restored = new Set<CardUi>();
 
   /** The editable text, picks and pictures that belong to this tab. */
   restartDrafts() {
@@ -174,12 +186,19 @@ export class Screen {
     return { bottom: this.bottom.text, pictures: this.bottomPictures, cards };
   }
 
+  /** Brings back what `restartDrafts` saved. A file from an older tab may hold an unsent card to a thread
+   * (`draft:THREAD`): its words come back in that session's topic, after any words kept there. */
   restoreDrafts(saved: ReturnType<Screen["restartDrafts"]>) {
     this.bottom.set(saved.bottom);
     this.bottomPictures = saved.pictures;
     for (const d of saved.cards) {
-      if (d.key.startsWith(DRAFT)) this.draftTo(d.key.slice(DRAFT.length));
-      const u = this.ui(d.key);
+      const key = d.key.startsWith(OLD_DRAFT) ? "topic:~" + d.key.slice(OLD_DRAFT.length) : d.key;
+      const u = this.ui(key);
+      if (key.startsWith(TOPIC)) {
+        addWords(u, d.text, d.pictures);
+        this.restored.add(u);
+        continue;
+      }
       u.editor.set(d.text);
       u.pictures = d.pictures;
       u.pick = d.pick;
@@ -188,7 +207,29 @@ export class Screen {
     this.select(null);
   }
 
-  /** A card's screen state, by row key (`card:ID` or `draft:THREAD`). */
+  /** Once the sessions are known: words /restart brought back for a topic no agent is on have no input to wait
+   * in, so they go to the bottom line, and the status line says so. */
+  settleRestored(queue: Queue) {
+    if (!this.restored.size) return;
+    let moved = 0;
+    for (const [key, u] of [...this.uis]) {
+      if (!this.restored.has(u) || queue.topicAt(key)?.lead) continue;
+      if (!u.editor.empty || u.pictures.length) {
+        this.bottom.set(this.bottom.empty ? u.editor.text : joinWords(this.bottom.text, u.editor.text));
+        for (const p of u.pictures) if (!this.bottomPictures.includes(p)) this.bottomPictures.push(p);
+        moved++;
+      }
+      if (this.openKey !== key) this.dropUi(key);
+      else {
+        u.editor.clear();
+        u.pictures = [];
+      }
+    }
+    this.restored.clear();
+    if (moved) this.note = `words you had not sent to ${moved === 1 ? "a session that is gone are" : `${moved} sessions that are gone are`} on the bottom line`;
+  }
+
+  /** A card's or a topic's screen state, by its key (`card:ID`, `topic:ID` or `topic:~SESSION`). */
   ui(key: string): CardUi {
     let u = this.uis.get(key);
     if (!u) {
@@ -246,9 +287,15 @@ export class Screen {
     for (const [old, ui] of this.uis) {
       if (!old.startsWith("topic:~") || ui.mode.kind === "sending") continue;
       const key = queue.topicAt(old)?.key;
-      if (!key || key === old || this.hasUi(key)) continue;
+      if (!key || key === old) continue;
+      // Words kept under both keys are one topic's: they join, the older ones first.
+      const into = this.uis.get(key);
+      if (into?.mode.kind === "sending") continue;
       this.uis.delete(old);
-      this.uis.set(key, ui);
+      if (into) {
+        addWords(into, ui.editor.text, ui.pictures);
+        if (this.restored.has(ui)) this.restored.add(into);
+      } else this.uis.set(key, ui);
       if (this.focus.kind === "topic" && this.focus.key === old) this.focus.key = key;
       if (this.parentTopic?.key === old) this.parentTopic.key = key;
       const back = this.focus.kind === "card" ? this.focus.back : undefined;
@@ -276,14 +323,12 @@ export class Screen {
         if (u.proposal >= n) u.proposal = Math.max(0, n - 1);
       }
     }
-    this.drafts = this.drafts.filter(k => w.threads.some(t => t.key === k) || !w.known);
     const k = this.openKey;
     if (k?.startsWith(CARD) && !w.card(k.slice(CARD.length)) && this.ui(k).mode.kind !== "sending") {
       this.focus = { kind: "list", key: null };
       this.note = "that card closed";
       this.dropUi(k);
     }
-    if (k?.startsWith(DRAFT) && !this.drafts.includes(k.slice(DRAFT.length))) this.focus = { kind: "list", key: null };
     if (this.focus.kind === "list" && this.focus.key && !w.queue.order.includes(this.focus.key)) this.focus = { kind: "list", key: null };
   }
 
@@ -400,7 +445,7 @@ export class Screen {
       return this.actOnLine(hit.slice(11), this.openKey, w);
     }
     if (hit.startsWith("in:")) return []; // inside the open card
-    if (hit.startsWith(CARD) || hit.startsWith(DRAFT)) {
+    if (hit.startsWith(CARD)) {
       this.open(hit);
       return [];
     }
@@ -447,7 +492,6 @@ export class Screen {
     if (!key) return null;
     if (key.startsWith(TOPIC)) return w.queue.topicAt(key)?.lead ?? null;
     if (key.startsWith(THREAD)) return w.threads.find(t => t.key === key.slice(THREAD.length)) ?? null;
-    if (key.startsWith(DRAFT)) return w.threads.find(t => t.key === key.slice(DRAFT.length)) ?? null;
     const c = key.startsWith(CARD) ? w.card(key.slice(CARD.length)) : key.startsWith("shipped:") ? w.card(key.slice(8)) : null;
     return c ? w.threadOf(c) : null;
   }
@@ -458,23 +502,34 @@ export class Screen {
     return this.threadOfKey(key, w)?.workspace.id ?? card?.from?.workspace?.id ?? null;
   }
 
-  /** Everything → this workspace → this thread → everything. */
-  cycleView(w: World) {
+  /** The view's key for the selected row's topic: its session's thread key, else its card's group. */
+  private topicView(w: World): string | null {
     const key = this.selectedKey;
-    const t = this.threadOfKey(key, w);
     const card = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
+    return this.threadOfKey(key, w)?.key ?? (card ? w.queue.keyOf(card) : null);
+  }
+
+  /** Everything → this workspace → this topic → everything. */
+  cycleView(w: World) {
     const ws = this.focusedWorkspace(w);
-    const thread = t?.key ?? (card ? w.queue.keyOf(card) : null);
+    const thread = this.topicView(w);
     if ("all" in this.view) this.view = ws !== null ? { workspace: ws } : thread ? { thread } : { all: true };
     else if ("workspace" in this.view) this.view = thread ? { thread } : { all: true };
     else this.view = { all: true };
-    if ("all" in this.view && key === null) this.note = "select a card or a thread to narrow the view to it";
+    if ("all" in this.view && this.selectedKey === null) this.note = "select a card or a topic to narrow the view to it";
+  }
+
+  /** `/filter topic`: the view narrows to the selected row's topic. False when nothing is selected that has one. */
+  narrowToTopic(w: World): boolean {
+    const thread = this.topicView(w);
+    if (thread) this.view = { thread };
+    return !!thread;
   }
   cycleSort() {
     this.sort = SORTS[(SORTS.indexOf(this.sort) + 1) % SORTS.length];
   }
   viewName(): (typeof VIEW_NAMES)[number] {
-    return "all" in this.view ? "all" : "workspace" in this.view ? "workspace" : "thread";
+    return "all" in this.view ? "all" : "workspace" in this.view ? "workspace" : "topic";
   }
 
   private retag(id: string, w: World): Effect[] {
@@ -511,23 +566,19 @@ export class Screen {
     return true;
   }
 
-  /** The unfiled card to a thread, made if it is not there yet; the caller opens it. */
-  private draftTo(tk: string): string {
-    if (!this.drafts.includes(tk)) this.drafts.push(tk);
-    return DRAFT + tk;
+  /** The key a topic's input is kept under: its own, or the one a pending first send started with. */
+  private inputKey(topic: TopicContent, w: World): string {
+    for (const [old, ui] of this.uis) {
+      if (ui.mode.kind === "sending" && old.startsWith("topic:~") && w.queue.topicAt(old)?.key === topic.key) return old;
+    }
+    return topic.key;
   }
 
   private openTopic(row: string, w: World) {
     const topic = w.queue.topicAt(row);
     if (!topic) return;
     // A pending first send still finishes under the key it started with.
-    let key = topic.key;
-    for (const [old, ui] of this.uis) {
-      if (ui.mode.kind === "sending" && old.startsWith("topic:~") && w.queue.topicAt(old)?.key === key) {
-        key = old;
-        break;
-      }
-    }
+    const key = this.inputKey(topic, w);
     this.ui(key).scroll = 0;
     const first = topic.cards.find(c => !c.ships_unless);
     this.focus = {
@@ -536,6 +587,19 @@ export class Screen {
     };
     this.follow = true;
     this.note = "";
+  }
+
+  /** Opens the topic of `row` with `text` and `pictures` in its input, after any words kept there, the cursor at their
+   * end. Nothing is sent. False, and nothing opens, when it has no input to take them: no agent is on it, or a send
+   * from it is on its way. */
+  private intoTopic(row: string, w: World, text: string, pictures: readonly string[]): boolean {
+    const topic = w.queue.topicAt(row);
+    if (!topic?.lead || this.uis.get(this.inputKey(topic, w))?.mode.kind === "sending") return false;
+    this.openTopic(row, w);
+    const u = this.ui(this.openKey!);
+    addWords(u, text, pictures);
+    u.note = "";
+    return true;
   }
 
   private actOnLine(line: string | null, key: string, w: World): Effect[] {
@@ -565,19 +629,25 @@ export class Screen {
   private listKey(e: Key, w: World): Effect[] {
     const sel = this.focus.kind === "list" ? this.focus.key : null;
     const b = this.bottom;
-    const at = atMatches(b.text, w.threads);
+    const at = atMatches(b.text, () => w.queue.topicNames());
     const bottomEmpty = b.empty && !this.bottomPictures.length;
-    // Typing (or pasting) on a thread's line that has no card opens a card to that thread.
-    const toThread = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel.slice(THREAD.length) : null;
+    // Typing (or pasting) on a session's row, or its topic's header, when the session has no card opens its topic,
+    // the words in its input.
+    const toTopic = bottomEmpty && sel?.startsWith(THREAD) && !this.threadHasCard(sel.slice(THREAD.length), w) ? sel : null;
     if ("text" in e) {
       this.commandMatch = 0;
       this.dismissed = null;
-      if (toThread) {
-        const u = this.ui(DRAFT + toThread);
-        const picture = this.attached(e, u.pictures, w, n => (u.note = n));
-        if (picture || !e.text.startsWith("/")) {
-          if (!picture) u.editor.insert(e.text);
-          this.open(this.draftTo(toThread));
+      if (toTopic) {
+        const pictures: string[] = [];
+        let note = "";
+        const picture = this.attached(e, pictures, w, n => (note = n));
+        if ((picture || !e.text.startsWith("/")) && this.intoTopic(toTopic, w, picture ? "" : e.text, pictures)) {
+          this.ui(this.openKey!).note = note;
+          return [];
+        }
+        if (picture) {
+          // A send from that topic is on its way: the pictures wait on the bottom line.
+          this.attach(note ? { error: note } : { pictures }, this.bottomPictures, n => (this.note = n));
           return [];
         }
       }
@@ -628,7 +698,7 @@ export class Screen {
           return [{ type: "ask", text, ...withPics(pictures) }];
         }
         if (!sel) return [];
-        if (sel.startsWith(CARD) || sel.startsWith(DRAFT)) this.open(sel);
+        if (sel.startsWith(CARD)) this.open(sel);
         else if (topicRow(sel)) this.openTopic(sel, w);
         else if (sel.startsWith("fold:")) this.toggleFold(sel);
         else if (sel.startsWith("shipped:")) return [{ type: "object", id: sel.slice(8) }];
@@ -640,8 +710,8 @@ export class Screen {
       case "up":
       case "down": {
         const dir = e.name === "up" ? -1 : 1;
-        if (at && at.threads.length && !at.rest) {
-          this.match = Math.max(0, Math.min(at.threads.length - 1, this.match + dir));
+        if (at && at.topics.length && !at.rest) {
+          this.match = Math.max(0, Math.min(at.topics.length - 1, this.match + dir));
           return [];
         }
         if (!b.empty && b.vertical(dir)) return [];
@@ -670,12 +740,7 @@ export class Screen {
         const r = w.clipboard?.();
         if (!r) return [];
         if ("error" in r) this.note = r.error;
-        else if (toThread) {
-          const key = this.draftTo(toThread);
-          const u = this.ui(key);
-          this.attach(r, u.pictures, n => (u.note = n));
-          this.open(key);
-        } else this.attach(r, this.bottomPictures, n => (this.note = n));
+        else if (!toTopic || !this.intoTopic(toTopic, w, "", r.pictures)) this.attach(r, this.bottomPictures, n => (this.note = n));
         return [];
       }
       case "ctrl-f":
@@ -713,23 +778,31 @@ export class Screen {
     return w.queue.entries.some(x => x.t === "card" && x.thread?.key === tk);
   }
 
-  /** `@name words` on the bottom line: a card to that thread, its words in the input; nothing is sent yet. */
+  /** `@name words` on the bottom line: that topic opens with the words and the bottom line's pictures in its input;
+   * nothing is sent yet. A topic no agent is on opens too, and the words stay on the bottom line: it has no input. */
   private addressed(at: NonNullable<ReturnType<typeof atMatches>>, w: World): Effect[] {
-    const t = at.threads[Math.min(this.match, at.threads.length - 1)];
+    const t = at.topics[Math.min(this.match, at.topics.length - 1)];
     if (!t) {
-      this.note = `no live thread's title matches "${at.name}"`;
+      this.note = `no topic's title matches "${at.name}"`;
       return [];
     }
-    if (!this.drafts.includes(t.key)) this.drafts.push(t.key);
-    const key = DRAFT + t.key;
-    const u = this.ui(key);
-    const ed = u.editor;
-    if (at.rest) ed.set(ed.empty ? at.rest : `${ed.text}\n${at.rest}`);
-    for (const p of this.bottomPictures) if (!u.pictures.includes(p)) u.pictures.push(p);
-    this.bottomPictures = [];
-    this.bottom.clear();
-    this.match = 0;
-    this.open(key);
+    const words = !!at.rest || this.bottomPictures.length > 0;
+    if (this.intoTopic(t.row, w, at.rest, this.bottomPictures)) {
+      this.bottomPictures = [];
+      this.bottom.clear();
+      this.match = 0;
+      return [];
+    }
+    if (t.lead) {
+      this.note = "a send from that topic is on its way: your words stay here until it is done";
+      return [];
+    }
+    if (!words) {
+      this.bottom.clear();
+      this.match = 0;
+    }
+    this.openTopic(t.row, w);
+    if (words) this.note = "no agent is on this topic, so it has no input: your words stay on the bottom line";
     return [];
   }
 
@@ -750,9 +823,8 @@ export class Screen {
   private cardKey(e: Key, key: string, w: World): Effect[] {
     const u = this.ui(key);
     const isTopic = key.startsWith(TOPIC);
-    const isDraft = key.startsWith(DRAFT) || isTopic;
-    const card = isDraft ? null : w.card(key.slice(CARD.length));
-    if (!isDraft && !card && u.mode.kind !== "sending") {
+    const card = isTopic ? null : w.card(key.slice(CARD.length));
+    if (!isTopic && !card && u.mode.kind !== "sending") {
       this.select(null);
       return [];
     }
@@ -772,7 +844,7 @@ export class Screen {
     if (name === "ctrl-f") return this.cycleView(w), [];
     if (name === "ctrl-r") return this.cycleSort(), [];
     if (m.kind === "sending") {
-      if (name === "esc") this.leave(key, u);
+      if (name === "esc") this.leave(key);
       return [];
     }
     if (m.kind === "failed") {
@@ -793,7 +865,7 @@ export class Screen {
     if (card && w.looking(id) && name === "esc") return [{ type: "cancel", id }];
     if (isTopic && this.reading) {
       const topic = w.queue.topicAt(key)!;
-      if (name === "esc") { this.leave(key, u); return []; }
+      if (name === "esc") { this.leave(key); return []; }
       if (name === "ctrl-n" || name === "ctrl-d") {
         // Words or pictures in the input are yours to send or clear first.
         if (!u.editor.empty || u.pictures.length) {
@@ -819,35 +891,25 @@ export class Screen {
         u.scroll = 0;
         this.reading.showInput = true;
       }
-      return this.draftKey(e, key, u, w, topic.lead.key);
+      return this.topicInput(e, key, u, w, topic.lead.key);
     }
-    if (isDraft) return this.draftKey(e, key, u, w, key.slice(DRAFT.length));
-    if (name === "ctrl-t") return this.takeOffer(card!, u);
-    const proposals = activeProposals(card!);
-    const withDispatcher = card!.party === "dispatcher" || proposals.length > 0;
-    if (withDispatcher) return this.ownerKey(e, card!, u, proposals, w);
-    return this.agentKey(e, card!, u, w);
+    if (!card) return [];
+    if (name === "ctrl-t") return this.takeOffer(card, u);
+    const proposals = activeProposals(card);
+    const withDispatcher = card.party === "dispatcher" || proposals.length > 0;
+    if (withDispatcher) return this.ownerKey(e, card, u, proposals, w);
+    return this.agentKey(e, card, u, w);
   }
 
-  /** Esc out of a card: back to the list, its row selected. An empty unfiled card goes away. */
-  private leave(key: string, u: CardUi) {
+  /** Esc out of a card or a topic: back to where it was opened from, else to the list, a card's row selected. */
+  private leave(key: string) {
     if (this.goBack()) return;
     if (this.parentTopic) {
       this.focus = { ...this.parentTopic };
       this.follow = true;
       return;
     }
-    if (key.startsWith(TOPIC)) {
-      this.select(null);
-      return;
-    }
-    if (key.startsWith(DRAFT) && u.editor.empty && !u.pictures.length && u.mode.kind === "edit") {
-      this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
-      this.dropUi(key);
-      this.select(null);
-      return;
-    }
-    this.select(key);
+    this.select(key.startsWith(TOPIC) ? null : key);
   }
 
   /** Keys every card's input shares. Returns null when the key is not one of them. */
@@ -860,7 +922,7 @@ export class Screen {
     }
     switch (e.name) {
       case "esc":
-        this.leave(key, u);
+        this.leave(key);
         return [];
       case "backspace":
         // On an empty input Backspace drops the newest picture first (then, on an agent's card, the pick).
@@ -898,13 +960,14 @@ export class Screen {
     return null;
   }
 
-  private draftKey(e: Key, key: string, u: CardUi, w: World, tk: string): Effect[] {
+  /** The open topic's input: its words go to the lead session `tk`. */
+  private topicInput(e: Key, key: string, u: CardUi, w: World, tk: string): Effect[] {
     const c = this.common(e, key, u, null, w);
     if (c) return c;
     if (!("name" in e)) return [];
     if (e.name === "enter" || e.name === "alt-enter" || e.name === "ctrl-s") {
       // In an open topic, `/new` proposes a new topic from it, and `//new` sends a literal `/new`.
-      const command = key.startsWith(TOPIC) ? cardCommand(u.editor.text) : null;
+      const command = cardCommand(u.editor.text);
       if (command && "name" in command) return this.spawn(key, command.args, u);
       const typed = command ? command.literal : u.editor.text;
       // The words go exactly as typed; only an input of nothing but spaces counts as empty.
@@ -920,7 +983,7 @@ export class Screen {
       u.mode = { kind: "sending" };
       u.note = "";
       const keep = e.name !== "enter";
-      return [{ type: "send-new", thread: tk, ...(key.startsWith(TOPIC) && { source: key }), words, wantsReply: keep, resolve: !keep, ...withPics(u.pictures) }];
+      return [{ type: "send-new", thread: tk, source: key, words, wantsReply: keep, resolve: !keep, ...withPics(u.pictures) }];
     }
     u.editor.key(e);
     return [];
@@ -1106,7 +1169,6 @@ export class Screen {
     const u = this.ui(key);
     if (outcome.ok) {
       this.dropUi(key);
-      if (key.startsWith(DRAFT)) this.drafts = this.drafts.filter(k => k !== key.slice(DRAFT.length));
       if (this.openKey === key || (this.focus.kind === "list" && this.focus.key === key)) {
         // A new topic's proposal returns to the card or topic it was made from.
         if (!(this.openKey === key && this.goBack())) {
@@ -1121,14 +1183,13 @@ export class Screen {
     }
   }
 
-  /** A card filed from an unfiled one whose send failed: its screen state moves to the card. */
+  /** A card filed from a topic's input whose send failed: the input's state moves to the card. */
   rekey(from: string, to: string) {
     const u = this.uis.get(from);
     if (u) {
       this.uis.delete(from);
       this.uis.set(to, u);
     }
-    if (from.startsWith(DRAFT)) this.drafts = this.drafts.filter(k => k !== from.slice(DRAFT.length));
     if (this.openKey === from) this.focus = { kind: "card", key: to };
   }
 
@@ -1178,6 +1239,17 @@ export class Screen {
     this.follow = true;
     return true;
   }
+}
+
+/** Words after an input's own: on a line of their own, unless what is there ends in a space or a line break. */
+function joinWords(before: string, after: string): string {
+  return !before ? after : !after ? before : before + (/\s$/.test(before) ? "" : "\n") + after;
+}
+
+/** Words and pictures added to an input after what it holds, the cursor at the end; each picture once. */
+function addWords(u: CardUi, text: string, pictures: readonly string[]) {
+  u.editor.set(joinWords(u.editor.text, text));
+  for (const p of pictures) if (!u.pictures.includes(p)) u.pictures.push(p);
 }
 
 /** Every picture on a card, the question's first, then each message's. */

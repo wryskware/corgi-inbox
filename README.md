@@ -55,8 +55,9 @@ searching, writing the answer), how long it has taken, and the model it runs on.
 
 ![The dispatcher answering, then proposing a new thread](docs/img/dispatcher.png)
 
-To skip the dispatcher, start with `@` and a few letters of a thread's title. That opens a card straight
-to that thread, with no model call.
+To skip the dispatcher, start with `@` and a few letters of a topic's title. That opens the topic with your
+words in its input, with no model call, and nothing is sent until Enter there. Typing on a session's row in
+the list does the same for its topic.
 
 ### Commands
 
@@ -95,8 +96,8 @@ you can edit.
 
 ### Sort, filter and tag
 
-Ctrl+R changes the sort: by thread, priority, kind, age or workspace. Ctrl+F narrows the view to one
-workspace or one thread. Ctrl+P changes a card's priority, and your tag sticks.
+Ctrl+R changes the sort: by topic, priority, kind, age or workspace. Ctrl+F narrows the view to one
+workspace or one topic. Ctrl+P changes a card's priority, and your tag sticks.
 
 ![The list, sorted by priority](docs/img/list.png)
 
