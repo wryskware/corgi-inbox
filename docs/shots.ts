@@ -274,6 +274,9 @@ function tab(columns: number, rows: number, seedMore?: (state: string, store: Ca
       agents: THREADS.filter(t => t.ws === w.id).map(t => ({ pane: t.pane, headless: null, title: t.title, provider: "claude", section: t.section, needs_input: t.needs ?? false, unread: false, status: t.status, detail: "" })),
     })),
   };
+  // The threads are first seen a while before the picture, so their waits read as minutes. (Set before the tab
+  // is built: it reads the clock as it starts.)
+  let clock = NOW - 23 * 60_000;
   const app = new App({
     corgi,
     corgiBin: "/nonexistent/corgi",
@@ -294,8 +297,6 @@ function tab(columns: number, rows: number, seedMore?: (state: string, store: Ca
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise<void>(r => setImmediate(r));
   };
-  // The threads are first seen a while before the picture, so their waits read as minutes.
-  let clock = NOW - 23 * 60_000;
   const ready = async () => {
     app.loadCards();
     app.onWatch(watch);
@@ -498,6 +499,13 @@ await shot("continue", 112, 44, async t => {
   t.app.screen.select("topic:" + t.extra);
   await t.keys(ENTER, "the sender address is on their list now, go on with the sandbox run", ENTER);
   await t.until(() => !!t.app.view().open?.proposals.length, "");
+}, seedGone);
+await shot("merge", 112, 30, async t => {
+  // A thread started by hand for work an older topic already holds: /merge on its row, and the first Enter
+  // says what will happen.
+  if (t.app.view().open) await t.keys(ESC);
+  t.app.screen.select("thread:pane:13");
+  await t.keys("/merge returns", ENTER);
 }, seedGone);
 await shot("ask-about", 112, 44, async t => {
   // Ctrl+O in a report, in plain words: your card about it, and the dispatcher's proposals.

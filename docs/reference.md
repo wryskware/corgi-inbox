@@ -169,6 +169,8 @@ A merge or a move hands no card to a session that was already there: a card whos
 stays as it is, and answering it asks the dispatcher where your words should go. A thread that starts
 on the topic afterwards takes the topic's open cards as usual.
 
+![/merge typed on a thread's row: the first Enter says which topic it merges into and what goes there](img/merge.png)
+
 **Moving a card.** Type `/move NAME` in an open card, or on the bottom line with its row selected.
 Enter moves it immediately and reopens a closed destination. The card records its previous topic and
 keeps its turn and the session that receives your answer. Use another move to put it back. Only an open

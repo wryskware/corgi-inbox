@@ -75,10 +75,13 @@ starting the thread. `/seen` closes reports in your current view, `/reopen` undo
 and `/help` lists every command and key. In a card or an open topic, `/new`
 starts a new topic from what you are reading, briefed from it and linked
 back, after you confirm it.
-In an open topic, `/merge NAME` previews the session and card counts before a second Enter confirms the merge.
-In an open card, `/move NAME` moves just that
-card immediately and keeps replies with the session that asked. Both commands also work on a selected list row.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
+
+When work ends up on the wrong topic, `/merge NAME` folds one topic into another: the first Enter says what
+will move, and Enter again does it. `/move NAME` in a card puts just that card on another topic at once, and
+your answer still goes to the session that asked. Both also work on the bottom line for the selected row.
+
+![/merge typed on a thread's row: the first Enter says which topic it merges into and what goes there](docs/img/merge.png)
 
 An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card
 shows the offer, and Ctrl+T starts it through the same confirm step.
