@@ -114,6 +114,10 @@ you can edit.
 Ctrl+R changes the sort: by topic, priority, kind, age or workspace. Ctrl+F narrows the view to one
 workspace or one topic. Ctrl+P changes a card's priority, and your tag sticks.
 
+Ctrl+G opens the first card that waits on you, from anywhere, and the next one after it when pressed
+again. A card that comes in while the list sits untouched for three seconds opens by itself
+(`WHISTLE_POP=off` turns that off).
+
 ![The list, sorted by priority](docs/img/list.png)
 
 ### What does not need you stays out of the way

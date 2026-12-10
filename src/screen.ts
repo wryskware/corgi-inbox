@@ -12,7 +12,7 @@
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
 import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type Card, type Priority } from "./cards";
 import { cardCommand, completions, parseCommand, type Command, type FilterTarget } from "./commands";
-import { SORTS, type CardView, type Sort } from "./order";
+import { rankCompare, SORTS, waitsOnOwner, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, standingProposals, type Shown } from "./proposals";
 import { FOLD_QUIET, FOLD_SHIPPED, FOLD_WORKING, type Queue } from "./queue";
@@ -359,9 +359,22 @@ export class Screen {
       return [];
     }
     if (this.naming) return this.nameKey(e);
+    if ("name" in e && e.name === "ctrl-g") return this.nextWaiting(w), [];
     const k = this.openKey;
     if (k) return this.cardKey(e, k, w);
     return this.listKey(e, w);
+  }
+
+  /** Ctrl+G, anywhere: the best card that waits on you opens. With a card that waits open, the next one in rank
+   * after it, and round to the best again. What is typed stays where it was typed. */
+  private nextWaiting(w: World) {
+    const waiting = w.queue.waiting.filter(waitsOnOwner).sort(rankCompare);
+    const open = this.openKey;
+    const next = waiting[(waiting.findIndex(c => CARD + c.id === open) + 1) % Math.max(1, waiting.length)];
+    if (next && CARD + next.id !== open) return this.open(CARD + next.id);
+    const say = waiting.length ? "no other card waits on you" : "no card waits on you";
+    if (open) this.ui(open).note = say;
+    else this.note = say;
   }
 
   /** Ctrl+N: the topic's title becomes an input holding it, the cursor at its end. */

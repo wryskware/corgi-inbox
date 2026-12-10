@@ -329,7 +329,8 @@ describe("the highlight", () => {
 
   test("the wheel takes it off and still scrolls", async () => {
     const threads = [7, 8, 9, 10, 11].map(p => ({ pane: p, title: `Thread ${p}` }));
-    const h = harness({ copy: () => {}, columns: 60, rows: 18, threads });
+    // 19 rows: the list's hints take four lines at this width (Ctrl+G is named while a card waits).
+    const h = harness({ copy: () => {}, columns: 60, rows: 19, threads });
     const raw = rawRows(h);
     for (const t of threads) h.file(t.pane, { question: `Question about ${t.pane}?` });
     await h.ready();
@@ -398,7 +399,8 @@ describe("double clicks", () => {
   test("on a card's row: the card opens once and the second click does nothing at all, even where the open card now draws an option", async () => {
     const copied: string[] = [];
     const threads = [7, 8, 9, 10, 11].map(p => ({ pane: p, title: `Thread ${p}` }));
-    const h = harness({ copy: t => copied.push(t), columns: 60, rows: 23, threads });
+    // 24 rows: the hints under an open card take one more line at this width (Ctrl+G is named while another card waits).
+    const h = harness({ copy: t => copied.push(t), columns: 60, rows: 24, threads });
     const cards = threads.map(t => h.file(t.pane, { question: `Question about ${t.pane}?` }));
     await h.ready();
     await h.keys(ESC);

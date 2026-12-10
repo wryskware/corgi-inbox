@@ -55,6 +55,25 @@ export interface AppDeps {
   clipboard?: (state: string) => { pictures: string[] } | { error: string };
   /** A mouse selection's text to the clipboard. With none given a selection still draws and nothing is copied. */
   copy?: (text: string) => void;
+  /** How long the list must sit untouched before a new card opens by itself, in milliseconds; null turns that off.
+   * `POP_IDLE_MS` when not given. */
+  popIdleMs?: number | null;
+}
+
+/** How long the list must sit untouched before a new card opens by itself. */
+export const POP_IDLE_MS = 3000;
+/** How long keys and clicks are dropped after a card opened by itself: one meant for the list must not act on the card. */
+export const POP_GUARD_MS = 1000;
+
+/** `WHISTLE_POP`: `off` (or `0`, `no`, `false`) for no card opening by itself, a number for the idle seconds it
+ * waits; anything else, or nothing, is the default. */
+export function popIdleFrom(value: string | undefined): number | null | undefined {
+  const v = value?.trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === "off" || v === "no" || v === "false") return null;
+  const seconds = Number(v);
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return seconds === 0 ? null : Math.round(seconds * 1000);
 }
 
 /** Two clicks on the same cell this close together are a double click. */
@@ -125,6 +144,13 @@ export class App {
   private stopCardsWatch: (() => void) | null = null;
   private stopTopicsWatch: (() => void) | null = null;
   private cardsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Cards that came in, or came back to you with a reply, since your last key or click with the list showing, and
+   * that you have not opened: the ones that open by themselves when the list sits idle (`maybePop`). */
+  private fresh = new Set<string>();
+  /** When the last key or click came in; the start of the run before any. */
+  private lastInput: number;
+  /** Keys and clicks are dropped until this time, after a card opened by itself. */
+  private popGuard = 0;
   /** The head line of a card of yours whose card (`about`) is closed, by that card's id: read once. */
   private aboutClosed = new Map<string, NonNullable<OpenCard["about"]>>();
   /** Topic and session pairings the list has already asked an identity for (`awaitsIdentity`). */
@@ -176,6 +202,7 @@ export class App {
       this.presetsError = l.error ? `presets: ${l.error}; using the built-in list` : null;
     }
     this.topicStore = new TopicStore(d.cards.dir);
+    this.lastInput = this.now();
     this.pins = new Pins(d.state, () => this.now());
   }
 
@@ -230,6 +257,7 @@ export class App {
     this.tick = setInterval(() => {
       void this.refreshThreadMessage();
       if (++n % 15 === 0) this.loadCards();
+      this.maybePop();
       if (this.looking.size || n % 15 === 0) this.draw();
     }, 1000);
     this.startSpinner();
@@ -651,12 +679,46 @@ export class App {
         if (c.ships_unless || CARD + c.id === open) continue;
         const was = before.get(c.id);
         const last = c.messages[c.messages.length - 1];
-        if (was === undefined && c.origin === "agent" && c.turn === "owner")
+        if (was === undefined && c.origin === "agent" && c.turn === "owner") {
           this.status = `${c.kind === "report" ? "a report" : "new card"} from ${c.from?.title || "a thread"}: ${headline(c)}`;
-        else if (was !== undefined && c.messages.length > was && last?.from === "agent") this.status = `a reply on "${headline(c)}"`;
+          this.fresh.add(c.id);
+        } else if (was !== undefined && c.messages.length > was && last?.from === "agent") {
+          this.status = `a reply on "${headline(c)}"`;
+          if (c.turn === "owner") this.fresh.add(c.id);
+        }
       }
     }
     this.checkTurns();
+    this.maybePop();
+  }
+
+  /** A new card opens by itself when the list has sat untouched for a while: nothing is open, nothing is typed on the
+   * bottom line, no help or naming is up, and no key or click came in for `popIdleMs`. The best of the new ones in
+   * the view opens. A key or click with the list showing makes every card there seen (`onInput`), so a card opens
+   * by itself only when nothing was pressed since it came in, and at most once. For a moment after, keys and clicks
+   * are dropped (`popGuard`), so one meant for the list does not answer or close the card. */
+  private maybePop() {
+    const idle = this.d.popIdleMs === undefined ? POP_IDLE_MS : this.d.popIdleMs;
+    if (idle === null || this.closed || this.restartAfterSend || !this.fresh.size) return;
+    const s = this.screen;
+    const open = s.openKey;
+    for (const id of [...this.fresh]) {
+      const c = this.cards.find(x => x.id === id);
+      if (!c || c.turn !== "owner" || CARD + id === open) this.fresh.delete(id);
+    }
+    if (!this.fresh.size || open !== null || s.naming || s.helpScroll !== null || !s.bottom.empty || s.bottomPictures.length) return;
+    const now = this.now();
+    if (now - this.lastInput < idle) return;
+    const q = this.queue();
+    const best = nextCard(q.waiting.filter(c => this.fresh.has(c.id)), null, q.keyOf);
+    if (!best) return;
+    this.fresh.delete(best.id);
+    s.openCard(best.id);
+    this.popGuard = now + POP_GUARD_MS;
+    this.status = `opened the new ${best.kind === "report" ? "report" : "card"} from ${best.from?.title || "a thread"} · Esc back to the list`;
+    void this.refreshHistory();
+    void this.refreshThreadMessage();
+    this.draw();
   }
 
   /** A card that waited on its thread, whose thread ended its turn without replying, comes back to the owner. */
@@ -982,7 +1044,8 @@ export class App {
     if (s.naming) return NAMING_HINT;
     if (s.openKey) {
       const c = s.openKey.startsWith(CARD) ? this.cards.find(x => CARD + x.id === s.openKey) : null;
-      return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${keys} · PgUp PgDn scroll · Esc back`;
+      const other = this.queueCache?.waiting.some(x => CARD + x.id !== s.openKey) ? "Ctrl+G next waiting card · " : "";
+      return `${c ? `Ctrl+P priority (${c.priority}) · ` : ""}${other}${keys} · PgUp PgDn scroll · Esc back`;
     }
     if (!s.bottom.empty || s.bottomPictures.length) {
       if (s.bottom.text.startsWith("/") && !s.bottom.text.startsWith("//")) return "↑ ↓ choose · Tab complete · Enter run · Esc hide menu";
@@ -1005,7 +1068,8 @@ export class App {
             : sel.startsWith("shipped:")
               ? "Enter object to what it shipped"
               : "";
-    return `${what}${sel ? " · ↑ ↓ move" : ""} · ${keys} · / commands · type to start a card · Ctrl+C quit`;
+    const go = this.queueCache?.waiting.length ? " · Ctrl+G first waiting card" : "";
+    return `${what}${sel ? " · ↑ ↓ move" : ""}${go} · ${keys} · / commands · type to start a card · Ctrl+C quit`;
   }
 
   /** Whether typing on a session's row opens its topic: its session has no card in the list. */
@@ -1060,6 +1124,11 @@ export class App {
   onInput(chunk: string) {
     const focus = this.screen.focus;
     for (const e of this.input.feed(chunk)) this.onEvent(e);
+    // A card you have opened is not new any more; nor is any, once you press a key with the list showing: you have
+    // seen it there.
+    const opened = this.screen.openKey;
+    if (opened === null) this.fresh.clear();
+    else if (opened.startsWith(CARD)) this.fresh.delete(opened.slice(CARD.length));
     if (this.screen.focus !== focus) {
       void this.refreshHistory();
       void this.refreshThreadMessage();
@@ -1069,6 +1138,11 @@ export class App {
 
   onEvent(e: Event) {
     if (this.closed || this.restartAfterSend) return;
+    // A card opened by itself a moment ago: what you pressed was meant for the list, and is dropped.
+    const now = this.now();
+    const guarded = now < this.popGuard;
+    this.lastInput = now;
+    if (guarded) return;
     if ("mouse" in e) {
       if (e.mouse === "wheel-up" || e.mouse === "wheel-down") {
         this.clearSelection();

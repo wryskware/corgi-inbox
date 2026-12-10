@@ -297,6 +297,15 @@ place.
 
 - **The header** shows the view (everything, a workspace, or a topic), the sort, and the counts: open
   cards, how many are high, and the oldest one's age.
+- **A new card opens by itself** when the list is what you see and you have left it alone. All of these hold:
+  no card or topic is open, the bottom line is empty, no help or naming is up, and no key or click came in
+  for three seconds. The card is one that came in, or came back to you with a reply, since your last key or
+  click on the list; of several, the best in the view opens. Any key or click on the list first means you
+  have seen the card there: it stays a line in the list, and Ctrl+G opens it. A card opens by itself at most
+  once. For one second after, keys and clicks are dropped, so a key meant for the list cannot answer or
+  close the card; the status line says which card was opened. A pick that ships unless you object never
+  opens by itself. `WHISTLE_POP=off` turns this off, and `WHISTLE_POP=10` waits ten seconds
+  (see [Settings](#settings)).
 - **A topic's line** shows its title and its lead thread's state. The model and effort come from the preset
   for a thread Whistle started, or from a Claude or Antigravity transcript when available.
 - **The open card** shows everything, wrapped and never cut: its priority, kind, age and what it blocks;
@@ -404,6 +413,7 @@ In the list:
 | Ctrl+F | change the view: everything, the selected row's workspace, its topic |
 | Ctrl+V | attach the picture on the clipboard (see Pictures) |
 | Ctrl+R | change the sort |
+| Ctrl+G | open the first card that waits on you: the one the tab opens at start. It works everywhere: in a card or a topic it opens the next waiting card after the open one, in the same order, and round to the first again. What you typed stays where you typed it |
 | Ctrl+P | on a card: change its priority (your tag sticks; an agent never changes it); on a thread's row: pin or unpin the thread |
 | Ctrl+N | on a topic's line or a session's row: name the topic (Enter keeps the name, Esc leaves it as it was) |
 | Ctrl+D | on a card: close it; nothing is sent (see below for when it works). On a topic's line or a session's row: close the topic until it has something new |
@@ -772,6 +782,7 @@ Every setting reads `WHISTLE_X` first and the old `CORGI_INBOX_X` name second.
 | `WHISTLE_CLAUDE` | `CORGI_INBOX_CLAUDE` | the `claude` binary |
 | `WHISTLE_SUMMARY_MODEL` | `CORGI_INBOX_CARD_MODEL` | the summary model |
 | `WHISTLE_PRESETS` | `CORGI_INBOX_PRESETS` | the presets file |
+| `WHISTLE_POP` | `CORGI_INBOX_POP` | when a new card opens by itself on an idle list: `off` (or `0`) for never, or the idle seconds to wait (3 when not set) |
 
 The presets file sets the dispatcher’s models at startup. The tab’s `/model` command overrides its normal model for the session.
 

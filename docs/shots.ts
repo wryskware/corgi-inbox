@@ -288,6 +288,8 @@ function tab(columns: number, rows: number, seedMore?: (state: string, store: Ca
     presets: BUILTIN,
     state,
     now: () => clock,
+    // A picture is of what its script opened: no card opens by itself under it.
+    popIdleMs: null,
   });
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise<void>(r => setImmediate(r));

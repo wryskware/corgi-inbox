@@ -2,7 +2,7 @@
 //! whistle: the inbox and dispatcher for a Corgi tab.
 import { join } from "node:path";
 import { CorgiCli, corgiBin, ReadOnlyCorgi, type CorgiRunner } from "./corgi";
-import { App } from "./app";
+import { App, popIdleFrom } from "./app";
 import { SummaryStore, Summaries } from "./summaries";
 import { claudeCli, type ModelFn } from "./model";
 import { setting, stateDir, selfExe } from "./paths";
@@ -148,6 +148,7 @@ async function main(argv: string[]) {
     stdout: process.stdout,
     clipboard: state => clipboardPictures(state),
     copy: copier({ out: process.stdout }),
+    popIdleMs: popIdleFrom(setting("POP")),
   });
   process.on("uncaughtException", e => {
     app?.quit(1);

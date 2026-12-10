@@ -136,6 +136,9 @@ export interface Options {
   copy?: (text: string) => void;
   /** Give the App the state folder as `AppDeps.state` (pins are kept there); without it pins last for the run only. */
   withState?: boolean;
+  /** How long the list sits untouched before a new card opens by itself, in milliseconds. Off when not given: a
+   * test of anything else must not have a card open under it. */
+  popIdleMs?: number | null;
 }
 
 export const DEFAULT_THREADS: LiveThread[] = [
@@ -192,6 +195,7 @@ export function harness(o: Options = {}) {
     ...(o.now ? { now: o.now } : {}),
     ...(o.copy ? { copy: o.copy } : {}),
     ...(o.withState ? { state } : {}),
+    popIdleMs: o.popIdleMs ?? null,
   });
   const watch = (ts: LiveThread[] = threads): WatchSummary => {
     const byWs = new Map<number, LiveThread[]>();

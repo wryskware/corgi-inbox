@@ -128,6 +128,8 @@ export const keyHelp = [
   "Type to start a card. On a session's row with no card, or a topic's line no agent is on, typing opens the topic with your words in its input.",
   "Tab go to the thread · Ctrl+P change card priority or pin a thread",
   "Ctrl+F cycle the view · Ctrl+R cycle the sort · PgUp PgDn scroll",
+  "Ctrl+G open the first card that waits on you; in a card or a topic, the next one after it (it works everywhere)",
+  "A card that comes in while the list sits untouched for a few seconds opens by itself; a key on the list first keeps it in the list",
   "On a topic's line or a session's row: Ctrl+N name the topic · Ctrl+D close it until it has something new",
   "Esc clear selection · Ctrl+C clear input, then quit",
   "Top input",

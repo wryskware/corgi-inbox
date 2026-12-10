@@ -30,6 +30,7 @@ export type KeyName =
   | "ctrl-p"
   | "ctrl-r"
   | "ctrl-f"
+  | "ctrl-g"
   | "ctrl-t"
   | "ctrl-v";
 
@@ -85,6 +86,7 @@ const ctrl: Record<string, KeyName> = {
   "\x01": "home",
   "\x05": "end",
   "\x06": "ctrl-f",
+  "\x07": "ctrl-g",
 };
 
 export class InputParser {

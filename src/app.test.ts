@@ -54,6 +54,7 @@ async function harness() {
     stdout: { columns: 100, rows: 40, write: () => true, on: () => {} } as any,
     cards: store,
     presets: BUILTIN,
+    popIdleMs: null,
   });
   return { app, store, corgi, state };
 }
