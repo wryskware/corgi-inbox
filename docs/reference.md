@@ -157,6 +157,24 @@ A session that was already waiting when you closed its topic does not bring it b
 goes on waiting. A restart of the tab alone brings nothing back: a session found waiting at start counts
 as new only when Corgi's time says its state changed after the close.
 
+**Merging topics.** Type `/merge NAME` in the topic to fold into NAME, or on the bottom line with its
+topic or session row selected. Enter shows the destination's full name and the counts of sessions and
+cards. Enter again with the command unchanged confirms it. Editing or Esc cancels confirmation.
+The destination keeps its title and origin, gains the source's sessions and history, and reopens if
+closed. Its history shows when each topic merged in. Old topic ids lead to the destination, including
+after another merge. Open and closed cards keep their files. A session without a topic file joins the
+destination directly. A merge is permanent.
+
+**Moving a card.** Type `/move NAME` in an open card, or on the bottom line with its row selected.
+Enter moves it immediately and reopens a closed destination. The card records its previous topic and
+keeps its turn and the session that receives your answer. Use another move to put it back. Only an open
+card with a thread can move.
+
+Both commands accept a topic id or a title, ignoring case for titles. A whole title takes precedence,
+then a prefix, then text contained in the title. If several match at the same step, Whistle lists
+their names so you can be more specific. Tab completes titles on the bottom line. Neither command
+sends a message.
+
 **A new topic from a card or a topic.** In an agent's card, or in an open topic's input, `/new [PRESET]
 [WORDS]` and Enter start a new topic from what you are reading: the card, or the lead session's last
 message. Nothing is sent to that session, and its card is not changed or closed. A new card of yours opens
@@ -212,7 +230,7 @@ Nothing starts by itself.
 - The card is answered, marked seen or closed as any card, taken or not. Only `/seen` leaves a report whose offer you
   have not taken, and says how many it left.
 - Inside a card or a topic, only Whistle's own command names are taken: any other `/word` goes to the agent
-  as typed, and `//new …` sends a literal `/new …`. While the input begins with `/new`, the hint says what
+  as typed. Double the first slash to send a literal `/new`, `/merge` or `/move`. While the input begins with `/new`, the hint says what
   Enter will do.
 
 **A topic no agent is on.** When every session of a topic is gone, the topic stays, and its head says "no agent on
@@ -416,6 +434,7 @@ In the list:
 | Ctrl+G | open the first card that waits on you: the one the tab opens at start. It works everywhere: in a card or a topic it opens the next waiting card after the open one, in the same order, and round to the first again. What you typed stays where you typed it |
 | Ctrl+P | on a card: change its priority (your tag sticks; an agent never changes it); on a thread's row: pin or unpin the thread |
 | Ctrl+N | on a topic's line or a session's row: name the topic (Enter keeps the name, Esc leaves it as it was) |
+| `/merge NAME` or `/move NAME`, Enter | preview merging the selected topic or session's topic, or move the selected open card |
 | Ctrl+D | on a card: close it; nothing is sent (see below for when it works). On a topic's line or a session's row: close the topic until it has something new |
 | PgUp PgDn | scroll the list |
 | Esc | clear the selection |
@@ -443,6 +462,7 @@ In a topic, the view opens at the bottom with the input in sight.
 | Enter, Alt+Enter or Ctrl+S, no agent on the topic | propose a new thread on the topic, your words in its brief, with no model call (see [Topics](#topics)); with the input empty, Enter still acts on a selected line |
 | Tab | go to the lead session's pane |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from the session's last message (see [Topics](#topics)); nothing is sent |
+| `/merge NAME`, Enter | preview merging this topic into NAME. Enter again confirms. Any edit or Esc cancels |
 | Ctrl+N, input empty | name the topic: the title becomes an input; Enter keeps it, Esc leaves it as it was |
 | Ctrl+D, input empty | close the topic and return to the list; with words or pictures typed it closes nothing |
 | PgUp PgDn or wheel | scroll the topic; going up also shows a cut last message whole |
@@ -458,6 +478,7 @@ In an agent's card:
 | Alt+Enter or Ctrl+S | send and keep the card open, and tell the agent a reply is wanted |
 | Ctrl+J | a new line |
 | `/new [PRESET] [WORDS]`, Enter | propose a new topic from this card (see [Topics](#topics)); nothing is sent to the agent. `//new` sends a literal `/new`. On a card that offers a new topic not taken yet, it takes the offer |
+| `/move NAME`, Enter | move this open card to NAME immediately. The original session still receives your answer |
 | Ctrl+T | take the new topic the card offers, with what you typed as your words, through the same proposal; on a card with no offer, or one started already, it says so and does nothing |
 | Ctrl+O, with words typed | ask the dispatcher about this card, in plain words ("start that as a new topic"): your words become a card of yours, opened at once (Esc comes back here), and nothing is sent to the agent or changed on this card (see [The dispatcher](#the-dispatcher)); with nothing typed it says what to do |
 | Tab | go to the thread |
@@ -514,14 +535,16 @@ it, and Esc hides the menu. Enter runs the command as typed. With only a partial
 Enter runs the highlighted match. For arguments, use Tab to insert the highlighted value before
 pressing Enter. An unknown command leaves your input in place and shows an error.
 
-Inside a card, slash text stays literal, including agent commands such as `/compact`, with one
-exception: in an agent's card and in an open topic's input, `/new [PRESET] [WORDS]` proposes a new topic
-from what you are reading (see [Topics](#topics)), and `//new` sends a literal `/new`. On the bottom
+Inside a card or a topic, `/new`, `/move` and `/merge` are Whistle commands. Other slash text,
+including agent commands such as `/compact`, goes through as typed. Double the first slash to send
+a literal command, for example `//move` sends `/move`. On the bottom
 line, `//text` sends `/text` to the dispatcher. Local commands never call a model or send a message.
 
 | Command | What it does |
 | --- | --- |
 | `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
+| `/merge NAME` | Fold the selected topic or session's topic into NAME. Enter shows the counts and destination. Enter again confirms. |
+| `/move NAME` | Move the selected open card to NAME. The card keeps its original recipient. |
 | `/new [PRESET] WORDS` | In an agent's card or an open topic, `/new [PRESET] [WORDS]` proposes a new topic from it instead, words optional (see [Topics](#topics)). On the bottom line: open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
 | `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open, and so do reports that offer a new topic you have not taken; the status line says how many it left. |
 | `/reopen` | Undo the last close in this tab session: a card, an entire `/seen` batch, or a topic. Again, it undoes the close before that. An answer that reached a thread stays sent. A topic that came back by itself or was closed again since is left as it is. |

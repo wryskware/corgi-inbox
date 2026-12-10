@@ -72,9 +72,12 @@ the list does the same for its topic.
 With no card open, type `/` to see the commands. Use ↑ and ↓ to choose, Tab to complete, and Enter
 to run. For example, `/new Fable xhigh fix the parser` opens a proposal you can review before
 starting the thread. `/seen` closes reports in your current view, `/reopen` undoes the last close,
-and `/help` lists every command and key. Inside a card, slash text goes through as typed, except `/new`:
-in a card or an open topic it starts a new topic from what you are reading, briefed from it and linked
+and `/help` lists every command and key. In a card or an open topic, `/new`
+starts a new topic from what you are reading, briefed from it and linked
 back, after you confirm it.
+In an open topic, `/merge NAME` previews the session and card counts before a second Enter confirms the merge.
+In an open card, `/move NAME` moves just that
+card immediately and keeps replies with the session that asked. Both commands also work on a selected list row.
 Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
 
 An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card

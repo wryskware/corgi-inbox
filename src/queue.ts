@@ -5,7 +5,7 @@
 //! file or the clock.
 import { askerOf, threadFor, type Card } from "./cards";
 import { askerKey, groups, inView, rankCompare, waitsOnOwner, YOU_ASKED, type CardView, type Sort } from "./order";
-import { topicForCard, topicForThread, topicLeads, topicTitle, type Topic } from "./topics";
+import { resolveTopic, topicForCard, topicForThread, topicLeads, topicTitle, type Topic } from "./topics";
 import type { TopicContent } from "./topic_view";
 import type { TopicName } from "./screen";
 import type { Summary } from "./summaries";
@@ -87,7 +87,7 @@ export interface Queue {
   topicAt(key: string): TopicContent | null;
   topicKeyOf(c: Card): string;
   /** Every topic `@name` can point at: one per live session's topic, then each topic file no agent is on. */
-  topicNames(): TopicName[];
+  topicNames(includeFilelessCards?: boolean): TopicName[];
   /** The most pressing ordinary card in the list view for this thread, one that is yours to answer first.
    * None when it has no card there. A shipped pick is not one: it has its own fold, and Enter there objects. */
   bestForThread(key: string): Card | undefined;
@@ -99,17 +99,12 @@ export interface Queue {
   /** The group of each card in view, by id. */
   groupOf: Map<string, string>;
   keyOf: (c: Card) => string;
+  inView: (c: Card) => boolean;
 }
 
 /** Persisted topics have stable group keys. Unfiled topics retain the old thread keys. */
 export function keyFor(threads: Thread[], topics: Topic[] = []): (c: Card) => string {
   return c => topicForCard(c, topics, threads).key;
-}
-
-function threadInView(t: Thread, view: CardView): boolean {
-  if ("all" in view) return true;
-  if ("workspace" in view) return t.workspace.id === view.workspace;
-  return t.key === view.thread;
 }
 
 /** A card's thread as the screen names it. */
@@ -148,7 +143,7 @@ export function buildQueue(q: QueueInput): Queue {
     // A session may have filed its first card since this view or its input opened.
     const topic = key.startsWith("topic:~")
       ? topics.find(t => t.sessions.some(s => !s.left && "topic:~" + askerKey(s) === key))
-      : topics.find(t => "topic:" + t.id === key);
+      : resolveTopic(key.slice(6), topics);
     if (topic) key = "topic:" + topic.id;
     const members = q.threads.filter(t => threadTopicKey(t) === key);
     const lead = (topic ? leads.get(topic.id) : members[0]) ?? null;
@@ -164,10 +159,15 @@ export function buildQueue(q: QueueInput): Queue {
   const live = (c: Card) => (q.known ? threadFor(c, q.threads) : null);
   // A closed topic's sessions leave the list: their waiting lines, sent traces, pinned rows and fold rows.
   const closed = (t: Thread) => !!placements.get(t.key)?.topic?.closed_at;
-  // Ctrl+F still selects a thread. A gone card can also select its topic by group key.
-  const threadKey = keyFor(q.threads);
+  // An existing filter can name a session or an old topic id. Compare the current topic on both sides.
+  let view = q.view;
+  if ("thread" in view) {
+    const key = view.thread;
+    const topic = key.startsWith("topic:") ? resolveTopic(key.slice(6), topics) : placements.get(key)?.topic;
+    if (topic) view = { thread: "topic:" + topic.id };
+  }
   // An open card always shows, whatever its topic's state: closing a topic hides only the rows of its sessions.
-  const inV = (c: Card) => inView(c, q.view, threadKey) || ("thread" in q.view && q.view.thread === keyOf(c));
+  const inV = (c: Card) => inView(c, view, keyOf);
   const visible = q.cards.filter(c => !c.ships_unless && inV(c));
   const waiting = visible.filter(waitsOnOwner);
   const entries: Entry[] = [];
@@ -189,7 +189,8 @@ export function buildQueue(q: QueueInput): Queue {
   const ordered = [...gs.filter(g => hasWaiting(g.cards)), ...gs.filter(g => !hasWaiting(g.cards))];
   const flat = q.sort === "priority" || q.sort === "kind" || q.sort === "age";
   const shownThreads = new Set<string>();
-  const viewThreads = q.threads.filter(t => threadInView(t, q.view));
+  const viewThreads = q.threads.filter(t => "all" in view || ("workspace" in view
+    ? t.workspace.id === view.workspace : placements.get(t.key)?.key === view.thread));
   const viewKeys = new Set(viewThreads.map(t => t.key));
   const keptLeft = new Set((q.kept ?? []).map(k => topicAt(k)?.lead?.key).filter((k): k is string => !!k && viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
@@ -278,7 +279,7 @@ export function buildQueue(q: QueueInput): Queue {
     if (topic.closed_at || leads.has(topic.id) || visible.some(c => keyOf(c) === key)) continue;
     const ws = topic.sessions.at(-1)?.workspace;
     if ("workspace" in q.view && ws?.id !== q.view.workspace) continue;
-    if ("thread" in q.view && q.view.thread !== key) continue;
+    if ("thread" in view && view.thread !== key) continue;
     if (entries.length) push({ t: "gap" });
     push({ t: "group", key, group: key, title: topic.title, thread: null, gone: q.known, cards: 0,
       workspace: q.sort === "workspace" ? ws?.name ?? null : null, noCard: false });
@@ -329,7 +330,7 @@ export function buildQueue(q: QueueInput): Queue {
     const cards = visible.filter(c => keyOf(c) === group).sort(rankCompare);
     return cards.find(waitsOnOwner) ?? cards[0];
   }
-  function topicNames(): TopicName[] {
+  function topicNames(includeFilelessCards = false): TopicName[] {
     const out: TopicName[] = [];
     const seen = new Set<string>();
     for (const t of q.threads) {
@@ -338,13 +339,20 @@ export function buildQueue(q: QueueInput): Queue {
       if (seen.has(key)) continue;
       seen.add(key);
       const lead = (topic && leads.get(topic.id)) || t;
-      out.push({ row: `thread:${lead.key}`, title: topic ? topicTitle(topic, lead) : t.title, lead, workspace: lead.workspace.name });
+      out.push({ row: `thread:${lead.key}`, title: topic ? topicTitle(topic, lead) : t.title || t.key, lead, workspace: lead.workspace.name });
     }
     for (const topic of topics) {
       if (seen.has("topic:" + topic.id)) continue;
       out.push({ row: "topic:" + topic.id, title: topic.title, lead: null, workspace: topic.sessions.at(-1)?.workspace?.name ?? null });
     }
+    if (includeFilelessCards) for (const c of q.cards) {
+      if (!c.from || c.party === "dispatcher" || placeOf(c).topic) continue;
+      const key = topicKeyOf(c);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ row: key, title: placeOf(c).title, lead: null, workspace: c.from.workspace?.name ?? null });
+    }
     return out;
   }
-  return { entries, order, waiting, groupOf, keyOf, bestForThread, topicAt, topicKeyOf, topicNames };
+  return { entries, order, waiting, groupOf, keyOf, inView: inV, bestForThread, topicAt, topicKeyOf, topicNames };
 }
