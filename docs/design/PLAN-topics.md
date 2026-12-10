@@ -353,6 +353,58 @@ Enter on a line of the history opens that card; Tab goes to the session's pane.
   holds. The fake model in the tests is taught the new kinds; the real prompt is checked once by hand on a
   made-up state before it reaches main.
 
+### Merge and move (package 9, MERGE-MOVE)
+
+Chosen by the user on 2026-12-10 as the next ticket. It repairs wrong grouping: a thread started by hand for
+work that belongs to a topic that already exists, or a card filed on the wrong topic.
+
+**Merge.** `/merge NAME` folds the topic it is given in (the source) into the topic NAME names (the target).
+
+- The source's sessions go to the target, each with its own `joined`, `left` and `preset`; the target's list
+  stays in order of `joined`. A live session of the source is now a session of the target: what it files
+  next lands there, and the target's lead is chosen as for any topic with several sessions.
+- The source's cards, open and closed, show on the target, and count with it, everywhere a card's topic is
+  read: the list, the open topic and its history, `whistle topic`, the dispatcher's context, a filing, a
+  hand-over. **No card file is rewritten.** A card whose `topic` names a merged topic is resolved when read.
+- The source's file stays, as a closed link: `merged_into: <target id>`, `merged_at`, and `closed_at`. It
+  keeps its own session list as a record. It is never listed, never reopened and never matched by a filing
+  again; anything that asks for it by id gets the target (through a chain of merges, with a bound on hops).
+- The target's file records it: `merged: [{ id, title, at }]`, flat, so a topic merged into the source
+  earlier is carried along. This list is also how a card's `topic` is resolved from the list of topics
+  alone. The open target shows one line at `at`: the merged topic's title, and that it was merged in.
+- A closed target is reopened by a merge. The target keeps its title and its `from`.
+- Refused, with a line saying why: the source is the target; either is already merged away; NAME matches no
+  topic, or several.
+- The write order is target first, then source, both under the store's one lock, and running the same
+  merge again completes a half-done one and changes nothing else.
+- A session with no topic file yet (a thread with no card) merges by joining the target; a target with no
+  file yet gets its file first.
+- Nothing is sent to any agent by a merge.
+
+**Move.** `/move NAME` puts one open card on another topic: its `topic` is set to the target's id (one
+owner's change to the card file, like a priority tag). Its `from` is unchanged, so an answer still goes to
+the session that asked. The card gets a program note saying which topic it came from, if a note changes
+neither whose turn it is nor what the agent is told. Moving it back is another `/move`, so there is no
+confirm step. A closed target is reopened. A card of yours to the dispatcher is not moved: it says so.
+
+**Where they are typed.** Both in two places, doing the same thing:
+
+- In the input of an open topic (`/merge NAME`) or an open card (`/move NAME`), as `/new` is taken there
+  today; `//merge` and `//move` send the literal words to the agent.
+- On the list's bottom line, acting on the selected row (a topic's line or a session's row for `/merge`, a
+  card's row for `/move`), with the menu and Tab completing topic names as `/filter` does.
+
+NAME is a topic's title: the whole title in any letter case, else the one title that starts with it, else
+the one that contains it; or a topic's id. Several matches are named in the line that refuses.
+
+**The confirm step for a merge.** A merge has no undo, so the first Enter does nothing but say what will
+happen, with the target's full title and the counts ("Enter again merges "A" into "B": 1 session and 3 cards
+go there"); the command stays in the input. Enter again with the input unchanged does it. Any edit, or Esc,
+drops it.
+
+**Not in this package:** undoing a merge; moving one session out of a topic that has several; moving a
+closed card; the dispatcher proposing a merge or a move.
+
 ## Order of work
 
 Each package is built in its own worktree off the `topics` branch, checked by the parent, tested by an
@@ -376,8 +428,10 @@ independent pass, and merged to main when it stands on its own.
 8. **DISPATCH-TOPICS.** The dispatcher is shown topics and proposes in them: send to a topic, start a
    thread on a topic, a new topic with a title; Ctrl+O in an agent's card asks it in plain words.
 
-Later tickets: moving a card or a session to another topic, and merging two topics; two sessions side by
-side on one topic; a session Whistle runs itself, without Corgi.
+9. **MERGE-MOVE.** `/merge NAME` folds a topic into another; `/move NAME` puts a card on another topic.
+
+Later tickets: undoing a merge, and moving one session out of a topic that has several; two sessions side
+by side on one topic; a session Whistle runs itself, without Corgi.
 
 ## Rules for every worker
 
