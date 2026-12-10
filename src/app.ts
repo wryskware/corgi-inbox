@@ -17,14 +17,14 @@ import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, defaultPreset, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
 import { newThreadArgs, type FilterTarget, type GroupCommand } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
-import { carriedPictures, resolveProposal, standingDispatcher, standingProposals, type Shown } from "./proposals";
+import { carriedPictures, lastOwnerWords, resolveProposal, standingDispatcher, standingProposals, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
 import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
 import { cardBrief, cardFirstLine, continueBrief, spawnTitle, topicBrief } from "./spawn";
 import { endedTurnWithoutReply, lastReachedSend, noReplyNote } from "./turn_end";
 import { Pins } from "./pins";
-import { liveState, newTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
+import { liveState, newTrace, startTrace, traceOver, traceWords, type LiveState, type Trace } from "./sent";
 import { SPIN_MS } from "./tui/spinner";
 import { printable } from "./tui/text";
 import { readLaunched, type Launched } from "./launched";
@@ -188,7 +188,7 @@ export class App {
   private pressAt: Point | null = null;
   /** The last click, for telling a double click; on the real clock. `key`: what it clicked, null for plain text. */
   private lastClick: { x: number; y: number; at: number; key: string | null } | null = null;
-  /** Sends whose card closed, by thread key, until the thread has finished with the words. In memory only. */
+  /** Starts and sends in flight, by thread key. In memory only. */
   private traces = new Map<string, Trace>();
   /** Pinned threads, kept in the state folder (for the run only without one). */
   readonly pins: Pins;
@@ -337,7 +337,7 @@ export class App {
     for (const t of this.threads) if (!t.dormant && t.status === "working") this.lastWorking.set(t.key, now);
     this.refreshTopicLeads();
     this.checkComeBack();
-    this.followSends();
+    if (this.list) this.pins.touch(this.threads);
     const oldKey = this.screen.openKey;
     this.screen.updateTopicKeys(this.queue());
     // Words /restart brought back wait until the sessions are known to find their topic's input.
@@ -346,19 +346,18 @@ export class App {
     void this.refreshThreadMessage();
   }
 
-  /** A sent trace notes when its thread is seen working; pins are stamped once sessions are known. */
-  private followSends() {
-    for (const tr of this.traces.values()) {
-      const t = this.threads.find(x => x.key === tr.thread);
-      if (t && !t.dormant && t.status === "working") tr.seen = true;
-    }
-    if (this.list) this.pins.touch(this.threads);
-  }
-
   /** The traces still in flight; those that are over are forgotten. */
   private liveTraces(): Trace[] {
     const now = this.now();
-    for (const [k, tr] of this.traces) if (traceOver(tr, this.threads, this.cards, now)) this.traces.delete(k);
+    for (const [key, tr] of this.traces) {
+      if (traceOver(tr, this.threads, this.cards, now)) {
+        this.traces.delete(key);
+        continue;
+      }
+      const t = this.threads.find(t => t.key === key);
+      if (t && tr.start) tr.start.pending = false;
+      if (t && !t.dormant && t.status === "working") tr.seen = true;
+    }
     return [...this.traces.values()];
   }
 
@@ -891,7 +890,7 @@ export class App {
       sort: this.screen.sort,
       kept: this.screen.keptTopics(),
       open: this.screen.folds,
-      traces: this.liveTraces().map(tr => ({ thread: tr.thread, words: traceWords(tr), at: tr.at, seen: tr.seen })),
+      traces: this.liveTraces().map(tr => ({ ...tr, words: traceWords(tr) })),
       pinned: t => this.pins.has(t),
     });
   }
@@ -933,7 +932,7 @@ export class App {
         open.model = session?.preset?.name ?? open.model;
         const trace = t && this.traces.get(t.key);
         const waitSince = t && this.since.get(t.key);
-        const starting = !t && !!topic.topic && this.startingOn(topic.topic.id);
+        const starting = !t && (topic.starting || (!!topic.topic && this.startingOn(topic.topic.id)));
         let state = t ? threadState(t) : starting ? "a thread is starting" : "no agent on it";
         if (trace) state = liveState(t, trace.at, trace.seen, now).label;
         else if (state === "waiting" && waitSince != null) state += " " + ago(now - waitSince);
@@ -1349,7 +1348,7 @@ export class App {
     if (resolve) this.rememberClose(r);
     this.loadCards();
     // The card closed with the send: the thread stays in the list as sent until it has finished with the words.
-    if (resolve) this.traceSend(t, words, pictures.length);
+    if (resolve || this.traces.get(t.key)?.start) this.traceSend(t, words, pictures.length);
     const note = (r.ok
       ? `${resolve ? "sent and resolved" : "sent; waiting for its reply"} · ${outcome.reply}`
       : `sent · the card had already been ${r.why === "withdrawn" ? "withdrawn" : "closed"}`) + reopened;
@@ -1360,6 +1359,7 @@ export class App {
   private async sendNew(threadKey: string, words: string, wantsReply: boolean, resolve: boolean, pictures: string[], key: string) {
     const t = this.threads.find(x => x.key === threadKey);
     if (!t) return this.finish(key, fail("Gone", "that thread is gone; nothing was sent"), null);
+    const trace = resolve || !!this.traces.get(t.key)?.start;
     let card: Card;
     try {
       const from = askerOf(t);
@@ -1395,7 +1395,7 @@ export class App {
     const r = this.d.cards.say(card.id, words, { wantsReply, reached: true, sentTo: threadLabel(t), resolve });
     if (resolve) this.rememberClose(r);
     this.loadCards();
-    if (resolve) this.traceSend(t, words, pictures.length);
+    if (trace) this.traceSend(t, words, pictures.length);
     const next = resolve ? this.nextAfter(null) : CARD + card.id;
     this.finish(key, { ok: true, reply: `${resolve ? "sent" : "sent; waiting for its reply"} · ${outcome.reply}${reopened}` }, next);
   }
@@ -1584,6 +1584,7 @@ export class App {
       // Stored are only the pictures not yet on the card (a gone thread's answer's).
       const had = ownerPictures(card);
       this.d.cards.say(id, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures: pictures.filter(x => !had.includes(x)) });
+      if (this.traces.get(t.key)?.start) this.traceSend(t, p.text, pictures.length);
       this.loadCards();
       return this.finish(key, { ok: true, reply: `sent to ${t.title || t.key}; the card waits for its reply under it · ${outcome.reply}${reopened}` }, this.nextAfter(null) ?? key);
     }
@@ -1637,6 +1638,11 @@ export class App {
       if (outcome.ok && offerCard && topic) this.d.cards.startOffer(offerCard, topic.title, new Date(this.now()));
       if (!outcome.ok && join) this.continuing.delete(join);
       if (!outcome.ok) return this.finish(key, outcome, null);
+      // Older topic proposals may only have your words on the card. A plain thread starts with its text.
+      const topicWords = p.topic?.words ?? (said?.model ? lastOwnerWords(card) : null);
+      const words = p.topic ? topicWords ?? "" : p.text;
+      const tr = startTrace(outcome.reply, words, pictures.length, this.now(), { title: topic?.title ?? "", workspace: where, join });
+      if (tr) this.traces.set(tr.thread, tr);
       const what = join ? `a new thread on "${topic!.title}"` : topic ? `the new topic "${topic.title}"` : "a new thread";
       if (join && card.party === "thread") {
         // Your answer to a gone session's card went to the new thread in its brief: it is kept on the card, as an answer that reached it.
@@ -1661,6 +1667,7 @@ export class App {
     const reopened = this.reopenFor(t);
     this.d.cards.reopen(p.card);
     this.d.cards.say(p.card, p.text, { wantsReply: true, reached: true, sentTo: threadLabel(t), pictures });
+    if (this.traces.get(t.key)?.start) this.traceSend(t, p.text, pictures.length);
     this.d.cards.note(id, `reopened "${found.card.question}" and sent your words to ${t.title || t.key}`);
     this.rememberClose(this.d.cards.resolve(id));
     this.loadCards();
@@ -1849,7 +1856,7 @@ export class App {
     }
     const ws = session.workspace!;
     const proposal: StoredProposal = { kind: "new_thread", workspace: ws.id, workspace_name: ws.name, cwd: session.cwd,
-      preset, text: brief, verbatim: true, reason: "", topic: { title, from, ...(offered && { offer: true as const }) } };
+      preset, text: brief, verbatim: true, reason: "", topic: { title, from, words, ...(offered && { offer: true as const }) } };
     const question = (offered ? `the offered topic "${title}", from "${cleanTitle(place)}"` : `new topic from "${cleanTitle(place)}"`) + (words.trim() ? `: ${words}` : "");
     let card: Card;
     try {
@@ -1902,7 +1909,7 @@ export class App {
       topic = (id && this.topicStore.get(id)) || undefined;
       if (!topic) return say("this topic's file could not be made");
     }
-    if (this.startingOn(topic.id)) return say("a thread was started on this topic a moment ago, and it shows here once it is running");
+    if (content.starting || this.startingOn(topic.id)) return say("a thread was started on this topic a moment ago, and it shows here once it is running");
     // The session before it: the latest to join that has a workspace and a folder Whistle knows.
     const last = topic.sessions.findLast(x => x.workspace && x.cwd);
     if (!last?.workspace) return say("no session of this topic has a workspace or folder that Whistle knows");

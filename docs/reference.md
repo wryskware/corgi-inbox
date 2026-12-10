@@ -207,6 +207,8 @@ nothing, and says so.
   pane as the session (the session id is added when the tab next sees the session in that pane, within 15
   minutes of the start, or when the session files or is written to), the preset, and `from`. The agent
   starts all the same if the file cannot be made; the tab waits at most a moment for the store's lock.
+  When Corgi names the new pane, the list shows "you started" under the topic's title. The header says
+  "starting" until the session appears. Enter or a click opens the topic.
 - **In plain words.** Ctrl+O in an agent's card, with words such as "start that as a new topic", asks the
   dispatcher about that card; a new topic it proposes is a new topic from that card, linked and briefed as
   here, with the dispatcher's title (see [The dispatcher](#the-dispatcher)).
@@ -381,14 +383,14 @@ place.
   its own); blocked; or thread gone. The open card says the same after "waiting for its reply". When
   the thread ends its turn after your message reached it, with no reply on the card, the card gets a
   note saying so, with the thread's one-line summary, and comes back to you.
-- **Sent**: Enter that sends your words and closes the card (an answer that resolves, or words sent
-  from a topic's input) leaves the thread in the list as a trace: its header with its live state, as
-  above, and one line under it, "you sent" and the first words. It shows even while the thread works
-  (a working thread is otherwise folded), and the working fold does not count it. The trace is the
-  thread's row. Enter or a click opens its topic, and Tab goes to the thread. It ends when a card of that thread becomes
-  your turn (a reply, or a new card), when the thread stops working after having been seen working,
-  when the thread is gone, or after a minute if it was never seen working. A send that fails leaves no
-  trace, and a restart forgets them.
+- **Sent and started.** A send that closes its card leaves the thread in the list as a trace. Its header
+  shows its live state. The line below says "you sent" with the first line of your words. Starting a topic
+  or thread leaves the same trace when Corgi names the pane. It says "you started" with your first line,
+  the picture count for pictures alone, or the topic's title when you added nothing.
+  The working fold does not count the thread. Enter or a click opens its topic. Once the thread appears,
+  Tab goes to it. The trace ends when a card of that thread becomes your turn, when the thread stops
+  after working, or when it disappears. It also ends after a minute if the thread was never seen working.
+  Sending to a thread you just started replaces "you started" with "you sent". A restart forgets the traces.
 - **The spinner** (`⠋⠙⠹…`) shows wherever something is in flight: the dispatcher looking, a send, and a
   thread working on words you sent it. While the dispatcher works, its card says what its model is doing
   (thinking, reading a file and which, searching and for what, writing the answer), the seconds so far

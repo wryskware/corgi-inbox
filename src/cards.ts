@@ -60,8 +60,8 @@ export type StoredProposal = {
   | { kind: "new_thread"; /** Where, and on which preset. */ workspace: number; workspace_name: string; cwd: string; preset: Preset;
       /** A new topic started from a card or a topic (`/new` there): its title and where it came from. `text` is its brief.
        * `offer`: it takes the offer on the card it came from (`from.card`), which is marked started when it starts.
-       * `join`: not a new topic but a new thread on this one, whose sessions are gone (CONTINUE), with `words`, your
-       * words as typed (what Ctrl+O asks the dispatcher about). */
+       * `join`: a new thread on this topic, whose sessions are gone (CONTINUE).
+       * `words`: your words as typed, before Whistle wrote the brief. */
       topic?: { title: string; from: { topic?: string; card?: string }; offer?: true; join?: string; words?: string } }
   | { kind: "reopen"; /** The resolved card's id, and its question when it was offered. */ card: string; question: string }
 );

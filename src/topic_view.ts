@@ -5,6 +5,8 @@ import type { Thread } from "./threads";
 import { cleanTitle, type Topic } from "./topics";
 
 export interface TopicContent {
+  /** A thread was started on this topic and its pane has yet to appear. */
+  starting?: boolean;
   key: string;
   title: string;
   topic?: Topic;

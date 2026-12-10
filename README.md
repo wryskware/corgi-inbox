@@ -152,7 +152,8 @@ again. A card that comes in while the list sits untouched for three seconds open
   keeps a row of its own above the folds, so you can write to it any time.
 - **Words you sent stay in sight.** After Enter sends your words and closes the card, the thread stays in
   the list as "you sent", with a spinner and how long it has been working on them, until it is done.
-  A card kept open shows the same live state.
+  A card kept open shows the same live state. When you start a topic or thread and Corgi names its pane,
+  it stays in the list as "you started".
 
 ## Install
 

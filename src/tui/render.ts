@@ -62,9 +62,7 @@ export const NAMING_HINT = "Enter keep this name · Esc leave the name as it was
 
 /** The open card, with everything the screen shows on it. */
 export interface OpenCard {
-  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string;
-    /** No agent is on it yet, and a thread was started on it a moment ago. */
-    starting?: boolean };
+  topic?: TopicContent & { state: string; reading: TopicReading; history: HistoryLine[]; stateOf(c: Card): string };
   /** The open topic's title as you type it (Ctrl+N), drawn in its head. */
   naming?: Editor | null;
   fromTopic?: boolean;
@@ -297,7 +295,7 @@ function groupLine(e: Extract<Entry, { t: "group" }>, v: View, w: number): strin
   const bg = sel ? palette.selBg : palette.bg;
   const right: string[] = [];
   // A thread you sent words to shows its live state, coloured, before the rest.
-  const live = e.sent && e.thread ? liveState(e.thread, e.sent.at, e.sent.seen, v.now) : null;
+  const live = e.sent ? liveState(e.thread, e.sent.at, e.sent.seen, v.now, !!e.sent.pending) : null;
   if (e.closed) right.push("closed");
   if (e.pinned) right.push("pinned");
   if (e.thread) {
@@ -334,11 +332,11 @@ function sentRow(e: Extract<Entry, { t: "sent" }>, v: View, w: number): string {
   return row(
     [
       [sel ? " ▌ " : "   ", { fg: palette.magenta, bg }],
-      ["you sent   ", { fg: palette.warm, bg }],
+      [e.started ? "you started   " : "you sent   ", { fg: palette.warm, bg }],
       [e.words || "(nothing but pictures)", { fg: sel ? palette.fg : palette.dim, bold: sel, bg }],
     ],
     // How long ago it went, while the header does not already say (it says so while the thread works).
-    [[e.thread.status === "working" && !e.thread.dormant ? "" : ago(v.now - e.at) + " ago ", { fg: palette.dim, bg }]],
+    [[e.thread?.status === "working" && !e.thread.dormant ? "" : ago(v.now - e.at) + " ago ", { fg: palette.dim, bg }]],
     w,
     bg,
   );
@@ -1121,10 +1119,12 @@ export function render(v: View, w: number, h: number): Frame {
       case "empty":
         body.push({ text: line([["   " + e.text, { fg: palette.faint }]], w), key: null });
         break;
-      case "group":
+      case "group": {
         // A header that is not a stop of its own still opens its topic on a click.
-        body.push({ text: groupLine(e, v, w), key: e.key, ...(!e.key && e.thread ? { hits: [{ x0: 0, x1: w, key: `thread:${e.thread.key}` }] } : {}) });
+        const thread = e.thread?.key ?? e.sent?.pending;
+        body.push({ text: groupLine(e, v, w), key: e.key, ...(!e.key && thread ? { hits: [{ x0: 0, x1: w, key: `thread:${thread}` }] } : {}) });
         break;
+      }
       case "card":
         if (v.open?.key === e.key) body.push(...cardBox(v.open, w, room, v.now));
         else body.push({ text: cardLine(e, v, w), key: e.key });

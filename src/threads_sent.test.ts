@@ -2,8 +2,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanAll, ENTER, harness, settle } from "../test/indep_harness";
+import { cleanAll, ENTER, harness, ok, settle } from "../test/indep_harness";
 import { Pins, readPins } from "./pins";
+import { readLaunch } from "./send";
+import { makeLaunchTopic } from "./spawn";
+import { TRACE_UNSTARTED_MS } from "./sent";
 import { spinFrame, SPIN_FRAMES } from "./tui/spinner";
 
 afterEach(cleanAll);
@@ -81,6 +84,95 @@ describe("a send that closes its card", () => {
     await h.keys(ENTER);
     expect(h.where(c.id)).toBe("open");
     expect(h.sink.text()).not.toContain("you sent");
+  });
+});
+
+describe("a start in a new pane", () => {
+  test("an offer keeps one row as its topic file and working session appear", async () => {
+    const h = harness({ now: () => T0 });
+    const card = h.file(7, { offer: { title: "Survey maps" } });
+    h.corgi.answer = () => ok("pane 42 (tab 43, workspace 1)");
+    await h.ready();
+    h.app.screen.openCard(card.id);
+    await h.keys("/new Check the scale\nand the legend" + ENTER);
+    await h.keys(ENTER);
+    h.app.screen.select("thread:pane:42");
+    h.app.draw();
+    expect(h.sink.lines[h.sink.row("Survey maps")]).toContain("starting");
+    expect(h.sink.lines[h.sink.row("you started")]).toContain("Check the scale");
+    await h.keys(ENTER);
+    expect(h.app.view().open?.topic?.title).toBe("Survey maps");
+
+    const launch = readLaunch(readFileSync(h.outboxFiles()[0], "utf8"));
+    const topic = makeLaunchTopic(h.state, launch, 42, new Date(T0))!;
+    h.app.loadCards();
+    expect(h.app.screen.openKey).toBe("topic:" + topic.id);
+    expect(h.app.view().open?.topic?.starting).toBe(true);
+    expect(h.app.queue().entries.filter(e => e.t === "group" && e.title === topic.title)).toHaveLength(1);
+
+    h.app.screen.select("thread:pane:42");
+    h.app.onWatch(h.watch([{ pane: 42, title: topic.title, status: "working" }, { pane: 8, title: "Other work", status: "working" }]));
+    expect(h.sink.text()).toContain("you started");
+    expect(h.sink.text()).toContain("1 working");
+    h.file(42);
+    h.app.loadCards();
+    h.app.draw();
+    expect(h.sink.text()).not.toContain("you started");
+  });
+
+  test.each(["timeout", "disappearance", "first card", "end of work"])("a plain thread's trace ends on %s", async end => {
+    let now = T0;
+    const h = harness({ now: () => now });
+    h.corgi.answer = () => ok("pane 42 (tab 43, workspace 1)");
+    await h.ready();
+    h.app.screen.view = { workspace: 1 };
+    await h.keys("/new Read the gauges" + ENTER);
+    await h.keys(ENTER);
+    expect(h.sink.text()).toContain("you started   Read the gauges");
+    if (end === "timeout") {
+      now += TRACE_UNSTARTED_MS;
+    } else if (end === "disappearance") {
+      h.app.onWatch(h.watch([{ pane: 42, title: "Read the gauges" }]));
+      h.app.onWatch(h.watch([]));
+    } else if (end === "end of work") {
+      h.app.onWatch(h.watch([{ pane: 42, title: "Read the gauges", status: "working" }]));
+      h.app.onWatch(h.watch([{ pane: 42, title: "Read the gauges" }]));
+    } else {
+      h.file(42);
+      h.app.loadCards();
+    }
+    h.app.draw();
+    expect(h.sink.text()).not.toContain("you started");
+  });
+
+  test("sending from the new thread's row replaces its start", async () => {
+    const h = harness();
+    h.corgi.hold = false;
+    h.corgi.answer = args => ok(args[0] === "tab" ? "pane 42 (tab 43, workspace 1)" : "messaged");
+    await h.ready();
+    h.app.screen.view = { workspace: 1 };
+    await h.keys("/new Read the gauges" + ENTER);
+    await h.keys(ENTER);
+    h.app.onWatch(h.watch([{ pane: 42, title: "Gauges", status: "working" }]));
+    h.app.screen.select("thread:pane:42");
+    await h.keys(ENTER);
+    await h.keys("Check the units" + ENTER);
+    h.app.screen.select(null);
+    h.app.draw();
+    expect(h.sink.text()).toContain("you sent   Check the units");
+    expect(h.sink.text()).not.toContain("you started");
+    expect(h.app.queue().order.filter(key => key === "thread:pane:42")).toHaveLength(1);
+  });
+
+  test("a successful reply without a pane still closes the proposal", async () => {
+    const h = harness();
+    await h.ready();
+    h.app.screen.view = { workspace: 1 };
+    await h.keys("/new Read the gauges" + ENTER);
+    const proposal = h.openId()!;
+    await h.keys(ENTER);
+    expect(h.where(proposal)).toBe("resolved");
+    expect(h.sink.text()).not.toContain("you started");
   });
 });
 

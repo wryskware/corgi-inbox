@@ -9,6 +9,7 @@ import { resolveTopic, topicForCard, topicForThread, topicLeads, topicTitle, typ
 import type { TopicContent } from "./topic_view";
 import type { TopicName } from "./screen";
 import type { Summary } from "./summaries";
+import type { Start } from "./sent";
 import { isActive, isWaiting, waitingThreads, type Thread } from "./threads";
 
 export type Entry =
@@ -29,7 +30,7 @@ export type Entry =
       /** A waiting thread with no card: its header says so. */
       noCard: boolean;
       /** Words you sent it are in flight (a "sent" trace is under it): its header shows its live state. */
-      sent?: { at: number; seen: boolean };
+      sent?: { at: number; seen: boolean; pending?: string };
       /** The thread is pinned. */
       pinned?: boolean;
       /** Its topic is closed: it shows only for its open cards. */
@@ -41,7 +42,7 @@ export type Entry =
   | { t: "shipped"; key: string; card: Card; thread: Thread | null }
   | { t: "other"; key: string; thread: Thread; about: string }
   /** The line under a thread you sent words to, until it has finished with them. */
-  | { t: "sent"; key: string; thread: Thread; words: string; at: number; seen: boolean }
+  | { t: "sent"; key: string; thread: Thread | null; started?: true; words: string; at: number; seen: boolean }
   /** A pinned thread that would otherwise be folded away. */
   | { t: "pinned"; key: string; thread: Thread; about: string }
   | { t: "heading"; text: string }
@@ -75,6 +76,7 @@ export interface QueueInput {
 }
 
 export interface QueueTrace {
+  start?: Start;
   /** The thread's key. */
   thread: string;
   /** What the trace's line shows of the words. */
@@ -117,6 +119,17 @@ export function buildQueue(q: QueueInput): Queue {
   const topics = q.topics ?? [];
   const leads = q.leads ?? topicLeads(topics, q.threads, q.cards);
   const byKey = new Map(q.threads.map(t => [t.key, t]));
+  // A start can arrive before its session or its topic file. Its row keeps the pane's key throughout.
+  const pending = new Map<string, { key: string; topic?: Topic }>();
+  const pendingTopics = new Map<string, QueueTrace>();
+  for (const tr of q.traces ?? []) {
+    if (!tr.start || byKey.has(tr.thread)) continue;
+    const topic = resolveTopic(tr.start.join, topics)
+      ?? topics.find(t => t.sessions.some(s => !s.left && s.pane !== null && `pane:${s.pane}` === tr.thread));
+    const key = topic ? "topic:" + topic.id : "topic:~" + tr.thread;
+    pending.set(tr.thread, { key, topic });
+    pendingTopics.set(key, tr);
+  }
   const placements = new Map(q.threads.map(t => [t.key, topicForThread(t, topics)]));
   const cardPlaces = new Map(q.cards.map(c => [c, topicForCard(c, topics, q.threads)]));
   // nextAfter can ask for the group of a card that has just left the queue.
@@ -136,9 +149,9 @@ export function buildQueue(q: QueueInput): Queue {
   };
   function topicAt(row: string): TopicContent | null {
     // Before the first list arrives, only the pane or headless id is known.
-    const thread = row.startsWith("thread:") || row.startsWith("topic:~")
-      ? byKey.get(row.slice(7)) : undefined;
-    let key = thread ? threadTopicKey(thread) : row;
+    const threadKey = row.startsWith("thread:") || row.startsWith("topic:~") ? row.slice(7) : "";
+    const thread = byKey.get(threadKey);
+    let key = thread ? threadTopicKey(thread) : pending.get(threadKey)?.key ?? row;
     if (!key.startsWith("topic:")) return null;
     // A session may have filed its first card since this view or its input opened.
     const topic = key.startsWith("topic:~")
@@ -149,8 +162,9 @@ export function buildQueue(q: QueueInput): Queue {
     const lead = (topic ? leads.get(topic.id) : members[0]) ?? null;
     const cards = q.cards.filter(c => topicKeyOf(c) === key).sort((a, b) =>
       Number(a.ships_unless) - Number(b.ships_unless) || Number(waitsOnOwner(b)) - Number(waitsOnOwner(a)) || rankCompare(a, b));
-    const title = topic ? topicTitle(topic, lead ?? undefined) : lead?.title || cards[0]?.from?.title || key.slice(7);
-    return { key, title, topic, lead, liveCount: members.length, cards };
+    const start = pendingTopics.get(key)?.start;
+    const title = topic ? topicTitle(topic, lead ?? undefined) : lead?.title || start?.title || cards[0]?.from?.title || key.slice(7);
+    return { key, title, topic, lead, liveCount: members.length, cards, ...(start && { starting: true }) };
   }
   const threadTitle = (t: Thread) => {
     const topic = placements.get(t.key)?.topic;
@@ -194,13 +208,20 @@ export function buildQueue(q: QueueInput): Queue {
   const viewKeys = new Set(viewThreads.map(t => t.key));
   const keptLeft = new Set((q.kept ?? []).map(k => topicAt(k)?.lead?.key).filter((k): k is string => !!k && viewKeys.has(k)));
   const pinned = (t: Thread | null) => !!t && !!q.pinned?.(t);
-  const traces = new Map((q.traces ?? []).filter(x => viewKeys.has(x.thread) && !closed(byKey.get(x.thread)!)).map(x => [x.thread, x]));
+  const traces = new Map((q.traces ?? []).filter(x => {
+    const t = byKey.get(x.thread);
+    if (t) return viewKeys.has(t.key) && !closed(t);
+    const place = pending.get(x.thread);
+    if (!place || place.topic?.closed_at) return false;
+    return "all" in view || ("workspace" in view ? x.start?.workspace.id === view.workspace : view.thread === place.key || view.thread === x.thread);
+  }).map(x => [x.thread, x]));
+  const traceState = (x: QueueTrace, t: Thread | null) => ({ at: x.at, seen: x.seen, ...(!t && { pending: x.thread }) });
   /** Threads whose trace line went under their own group's header. */
   const traced = new Set<string>();
-  const sentLine = (x: QueueTrace, t: Thread) => {
-    traced.add(t.key);
+  const sentLine = (x: QueueTrace, t: Thread | null) => {
+    traced.add(x.thread);
     // The trace line is the thread's row: its header above it is not a stop while it shows.
-    push({ t: "sent", key: `thread:${t.key}`, thread: t, words: x.words, at: x.at, seen: x.seen });
+    push({ t: "sent", key: `thread:${x.thread}`, thread: t, ...(x.start && { started: true }), words: x.words, at: x.at, seen: x.seen });
   };
 
   for (const g of ordered) {
@@ -210,23 +231,23 @@ export function buildQueue(q: QueueInput): Queue {
     const t = (topic ? leads.get(topic.id) : byKey.get(tk)) ?? null;
     if (!flat) {
       if (t) shownThreads.add(t.key);
-      const tr = t ? traces.get(t.key) : undefined;
+      const tr = traces.get(t?.key ?? pendingTopics.get(tk)?.thread ?? "");
       if (entries.length) push({ t: "gap" });
       push({
         t: "group",
-        key: t ? (tr ? null : `thread:${t.key}`) : tk === YOU_ASKED ? null : topicKeyOf(cards[0]),
+        key: tr ? null : t ? `thread:${t.key}` : tk === YOU_ASKED ? null : topicKeyOf(cards[0]),
         group: g.key,
         title: topic ? topicTitle(topic, t ?? undefined) : tk === YOU_ASKED ? "You asked" : t?.title || g.label,
         thread: t,
-        gone: tk !== YOU_ASKED && q.known && !t,
+        gone: tk !== YOU_ASKED && q.known && !t && !tr,
         cards: cards.length,
         workspace: q.sort === "workspace" ? (g.workspace?.name ?? "no workspace") : null,
         noCard: false,
-        ...(tr ? { sent: { at: tr.at, seen: tr.seen } } : {}),
+        ...(tr && { sent: traceState(tr, t) }),
         ...(pinned(t) ? { pinned: true } : {}),
         ...(topic?.closed_at ? { closed: true } : {}),
       });
-      if (t && tr) sentLine(tr, t);
+      if (tr) sentLine(tr, t);
     }
     for (const c of cards) {
       const t = live(c);
@@ -276,7 +297,7 @@ export function buildQueue(q: QueueInput): Queue {
   // A topic with neither a live session nor an ordinary open card still has a home.
   if (!flat) for (const topic of topics) {
     const key = "topic:" + topic.id;
-    if (topic.closed_at || leads.has(topic.id) || visible.some(c => keyOf(c) === key)) continue;
+    if (topic.closed_at || leads.has(topic.id) || pendingTopics.has(key) || visible.some(c => keyOf(c) === key)) continue;
     const ws = topic.sessions.at(-1)?.workspace;
     if ("workspace" in q.view && ws?.id !== q.view.workspace) continue;
     if ("thread" in view && view.thread !== key) continue;
@@ -288,9 +309,11 @@ export function buildQueue(q: QueueInput): Queue {
   if (!entries.length) push({ t: "empty", text: q.known || q.cards.length ? "nothing waits on you" : "reading Corgi…" });
 
   for (const x of lone) {
-    const t = byKey.get(x.thread)!;
+    const t = byKey.get(x.thread) ?? null;
+    const title = t ? threadTitle(t) : pending.get(x.thread)?.topic?.title || x.start?.title || x.thread;
+    const workspace = t?.workspace ?? x.start?.workspace;
     push({ t: "gap" });
-    push({ t: "group", key: null, group: t.key, title: threadTitle(t), thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? t.workspace.name : null, noCard: false, sent: { at: x.at, seen: x.seen }, ...(pinned(t) ? { pinned: true } : {}) });
+    push({ t: "group", key: null, group: x.thread, title, thread: t, gone: false, cards: 0, workspace: q.sort === "workspace" ? workspace?.name ?? null : null, noCard: false, sent: traceState(x, t), ...(pinned(t) ? { pinned: true } : {}) });
     sentLine(x, t);
   }
 

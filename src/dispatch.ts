@@ -694,8 +694,8 @@ export function parseDispatch(
         const title = spawnTitle(modelTitle, offer?.title || cardFirstLine(about));
         const brief = cardBrief(about, { topic: { title: row?.title || about.from?.title || "", ...(row?.topic && { id: row.topic.id }) }, session, words }, offer ?? undefined);
         out.push({ kind: "new_thread", workspace: where, preset, text: brief, verbatim: true, reason,
-          topic: { title, from: { ...(row?.topic && { topic: row.topic.id }), card: about.id }, ...(offer && { offer: true as const }) } });
-      } else out.push({ kind: "new_thread", workspace: where, preset, text, verbatim, reason, topic: { title: spawnTitle(modelTitle, words), from: {} } });
+          topic: { title, words, from: { ...(row?.topic && { topic: row.topic.id }), card: about.id }, ...(offer && { offer: true as const }) } });
+      } else out.push({ kind: "new_thread", workspace: where, preset, text, verbatim, reason, topic: { title: spawnTitle(modelTitle, words), words, from: {} } });
     }
   }
   return { say, proposals: out };
