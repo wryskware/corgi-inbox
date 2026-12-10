@@ -687,7 +687,7 @@ function cardRows(o: OpenCard, inner: number, now: number, clip?: number, briefR
     // Asked with Ctrl+O in an agent's card: which card the words are about.
     if (o.about?.line) para([["about the card ", { fg: palette.faint }], [`"${truncate(printable(o.about.line), Math.max(8, inner - 40))}"`, { fg: palette.dim }],
       ...(o.about.place ? [[` · ${truncate(printable(o.about.place), 30)}`, { fg: palette.faint }] as Seg] : [])]);
-    else if (o.about) para([["about a card that is no longer open", { fg: palette.faint }]]);
+    else if (o.about) para([["about a card that is gone", { fg: palette.faint }]]);
   } else if (c?.from) {
     const head: Seg[] = [];
     if (c.origin === "owner") head.push(["you", { fg: palette.warm, bold: true }], [" · to", { fg: palette.dim }]);
@@ -859,6 +859,9 @@ function hintFor(o: OpenCard, options: number): string {
   if (o.topic && u.editor.empty && !u.pictures.length)
     return (o.topic.history.length || o.topic.cards.length ? "↑ ↓ choose · Enter open · " : "") + "type to write · Tab go to the thread · Ctrl+N name · Ctrl+D close the topic · Esc back to the list";
   if (!o.card) return "Enter send and close · Alt+Enter or Ctrl+S send and keep open, a reply wanted · Tab go to the thread · Ctrl+J new line · Esc back to the list";
+  // Words typed on a card with proposals go to the dispatcher: Enter takes a proposal only with the input empty.
+  if (o.proposals.length && (!u.editor.empty || u.pictures.length))
+    return "Enter send your words to the dispatcher · Ctrl+J new line · with the input empty, Enter takes the highlighted proposal · Esc back to the list";
   if (o.proposals.length) {
     const verb = !p ? "" : p.kind === "forward" ? "send it there" : p.kind === "reopen" ? "reopen it and send" : "start it";
     const presets = p?.kind === "new_thread" ? ` · ← → preset: ${o.presets.presets.map(x => x.name).join(", ")}` : "";

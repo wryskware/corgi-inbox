@@ -250,7 +250,8 @@ selected line as in any topic, and with no line selected it proposes a thread wi
   a card sent on to another thread is: your answers on them reach it, and it may reply on them. Each card is handed once
   in a run; a card whose session runs is never handed, nor one in a topic no agent is on. A proposal for a new thread left
   on such a card stands down once it is handed.
-- **Until the new session is seen.** The tab sees a new session some seconds after it starts. Until then the topic
+- **Until the new session is seen.** The tab sees a new session a moment after it starts: it reads the topic files
+  again when one of them changes, and again when Corgi's list shows the session. Until then the topic
   says "a thread is starting", in the list and when open; Enter there proposes nothing and your words stay in its input,
   and another proposal for the same topic starts nothing and says so. So one topic gets one thread, however many
   proposals were made for it. When no session shows within two minutes, the topic says "no agent on it" again and a
@@ -604,7 +605,8 @@ writing the answer), how long it has taken, and the model it runs on; Esc cancel
   dispatcher's proposals) when it was closed after the proposal was made. One offer starts one topic.
 - **Ctrl+O in an agent's card**, with words typed, asks the dispatcher about that card. Nothing goes to the
   card's agent, and the card is not answered or changed: only its input is emptied. Your words become a card of
-  yours, opened at once, with "about the card …" under its head; Esc goes back to the agent's card. The
+  yours, opened at once, with "about the card …" under its head (it still names that card after it is closed); Esc goes back to the
+  agent's card. The
   dispatcher's answer and proposals land on that card of yours, which remembers the card it is about (its
   `about` field), so a follow-up typed there, and a restart, show the dispatcher the same card. This first ask
   runs on the dispatcher's usual model; Ctrl+O on your card asks again on the escalation model. A new topic it

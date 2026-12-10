@@ -72,6 +72,8 @@ const SORT_LABEL: Record<string, string> = { thread: "by topic", priority: "prio
 type Closed = { cards: Card[] } | { topic: string; closed_at: string; title: string };
 /** How long after a topic was started from a card the tab still takes the session in its pane for its own. */
 const IDENTIFY_WITHIN_MS = 15 * 60_000;
+/** A topic's own file in the topics folder, as against the store's lock and temporary files. */
+const TOPIC_FILE = /^[^.].*\.json$/;
 /** How long after a thread was started on a topic a second start on it is refused, unless the tab has seen the session. */
 const CONTINUE_GUARD_MS = 120_000;
 /** How many closes /reopen can go back through. */
@@ -121,7 +123,14 @@ export class App {
   private seen: Map<string, number> | null = null;
   private count: DailyCount | null = null;
   private stopCardsWatch: (() => void) | null = null;
+  private stopTopicsWatch: (() => void) | null = null;
   private cardsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The head line of a card of yours whose card (`about`) is closed, by that card's id: read once. */
+  private aboutClosed = new Map<string, NonNullable<OpenCard["about"]>>();
+  /** Topic and session pairings the list has already asked an identity for (`awaitsIdentity`). */
+  private identityAsked = new Set<string>();
+  /** Whether the tab watches its folders (`start` was called): a tab built for a test or a picture does not. */
+  private watching = false;
   screen = new Screen();
   /** Dispatcher calls running, by card id: when each started, the model it runs on, and what that model last said it was doing. */
   private looking = new Map<string, { started: number; ac: AbortController; n: number; model: string; activity: Activity | null }>();
@@ -247,10 +256,13 @@ export class App {
 
   private stop() {
     this.closed = true;
+    this.watching = false;
     this.d.stdin.off?.("data", this.onData);
     this.d.stdout.off?.("resize", this.onResize);
     this.stopWatch?.();
     this.stopCardsWatch?.();
+    this.stopTopicsWatch?.();
+    this.stopTopicsWatch = null;
     if (this.tick) clearInterval(this.tick);
     if (this.spin) clearInterval(this.spin);
     for (const l of this.looking.values()) l.ac.abort();
@@ -354,6 +366,9 @@ export class App {
       const first = this.list === null;
       this.list = await listCorgi(this.d.corgi);
       this.rebuild();
+      // A session started on a topic is known there by its pane alone until the list shows it: once it does, the
+      // topics are read again now, which gives it its identity and hands it the topic's open cards.
+      if (this.awaitsIdentity()) this.loadCards();
       if (first)
         for (const t of this.threads) {
           const k = summaryKey(t);
@@ -573,10 +588,36 @@ export class App {
     } catch (e) {
       this.status = `cannot watch the cards folder: ${(e as Error).message}`;
     }
+    this.watching = true;
     this.loadCards();
   }
 
+  /** Re-reads the cards and topics when a topic file changes, so a thread started on a topic, or a new topic made in
+   * its own pane, shows within a moment and not at the next tick. Only a topic's own file counts: the store's lock and
+   * its temporary files come and go with every look at it, and following them would reload without end. The folder
+   * is made by the first topic, so this is tried again with each reload until it is there. */
+  private watchTopics() {
+    if (!this.watching || this.stopTopicsWatch || this.closed) return;
+    const dir = this.topicStore.dir;
+    if (!existsSync(dir)) return;
+    try {
+      const w = watchDir(dir, (_event, name) => {
+        if (typeof name === "string" && !TOPIC_FILE.test(name)) return;
+        if (this.cardsTimer) return;
+        this.cardsTimer = setTimeout(() => {
+          this.cardsTimer = null;
+          this.loadCards();
+          this.draw();
+        }, 100);
+      });
+      this.stopTopicsWatch = () => w.close();
+    } catch {
+      // The tick still reloads them.
+    }
+  }
+
   loadCards() {
+    this.watchTopics();
     const store = this.d.cards;
     try {
       store.expireShipped();
@@ -660,6 +701,24 @@ export class App {
       }
     }
     this.handOver();
+  }
+
+  /** Whether a live session with a session id sits in a pane that a topic file names, freshly, with no session id yet.
+   * Each such pairing asks once: one that cannot be completed (the session is on another topic) is left to the tick. */
+  private awaitsIdentity(): boolean {
+    const now = this.now();
+    let fresh = false;
+    for (const t of this.threads) {
+      if (!t.session || t.pane === null) continue;
+      for (const topic of this.topics) {
+        if (!topic.sessions.some(s => !s.left && !s.session && s.pane === t.pane && now - Date.parse(s.joined) < IDENTIFY_WITHIN_MS)) continue;
+        const pairing = `${topic.id}:${t.session}`;
+        if (this.identityAsked.has(pairing)) continue;
+        this.identityAsked.add(pairing);
+        fresh = true;
+      }
+    }
+    return fresh;
   }
 
   /** A topic's open cards whose own session is not running become its live lead's (CONTINUE), as a card sent on to
@@ -892,7 +951,16 @@ export class App {
   /** The card a card of yours is about, as its head names it: its first line and its topic's title. */
   private aboutLine(id: string): OpenCard["about"] {
     const a = this.cards.find(c => c.id === id);
-    if (!a) return { line: "", place: "" };
+    if (!a) {
+      // Closed since: read once from where it is kept, and named as closed.
+      let closed = this.aboutClosed.get(id);
+      if (closed === undefined) {
+        const found = this.d.cards.find(id)?.card;
+        closed = found ? { line: cardFirstLine(found), place: "closed since" } : { line: "", place: "" };
+        this.aboutClosed.set(id, closed);
+      }
+      return closed;
+    }
     const q = this.queueCache;
     return { line: cardFirstLine(a), place: (q ? q.topicAt(q.topicKeyOf(a))?.title : null) || a.from?.title || "" };
   }

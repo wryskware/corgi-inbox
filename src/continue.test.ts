@@ -320,6 +320,65 @@ describe("the topic's open cards become the new session's", () => {
   });
 });
 
+describe("the tab sees a start within a moment, not at the next tick", () => {
+  function startable(h: Harness) {
+    h.app.d.stdin = { on() {}, off() {}, isTTY: false } as any;
+    (h.app.d as any).corgiBin = "/bin/true";
+  }
+
+  test("a topic file written while the tab runs is read at once; the store's lock alone reloads nothing", async () => {
+    const h = harness();
+    const store = new TopicStore(h.state);
+    startable(h);
+    h.app.start();
+    try {
+      await h.ready();
+      // The folder is made by the first topic: the tab finds it with its next reload, and watches it from then on.
+      const first = store.ensureFor(gone(91), "First survey", new Date(Date.now() - 3_600_000));
+      h.app.loadCards();
+      await settle();
+      let reloads = 0;
+      const load = h.app.loadCards.bind(h.app);
+      h.app.loadCards = () => (reloads++, load());
+      store.ensureFor(gone(93, { session: "old-93", cwd: "/w/other", title: "Second survey" }), "Second survey", new Date(Date.now() - 1_800_000));
+      await until("the new topic is listed", () => h.sink.text().includes("Second survey"));
+      // A look at the store that changes nothing takes and drops its lock: that is not a change to follow.
+      await Bun.sleep(250);
+      const settled = reloads;
+      store.identify(first.id, gone(91), 0);
+      await Bun.sleep(300);
+      expect(reloads).toBe(settled);
+    } finally {
+      (h.app as any).stop();
+    }
+  });
+
+  test("once the list shows a session started on a topic, it has its identity and the topic's open cards, with no reload asked for", async () => {
+    const full = { hidden: "" };
+    const h = harness({ threads: [{ pane: 7, title: "Lake drawdown", status: "idle" }, { pane: 9, title: "Lakebed survey", status: "working" }] });
+    const store = new TopicStore(h.state);
+    const t = store.ensureFor(gone(91), "Old survey", new Date(Date.now() - 3_600_000));
+    const card = h.store.file({ created: new Date(Date.now() - 600_000).toISOString(), from: gone(91), topic: t.id, kind: "report", question: "Depth soundings are in the sheet", options: [], pick: null, blocks: "", pictures: [], ships_unless: false, messages: [], turn: "owner" } as any);
+    // Pane 9 is not running yet.
+    full.hidden = h.corgi.list;
+    const list = JSON.parse(full.hidden);
+    list.result.panes = list.result.panes.filter((p: any) => p.id !== 9);
+    h.corgi.list = JSON.stringify(list);
+    await h.ready();
+    // The new pane joins the topic; the tab reads the file (as its watch on the folder makes it).
+    makeLaunchTopic(h.state, { agent: "claude", args: [], prompt: "x", topic: { title: "Old survey", from: {}, workspace: { id: 2, name: "second" }, cwd: "/w/second", join: t.id } } as Launch, 9, new Date());
+    h.app.loadCards();
+    await settle();
+    expect(store.get(t.id)!.sessions.at(-1)).toMatchObject({ pane: 9, session: null });
+    // Corgi now lists the session: nothing else is called.
+    h.corgi.list = full.hidden;
+    await (h.app as any).refreshList();
+    await settle();
+    expect(store.get(t.id)!.sessions.at(-1)).toMatchObject({ pane: 9, session: "s-9" });
+    expect(h.store.get(card.id)!.from).toMatchObject({ pane: 9, session: "s-9" });
+  });
+});
+
 describe("words and proposals outlive a change of session", () => {
   test("words kept for a session that ends stay in its topic's input, which then proposes a thread on the topic", async () => {
     const h = harness();
