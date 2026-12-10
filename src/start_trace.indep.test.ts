@@ -17,6 +17,7 @@ import type { Asker } from "./cards";
 import { readLaunch, type Launch } from "./send";
 import { TRACE_UNSTARTED_MS } from "./sent";
 import { makeLaunchTopic } from "./spawn";
+import { TopicStore } from "./topics";
 
 afterEach(cleanAll);
 
@@ -117,7 +118,7 @@ describe("a started topic leaves a trace", () => {
     expect(launch.topic?.title).toBe(title);
     const topicId = paneMakesTopic(h, launch, clock);
 
-    clock.now = T0 + 120_000;
+    clock.now = T0 + 20_000;
     await corgiShows(h, [{ pane: NEW_PANE, title: "claude", status: "working" }], [
       { pane: 7, title: "Lake drawdown", status: "working" },
       THREADS[1],
@@ -175,6 +176,23 @@ describe("a started topic leaves a trace", () => {
     await corgiShows(h, [{ pane: NEW_PANE, title: "claude" }]);
     expect(startedRow(h)).toBeGreaterThan(-1);
     expect(h.sink.text()).not.toContain("thread gone");
+  });
+
+  test("before the pane is listed, the start belongs to the new pane's topic, not an older one that still names the reused pane", async () => {
+    const { h, clock } = setup();
+    // An earlier session in pane 30 ended without being marked as left.
+    new TopicStore(h.state).spawn(newPaneAsker(), "the old weir topic", {}, undefined, new Date(T0 - 86_400_000));
+    const title = "plan the gauge work";
+    const launch = await startFromReport(h, "The survey notes are done.", title);
+    const topicId = paneMakesTopic(h, launch, clock);
+    await corgiShows(h, []);
+    const at = startedRow(h);
+    expect(at).toBeGreaterThan(-1);
+    expect(above(h, at)).toContain(title);
+    expect(above(h, at)).not.toContain("the old weir topic");
+    await walkTo(h, NEW_KEY);
+    await h.keys(ENTER);
+    expect(h.app.screen.openKey).toBe("topic:" + topicId);
   });
 
   test("a start whose pane is never seen working ends once TRACE_UNSTARTED_MS has passed; its topic then has its ordinary home row", async () => {

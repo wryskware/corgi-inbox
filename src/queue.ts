@@ -124,8 +124,11 @@ export function buildQueue(q: QueueInput): Queue {
   const pendingTopics = new Map<string, QueueTrace>();
   for (const tr of q.traces ?? []) {
     if (!tr.start || byKey.has(tr.thread)) continue;
+    // Panes are reused: an older topic may still name this pane for a session that ended unmarked. The new pane's is the latest to join.
+    const joinedHere = (t: Topic) => Math.max(-Infinity, ...t.sessions
+      .filter(s => !s.left && s.pane !== null && `pane:${s.pane}` === tr.thread).map(s => Date.parse(s.joined)));
     const topic = resolveTopic(tr.start.join, topics)
-      ?? topics.find(t => t.sessions.some(s => !s.left && s.pane !== null && `pane:${s.pane}` === tr.thread));
+      ?? topics.filter(t => joinedHere(t) > -Infinity).sort((a, b) => joinedHere(b) - joinedHere(a))[0];
     const key = topic ? "topic:" + topic.id : "topic:~" + tr.thread;
     pending.set(tr.thread, { key, topic });
     pendingTopics.set(key, tr);
