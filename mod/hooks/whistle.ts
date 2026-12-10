@@ -28,7 +28,7 @@ priority: low, or normal (the default). high only with blocks, saying what canno
 ships_unless: A look call is shipped and filed with ships_unless only when one revert undoes it, nothing else will be built on it before the user looks, and it is not a first impression or a style other work will copy; every other question waits. With it you have already gone ahead with your pick, and the user only needs to object.
 ${OFFER_TEXT}
 
-One topic, one card: a follow-up on a topic that already has a card is a whistle_reply on that card; a new subject is a new ask. Something the user should know that asks nothing is a whistle_report. Who is asking is taken from this session; never type it.`
+One subject, one card: a follow-up on a subject that already has a card is a whistle_reply on that card; a new subject is a new ask. Something the user should know that asks nothing is a whistle_report. Who is asking is taken from this session; never type it.`
 
 export const REPORT_DESCRIPTION = `File a report for the user as a card in Whistle, the user's inbox, and get the card's id: something the user should know, with no question in it. The user reads the inbox, not each thread, so something the user needs to know that is only in your reply may never be seen.
 
@@ -43,11 +43,11 @@ priority: normal (the default) or low. high when the user asked to be told at on
 pictures: absolute paths of images.
 ${OFFER_TEXT}
 
-A question goes through whistle_ask, not here; a follow-up on a topic that already has a card is a whistle_reply on that card. If the user replies on the report, it comes as a message beginning [whistle card ID]. Who is reporting is taken from this session; never type it.`
+A question goes through whistle_ask, not here; a follow-up on a subject that already has a card is a whistle_reply on that card. If the user replies on the report, it comes as a message beginning [whistle card ID]. Who is reporting is taken from this session; never type it.`
 
-export const REPLY_DESCRIPTION = `Put your words on a Whistle card: your answer to the user there, or a follow-up on the same topic. A message beginning [whistle card ID] came from that card. When its last line asks for a reply ("(Reply on the card, not here: ...)"), answer with this tool on that card, not in your reply text: the user reads the card, not this thread. When the message says no reply is needed, reply only to come back on it; that reopens the card with its history.
+export const REPLY_DESCRIPTION = `Put your words on a Whistle card: your answer to the user there, or a follow-up on the same subject. A message beginning [whistle card ID] came from that card. When its last line asks for a reply ("(Reply on the card, not here: ...)"), answer with this tool on that card, not in your reply text: the user reads the card, not this thread. When the message says no reply is needed, reply only to come back on it; that reopens the card with its history.
 
-A follow-up on the same topic is a reply on that card; a new subject is a new whistle_ask. Only the thread a card is with can reply on it.
+A follow-up on the same subject is a reply on that card; a new subject is a new whistle_ask. Only the thread a card is with can reply on it.
 text: at most 4000 characters, line breaks kept; put long detail in a file and give its path.
 options, pick, why: a new set of choices, written as for whistle_ask.
 pictures: absolute paths of images.`

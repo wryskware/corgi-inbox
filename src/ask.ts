@@ -136,7 +136,7 @@ whistle report --stdin …        the text from standard input
         what you will do when it ends;
       - when there are results worth looking at (attach pictures).
     One report when it matters, not one per step; routine progress stays in the thread.
-    A question goes through whistle ask; a follow-up on a topic that already has a
+    A question goes through whistle ask; a follow-up on a subject that already has a
     card is a whistle reply on that card.
     TEXT           at most ${MAX_REPLY} characters; line breaks are kept. The first line
                    names the report in the user's list, so make it stand on its own.

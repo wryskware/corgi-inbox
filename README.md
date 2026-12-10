@@ -38,7 +38,7 @@ is sent; type a few words instead and they go to the thread, as on any card.
 ### A card holds a conversation
 
 Alt+Enter sends your words and keeps the card open, and the agent is told to reply on the card. Its
-reply appears there, with a new set of options if it has one. One topic stays on one card however many
+reply appears there, with a new set of options if it has one. One question stays on one card however many
 turns it takes, and a resolved card opens again with its history if the agent comes back to it.
 The card draws markdown in replies from the agent and the dispatcher. Your words appear as you typed them.
 
@@ -269,7 +269,8 @@ Who is asking is taken from the agent's environment (its Corgi pane), never type
 ## What you can rely on
 
 - **Your key sends.** No message leaves and no thread starts until you press Enter on it. A new card
-  arriving never takes a key meant for the card you are reading.
+  arriving never takes a key meant for the card you are reading: it opens by itself only when the list
+  sits untouched, and for a second after, keys are dropped so one meant for the list cannot answer it.
 - **Your words go as typed**, byte for byte. A label line and a closing line are added around them and
   nothing is rewritten. When a proposal would send the dispatcher's wording and not yours, it shows the
   whole text and asks for a second Enter.

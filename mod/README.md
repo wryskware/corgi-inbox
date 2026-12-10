@@ -23,7 +23,7 @@ the end of a turn that a card which asked for a reply got one.
   The doc is one the agent wrote for whoever picks the topic up. The user starts it with one key.
 - **`whistle_reply`**: puts the agent's words on a card. A message beginning `[whistle card ID]`
   came from that card, and when its last line asks for a reply it is answered here, on that card. A
-  follow-up on the same topic is a reply; a new subject is a new ask.
+  follow-up on the same subject is a reply; a new subject is a new ask.
 - **`whistle_mine`**: this thread's open cards and whose turn each is.
 - **`whistle_withdraw`**: takes back a card that no longer matters.
 - **`whistle_topic`**: read-only; prints the session's topic (or the one `id` names): its title,
