@@ -2,7 +2,7 @@
 //! Line keys survive a reload, so a new arrival cannot inherit the selection.
 import type { Card } from "./cards";
 import type { Thread } from "./threads";
-import type { Topic } from "./topics";
+import { cleanTitle, type Topic } from "./topics";
 
 export interface TopicContent {
   key: string;
@@ -49,6 +49,9 @@ export function topicHistory(cards: Card[], topic?: Topic, links: TopicLink[] = 
     if (s.left) lines.push({ key: key + ":leave", at: s.left, event: name + " left" });
   }
   lines.push(...links.map(linkLine));
+  for (const m of topic?.merged ?? []) {
+    lines.push({ key: "merged:" + m.id, at: m.at, event: `"${cleanTitle(m.title)}" merged in` });
+  }
   // Where the topic was started from is its first line, whatever its time says.
   const first = (l: HistoryLine) => Number(!l.key.startsWith("link:from:"));
   return lines.sort((a, b) => first(a) - first(b) || Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));

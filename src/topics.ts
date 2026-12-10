@@ -11,6 +11,8 @@ import type { Thread } from "./threads";
 
 export interface TopicSession extends Asker {
   joined: string;
+  /** A fileless source joined directly, so there is no source id for the merge history. */
+  joined_by_merge?: true;
   left?: string;
   preset?: Preset;
 }
@@ -28,8 +30,29 @@ export interface Topic {
   title_by: "auto" | "owner";
   closed_at?: string;
   reopened_at?: string[];
+  merged_into?: string;
+  merged_at?: string;
+  merged?: { id: string; title: string; at: string }[];
   sessions: TopicSession[];
   from?: TopicFrom;
+}
+
+/** A row with no file yet stands for a session. */
+export type TopicRef = string | { asker: Asker; title: string };
+
+/** Store lookups follow the link files. A visible snapshot has only the destinations,
+ * whose flat history also names every former id. */
+export function resolveTopic(id: string | undefined, topics: Topic[] | ((id: string) => Topic | null)): Topic | undefined {
+  const seen = new Set<string>();
+  while (id && !seen.has(id) && seen.size < 64) {
+    seen.add(id);
+    const key = id;
+    const topic: Topic | null | undefined = typeof topics === "function" ? topics(key)
+      : topics.find(t => t.id === key) ?? topics.find(t => t.merged?.some(m => m.id === key));
+    if (!topic) return undefined;
+    if (!topic.merged_into) return topic;
+    id = topic.merged_into;
+  }
 }
 
 /** A link as stored: kept only when every part of it is a plain id; anything else is no link. */
@@ -45,6 +68,7 @@ export function readFrom(v: unknown): TopicFrom | null {
 function membership(topics: Topic[], asker: Asker, includeLeft = false) {
   let match: { topic: Topic; session: TopicSession } | undefined;
   for (const topic of topics) {
+    if (topic.merged_into) continue;
     for (const session of topic.sessions) {
       if ((!includeLeft && session.left) || !sameAsker(session, asker)) continue;
       if (!match || Date.parse(session.joined) > Date.parse(match.session.joined)) match = { topic, session };
@@ -81,7 +105,7 @@ export function topicForThread(thread: Thread, topics: Topic[]): Placement {
 }
 
 export function topicForCard(card: Card, topics: Topic[], threads: Thread[] = []): Placement {
-  const explicit = card.topic && topics.find(t => t.id === card.topic);
+  const explicit = resolveTopic(card.topic, topics);
   if (explicit) return placed(explicit);
   if (!card.from || card.party === "dispatcher") return { key: YOU_ASKED, title: "You asked" };
   const match = membership(topics, card.from, true);
@@ -167,6 +191,10 @@ export class TopicStore {
   }
 
   get(id: string): Topic | null {
+    return resolveTopic(id, key => this.read(key)) ?? null;
+  }
+
+  private read(id: string): Topic | null {
     if (typeof id !== "string" || !ID_RE.test(id)) return null;
     try {
       const path = join(this.dir, id + ".json");
@@ -175,18 +203,26 @@ export class TopicStore {
       const valid = t?.id === id && typeof t.title === "string" && timestamp(t.created)
         && (t.title_by === "auto" || t.title_by === "owner")
         && (t.closed_at === undefined || timestamp(t.closed_at))
+        && (t.merged_into === undefined || typeof t.merged_into === "string" && ID_RE.test(t.merged_into))
+        && (t.merged_at === undefined || timestamp(t.merged_at))
+        && (t.merged === undefined || Array.isArray(t.merged) && t.merged.every(m =>
+          m && typeof m.id === "string" && ID_RE.test(m.id) && typeof m.title === "string" && timestamp(m.at)))
         && (t.reopened_at === undefined || (Array.isArray(t.reopened_at) && t.reopened_at.every(timestamp)))
         && Array.isArray(t.sessions) && t.sessions.every(validSession);
       if (!valid) return null;
       // A link that is not one is dropped, and the topic stays.
       const { from, ...rest } = t;
       const link = from === undefined ? null : readFrom(from);
-      return { ...rest, title: cleanTitle(t.title), ...(link && { from: link }) };
+      return { ...rest, title: cleanTitle(t.title), ...(link && { from: link }),
+        ...(t.merged && { merged: t.merged.map(m => ({ ...m, title: cleanTitle(m.title) })) }) };
     } catch { return null; }
   }
 
   private list(): Topic[] {
-    return readdirSync(this.dir).filter(n => n.endsWith(".json")).flatMap(n => this.get(n.slice(0, -5)) ?? []);
+    return readdirSync(this.dir).filter(n => n.endsWith(".json")).flatMap(n => {
+      const topic = this.read(n.slice(0, -5));
+      return topic && !topic.merged_into ? [topic] : [];
+    });
   }
 
   all(): Topic[] {
@@ -272,6 +308,67 @@ export class TopicStore {
     return topic;
   }
 
+  private newTopic(asker: Asker, title: string, now: Date): Topic {
+    let id: string;
+    do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
+    const at = now.toISOString();
+    return { id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] };
+  }
+
+  /** Called under the lock. A merge must check the named file itself, even if a reader would follow it. */
+  private endpoint(ref: TopicRef, topics: Topic[], now: Date): Topic {
+    if (typeof ref !== "string") {
+      return filingMatch(topics, ref.asker)?.topic ?? this.newTopic(ref.asker, ref.title, now);
+    }
+    const t = this.read(ref);
+    if (!t) throw Error("that topic is missing");
+    if (t.merged_into) throw Error(`"${t.title}" has already been merged`);
+    return t;
+  }
+
+  merge(source: TopicRef, target: TopicRef, now = new Date()): Topic {
+    return this.locked(() => {
+      const topics = this.list();
+      const into = this.endpoint(target, topics, now);
+      const from = typeof source === "string" ? this.endpoint(source, topics, now) : undefined;
+      if (into.id === from?.id) throw Error("a topic cannot merge into itself");
+      // Between the two renames a crash can leave a still-open file already recorded in a destination.
+      // Only finishing that merge is safe: another destination would claim the same cards and sessions.
+      if (topics.some(t => from?.merged?.some(m => m.id === t.id) ||
+          t.merged?.some(m => m.id === into.id || (t.id !== into.id && m.id === from?.id))))
+        throw Error("that topic is already part of another merge");
+      const sessions = from?.sessions ?? [];
+      if (typeof source !== "string") {
+        if (membership([into], source.asker)) throw Error("a topic cannot merge into itself");
+        if (filingMatch(topics, source.asker)) throw Error("that session now belongs to a topic; choose it again");
+        sessions.push({ ...source.asker, joined: now.toISOString(), joined_by_merge: true });
+      }
+      const recorded = into.merged?.find(m => m.id === from?.id);
+      const at = recorded?.at ?? now.toISOString();
+      if (!recorded) {
+        for (const s of sessions) {
+          if (!into.sessions.some(other => other.joined === s.joined && sameAsker(other, s))) into.sessions.push(s);
+        }
+        into.sessions.sort((a, b) => Date.parse(a.joined) - Date.parse(b.joined));
+        const history = into.merged ??= [];
+        for (const entry of from?.merged ?? []) if (!history.some(m => m.id === entry.id)) history.push(entry);
+        if (from) history.push({ id: from.id, title: from.title, at });
+        // The destination name the owner chose survives a change of lead.
+        into.title_by = "owner";
+        reopen(into, now);
+        this.write(into);
+      }
+      if (from) this.write({ ...from, merged_into: into.id, merged_at: at, closed_at: at });
+      return into;
+    });
+  }
+
+  /** An open card's claim is held by the caller. Prepare its destination before writing the card. */
+  moveTarget(target: TopicRef, now: Date): Topic {
+    if (typeof target !== "string") return this.ensureFor(target.asker, target.title, now);
+    return this.reopen(target, now);
+  }
+
   ensureFor(asker: Asker, title: string, now = new Date()): Topic {
     return this.locked(() => {
       const topics = this.list();
@@ -283,10 +380,7 @@ export class TopicStore {
         complete(session, asker);
         return before === JSON.stringify(topic) ? topic : this.write(topic);
       }
-      let id: string;
-      do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
-      const at = now.toISOString();
-      return this.write({ id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] });
+      return this.write(this.newTopic(asker, title, now));
     });
   }
 
@@ -336,7 +430,7 @@ export class TopicStore {
 
   join(id: string, asker: Asker, preset?: Preset, now = new Date()): Topic {
     return this.change(id, t => {
-      if (membership(this.list().filter(other => other.id !== id), asker)) throw Error("session is still on another topic");
+      if (membership(this.list().filter(other => other.id !== t.id), asker)) throw Error("session is still on another topic");
       const member = membership([t], asker);
       if (member) {
         complete(member.session, asker);
@@ -405,12 +499,7 @@ export class TopicStore {
       const match = filingMatch(topics, asker);
       let topic: Topic;
       if (match) topic = match.topic;
-      else {
-        let id: string;
-        do { id = newId(now); } while (existsSync(join(this.dir, id + ".json")));
-        const at = now.toISOString();
-        topic = { id, created: at, title: cleanTitle(title) || basename(asker.cwd) || "topic", title_by: "auto", sessions: [{ ...asker, joined: at }] };
-      }
+      else topic = this.newTopic(asker, title, now);
       const before = match ? JSON.stringify(topic) : "";
       edit(topic);
       return before === JSON.stringify(topic) ? topic : this.write(topic);

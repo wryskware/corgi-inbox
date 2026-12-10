@@ -11,7 +11,7 @@
 //! - The open card changes only on the owner's key or after a send: cards that
 //!   arrive are lines in the list, and a reply on the open card leaves the draft alone.
 import { closable, composeAnswer, currentChoices, PRIORITIES, seenCloses, type Card, type Priority } from "./cards";
-import { cardCommand, completions, parseCommand, type Command, type FilterTarget } from "./commands";
+import { cardCommand, completions, parseCommand, type Command, type FilterTarget, type GroupCommand } from "./commands";
 import { rankCompare, SORTS, waitsOnOwner, type CardView, type Sort } from "./order";
 import type { Preset, PresetFile } from "./presets";
 import { activeProposals, beforeLastOwner, lastOwnerPictures, lastOwnerWords, standingProposals, type Shown } from "./proposals";
@@ -85,6 +85,7 @@ export type Effect =
   | { type: "close-topic"; topic: string }
   | { type: "picture"; path: string }
   | { type: "command"; command: Command; args: string }
+  | { type: "regroup"; command: GroupCommand; args: string }
   /** `/new [PRESET] [WORDS]` in a card or an open topic (`source`, its key): propose a new topic from it. Nothing starts yet.
    * `offer`: Ctrl+T, which takes the card's offer or nothing; `plain`: `args` are your words alone, with no preset in them. */
   | { type: "spawn"; source: string; args: string; pictures?: string[]; offer?: true; plain?: true }
@@ -165,6 +166,7 @@ export class Screen {
   /** The highlighted `@` match. */
   match = 0;
   commandMatch = 0;
+  pendingMerge: { source: string; target: string; text: string; editor: Editor } | null = null;
   private dismissed: string | null = null;
   helpScroll: number | null = null;
   /** A topic's title being typed (Ctrl+N): its topic's key, and whether it was started inside the open topic. */
@@ -300,7 +302,7 @@ export class Screen {
   /** A session can gain its full identity, then a topic file, while its input is open or kept. */
   updateTopicKeys(queue: Queue) {
     for (const [old, ui] of this.uis) {
-      if (!old.startsWith("topic:~") || ui.mode.kind === "sending") continue;
+      if (!old.startsWith(TOPIC) || ui.mode.kind === "sending") continue;
       const key = queue.topicAt(old)?.key;
       if (!key || key === old) continue;
       // Words kept under both keys are one topic's: they join, the older ones first.
@@ -350,6 +352,22 @@ export class Screen {
   // ---- keys ----
 
   key(e: Key, w: World): Effect[] {
+    const pending = this.pendingMerge;
+    if (pending && "name" in e && e.name === "esc") this.cancelMerge();
+    const focus = this.focus;
+    const effects = this.handleKey(e, w);
+    if (pending && (pending.text !== pending.editor.text || focus !== this.focus)) this.cancelMerge();
+    return effects;
+  }
+
+  private cancelMerge() {
+    if (!this.pendingMerge) return;
+    for (const u of this.uis.values()) if (u.editor === this.pendingMerge.editor) u.note = "";
+    this.pendingMerge = null;
+    this.note = "merge cancelled";
+  }
+
+  private handleKey(e: Key, w: World): Effect[] {
     if (this.helpScroll !== null) {
       if ("name" in e) {
         if (e.name === "esc") this.helpScroll = null;
@@ -428,6 +446,7 @@ export class Screen {
 
   /** A click: `hit` is what the screen drew at that place. */
   click(hit: string, w: World): Effect[] {
+    this.cancelMerge();
     // While a title is typed, Enter or Esc ends it first.
     if (this.helpScroll !== null || this.naming) return [];
     if (hit === "head:view") return this.cycleView(w), [];
@@ -534,7 +553,9 @@ export class Screen {
   private topicView(w: World): string | null {
     const key = this.selectedKey;
     const card = key?.startsWith(CARD) ? w.card(key.slice(CARD.length)) : null;
-    return this.threadOfKey(key, w)?.key ?? (card ? w.queue.keyOf(card) : null);
+    if (card) return w.queue.keyOf(card);
+    const topic = key && w.queue.topicAt(key);
+    return topic ? (topic.topic ? topic.key : topic.lead?.key ?? topic.key) : this.threadOfKey(key, w)?.key ?? null;
   }
 
   /** Everything → this workspace → this topic → everything. */
@@ -888,6 +909,16 @@ export class Screen {
       return [];
     }
     if (card && w.looking(id) && name === "esc") return [{ type: "cancel", id }];
+    if (name === "enter" || name === "alt-enter" || name === "ctrl-s") {
+      const command = cardCommand(u.editor.text);
+      if (command && "name" in command && command.name !== "new") {
+        if (command.name === "merge" && name !== "enter") {
+          u.note = "use Enter to confirm a merge";
+          return [];
+        }
+        return [{ type: "regroup", command: command.name, args: command.args }];
+      }
+    }
     if (isTopic && this.reading) {
       const topic = w.queue.topicAt(key)!;
       if (name === "esc") { this.leave(key); return []; }
@@ -1127,7 +1158,8 @@ export class Screen {
             u.note = "the dispatcher is still looking; Esc cancels it";
             return [];
           }
-          const text = u.editor.text;
+          const command = cardCommand(u.editor.text, ["merge", "move"]);
+          const text = command && "literal" in command ? command.literal : u.editor.text;
           const pics = withPics(u.pictures);
           u.editor.clear();
           u.pictures = [];
@@ -1276,8 +1308,8 @@ export class Screen {
     const command = cardCommand(u.editor.text);
     u.note = "";
     // `/new [PRESET] [WORDS]` typed before Ctrl+T reads as it would with Enter; anything else is your words, as typed.
-    if (command && "name" in command) return [{ type: "spawn", source, args: command.args, offer: true, ...withPics(u.pictures) }];
-    return [{ type: "spawn", source, args: command ? command.literal : u.editor.text, offer: true, plain: true, ...withPics(u.pictures) }];
+    if (command && "name" in command && command.name === "new") return [{ type: "spawn", source, args: command.args, offer: true, ...withPics(u.pictures) }];
+    return [{ type: "spawn", source, args: command && "literal" in command ? command.literal : u.editor.text, offer: true, plain: true, ...withPics(u.pictures) }];
   }
 
   /** A new topic's proposal, opened at once; Esc, and a start, come back to `back`. */

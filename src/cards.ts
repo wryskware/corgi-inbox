@@ -70,6 +70,8 @@ export interface Message {
   /** ISO time. */
   at: string;
   from: "owner" | "agent" | "dispatcher" | "note";
+  /** A move note records the former topic without taking a turn on the card. */
+  moved_from?: string;
   text: string;
   /** An agent's message may carry a new set of choices; the newest set is the one a digit picks from. */
   options?: CardOption[];
@@ -954,6 +956,15 @@ export class CardStore {
   /** The owner's priority tag, which an agent never changes. */
   retag(id: string, priority: Priority): ChangeResult {
     return this.changeOpen(id, c => ({ card: { ...c, priority, priority_by: "owner" }, to: "open" }));
+  }
+
+  move(id: string, destination: (card: Card) => { id: string; from: string }, now = new Date()): ChangeResult {
+    return this.changeOpen(id, c => {
+      if (c.party === "dispatcher") return { refuse: "dispatcher" };
+      const target = destination(c);
+      const note: Message = { from: "note", at: now.toISOString(), moved_from: target.from, text: `moved from "${target.from}"` };
+      return { card: { ...c, topic: target.id, messages: [...c.messages, note] }, to: "open" };
+    });
   }
 
   withdraw(id: string, now = new Date()): ChangeResult {

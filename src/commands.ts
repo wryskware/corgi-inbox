@@ -3,6 +3,7 @@ import type { App } from "./app";
 import { SORTS, type Sort } from "./order";
 import { CLAUDE_MODELS, defaultPreset, type PresetFile } from "./presets";
 import type { World } from "./screen";
+import { cleanTitle } from "./topics";
 
 export interface FilterTarget {
   name: string;
@@ -17,11 +18,20 @@ export interface Command {
   name: string;
   args: string;
   description: string;
+  /** The command owns its input through confirmation. */
+  keepInput?: boolean;
   choices?: (w: World, args: string) => Choice[];
   run: (app: App, args: string, w: World) => void;
 }
 
 const names = (values: readonly string[], description: string) => values.map(label => ({ label, description }));
+
+export type GroupCommand = "merge" | "move";
+function groupCommand(name: GroupCommand, description: string): Command {
+  return { name, args: "NAME", description, keepInput: true,
+    choices: w => names(w.queue.topicNames(true).map(t => cleanTitle(t.title)), "Topic"),
+    run: (app, args) => app.regroup(name, args) };
+}
 
 /** The sorts by the words `/sort` takes and offers: the list's unit is the topic. The stored value stays `thread`. */
 const SORT_WORDS: string[] = SORTS.map(s => (s === "thread" ? "topic" : s));
@@ -41,6 +51,8 @@ export const commands: Command[] = [
     run: (app, args, w) => app.proposeThread(args, w) },
   { name: "seen", args: "", description: "Close reports in this view as seen", run: app => app.markSeen() },
   { name: "reopen", args: "", description: "Undo your last close, including a batch", run: app => app.undoClose() },
+  groupCommand("merge", "Merge the selected topic into another topic"),
+  groupCommand("move", "Move the selected open card to another topic"),
   { name: "filter", args: "[WORKSPACE|TOPIC]", description: "Narrow the queue to a workspace or topic",
     choices: w => [...names(["off", "all"], "Show everything"), ...names(["topic"], "The selected row's topic"), ...(w.filters?.() ?? []).map(t => ({
       label: t.name, description: "workspace" in t.view ? "Workspace " + t.view.workspace : "Topic " + t.view.thread,
@@ -84,13 +96,13 @@ export function parseCommand(text: string) {
 }
 
 /** Whistle's own commands inside a card or an open topic's input. Any other `/word` there is the agent's. */
-export const CARD_COMMANDS = ["new"] as const;
+export const CARD_COMMANDS = ["new", "merge", "move"] as const;
 
-/** What Enter does with a card's or a topic's input: run one of Whistle's own commands (`/new …`), send it with one
- * slash taken off (`//new …` sends `/new …`), or, for anything else (null), send it as typed. */
-export function cardCommand(text: string): { name: (typeof CARD_COMMANDS)[number]; args: string } | { literal: string } | null {
+type CardCommand = (typeof CARD_COMMANDS)[number];
+/** A local command, an escaped literal, or ordinary words for the recipient. */
+export function cardCommand(text: string, allowed: readonly CardCommand[] = CARD_COMMANDS): { name: CardCommand; args: string } | { literal: string } | null {
   const m = /^(\/{1,2})(\S+)(\s?)([\s\S]*)$/.exec(text);
-  const name = m && CARD_COMMANDS.find(c => c === m[2].toLowerCase());
+  const name = m && allowed.find(c => c === m[2].toLowerCase());
   if (!m || !name) return null;
   return m[1] === "//" ? { literal: text.slice(1) } : { name, args: m[4] };
 }
@@ -131,6 +143,7 @@ export const keyHelp = [
   "Ctrl+G open the first card that waits on you; in a card or a topic, the next one after it (it works everywhere)",
   "A card that comes in while the list sits untouched for a few seconds opens by itself; a key on the list first keeps it in the list",
   "On a topic's line or a session's row: Ctrl+N name the topic · Ctrl+D close it until it has something new",
+  "/merge NAME on a topic or session row · /move NAME on a card row · Tab completes the topic name",
   "Esc clear selection · Ctrl+C clear input, then quit",
   "Top input",
   "Enter ask the dispatcher · @title address a topic (↑ ↓ choose, Enter open it with your words in its input)",
@@ -140,16 +153,18 @@ export const keyHelp = [
   "Type to write to its session · Enter send and close · Alt+Enter or Ctrl+S send and ask for a reply",
   "PgUp PgDn scroll, and show a cut last message whole · Tab go to the thread",
   "With the input empty: Ctrl+N name the topic (Enter keeps it, Esc leaves it) · Ctrl+D close it",
+  "/merge NAME folds this topic into NAME · Enter previews the counts, Enter again merges · edit or Esc cancels",
   "/new [PRESET] [WORDS] start a new topic from the session's last message (you confirm it on a card of yours)",
   "No agent on it: Enter, Alt+Enter or Ctrl+S propose a new thread on the topic, your words in its brief (you confirm it; no model call)",
   "Esc return to the list, your words kept; the list marks them \"words not sent\"",
   "Card",
   "1–9 pick an option · Enter send and resolve, or mark an empty report seen",
   "Alt+Enter or Ctrl+S send and ask for a reply on the card",
+  "/move NAME moves this card immediately and keeps its reply with the session that asked",
   "/new [PRESET] [WORDS] start a new topic from this card (you confirm it on a card of yours; nothing goes to the agent)",
   "Ctrl+T start the new topic an agent's card offers, what you typed going with it (confirmed the same way; /new there takes it too)",
   "Ctrl+O ask the dispatcher about this card, with what you typed (\"start that as a new topic\"); nothing goes to the agent",
-  "Other /words go to the agent as typed · //new sends a literal /new",
+  "Other /words go to the agent as typed · //new, //merge and //move send the literal commands",
   "Ctrl+D close a card that can be closed silently · Tab go to the thread",
   "Its thread gone and no agent on its topic: Enter proposes a new thread on the topic with your answer · Ctrl+O there asks the dispatcher",
   "Ctrl+P priority · Ctrl+F view · Ctrl+R sort · PgUp PgDn scroll the card",

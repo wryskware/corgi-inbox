@@ -11,13 +11,13 @@ import { deliver, goTo, openImage, startNewThread, type Outcome } from "./send";
 import { ago, summaryKey, isWaiting, mergeThreads, updateSince, type Thread } from "./threads";
 import { lastAssistantMessage, parserFor, transcriptExcerpt, transcriptModel, transcriptStamp, type TranscriptExcerpt, type TranscriptStamp } from "./transcript";
 import { askerOf, cardMessage, closable, headline, ownerPictures, sameAsker, seenCloses, threadFor, untakenOffer, withPictures, type Asker, type Card, type CardStore, type ChangeResult, type DailyCount, type StoredProposal } from "./cards";
-import { cleanTitle, topicForCard, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic } from "./topics";
-import { inView, nextCard } from "./order";
+import { cleanTitle, resolveTopic, topicForCard, topicForThread, topicLeads, topicTitle, TopicStore, WAITING_ON_YOU, type Topic, type TopicRef } from "./topics";
+import { nextCard } from "./order";
 import { attachPaste } from "./pictures";
 import { CLAUDE_MODELS, defaultPreset, dispatcherChoice, initPresets, loadPresets, presetsPath, type ModelChoice, type Preset, type PresetFile } from "./presets";
-import { newThreadArgs, type FilterTarget } from "./commands";
+import { newThreadArgs, type FilterTarget, type GroupCommand } from "./commands";
 import { readRestartDrafts, restartTab, type Exec } from "./restart";
-import { carriedPictures, standingDispatcher, standingProposals, type Shown } from "./proposals";
+import { carriedPictures, resolveProposal, standingDispatcher, standingProposals, type Shown } from "./proposals";
 import { buildQueue, FOLD_QUIET, FOLD_WORKING, type Queue } from "./queue";
 import { CARD, TOPIC, atMatches, Screen, type Effect, type World } from "./screen";
 import { topicHistory, type HistoryLine, type TopicContent, type TopicLink } from "./topic_view";
@@ -454,7 +454,7 @@ export class App {
     const self = content.topic;
     const from = self?.from;
     if (self && from) {
-      let other = from.topic ? this.topics.find(t => t.id === from.topic) : undefined;
+      const other = resolveTopic(from.topic, this.topics);
       let key = other && "topic:" + other.id, title = other && titled(other);
       if (!other && from.card) {
         // Only the card is named: the topic the card is in now.
@@ -467,7 +467,7 @@ export class App {
     const ids = new Set(cards.map(c => c.id));
     for (const t of this.topics) {
       if (t.id === self?.id || !t.from) continue;
-      if ((self && t.from.topic === self.id) || (t.from.card && ids.has(t.from.card)))
+      if ((self && resolveTopic(t.from.topic, this.topics)?.id === self.id) || (t.from.card && ids.has(t.from.card)))
         links.push({ side: "to", id: t.id, at: t.created, title: titled(t), open: "topic:" + t.id });
     }
     return links;
@@ -650,16 +650,9 @@ export class App {
     try {
       store.expireShipped();
     } catch {}
-    this.cards = store.open();
-    this.topics = this.topicStore.all();
-    const forLeads = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? store.archived() : undefined;
-    this.archived = forLeads ?? [];
-    this.refreshTopicLeads(true);
+    const forLeads = this.readGrouping(store.open(), true);
     this.checkComeBack();
-    if (this.screen.reading) {
-      void this.refreshHistory(forLeads);
-      void this.refreshThreadMessage();
-    }
+    this.refreshOpenTopic(forLeads);
     try {
       this.count = store.count();
     } catch {}
@@ -690,6 +683,29 @@ export class App {
     }
     this.checkTurns();
     this.maybePop();
+  }
+
+  private readGrouping(cards: Card[], persist: boolean) {
+    this.cards = cards;
+    this.topics = this.topicStore.all();
+    const archived = this.topics.some(t => t.sessions.filter(s => !s.left).length > 1) ? this.d.cards.archived() : undefined;
+    this.archived = archived ?? [];
+    this.refreshTopicLeads(persist);
+    return archived;
+  }
+
+  private refreshOpenTopic(archived?: Card[]) {
+    if (this.screen.reading) {
+      void this.refreshHistory(archived);
+      void this.refreshThreadMessage();
+    }
+  }
+
+  /** Update placement and drafts after a local command without expiring, handing over or closing any card. */
+  private reloadGrouping() {
+    const archived = this.readGrouping(this.d.cards.openAsIs(), false);
+    this.screen.reconcile(this.world());
+    this.refreshOpenTopic(archived);
   }
 
   /** A new card opens by itself when the list has sat untouched for a while: nothing is open, nothing is typed on the
@@ -795,6 +811,16 @@ export class App {
       const topic = topicForCard(c, this.topics, this.threads).topic;
       const lead = topic && this.leads.get(topic.id);
       if (!topic || !lead?.session || topicForThread(lead, this.topics).topic?.id !== topic.id) continue;
+      // A change of grouping alone never transfers a card to the destination's existing session.
+      // A replacement that joins after the change can still take over its topic's open cards.
+      const move = c.messages.findLast(m => m.from === "note" && m.moved_from !== undefined);
+      if (topic.merged || move) {
+        const member = topic.sessions.findLast(s => !s.left && sameAsker(s, askerOf(lead)));
+        if (!member) continue;
+        const joined = Date.parse(member.joined);
+        if (move && Date.parse(move.at) >= joined || topic.merged?.some(m => Date.parse(m.at) >= joined) ||
+            topic.sessions.some(s => s.joined_by_merge && Date.parse(s.joined) >= joined)) continue;
+      }
       const r = this.d.cards.handTo(c.id, askerOf(lead), topic.id);
       if (r.ok || r.why !== "busy") this.handed.add(c.id);
       if (r.ok) handed = true;
@@ -819,8 +845,7 @@ export class App {
     }
     this.wasWaiting = new Map(this.threads.map(t => [t.key, isWaiting(t)]));
     for (const [id, seen] of this.comeBack) {
-      const i = this.topics.findIndex(x => x.id === id);
-      const topic = this.topics[i];
+      const topic = resolveTopic(id, this.topics);
       // Gone, open already, or closed again since: nothing to do.
       if (!topic?.closed_at || Date.parse(topic.closed_at) > seen) {
         this.comeBack.delete(id);
@@ -828,9 +853,9 @@ export class App {
       }
       try {
         // No wait in the tab: a busy store is tried again with the next update.
-        this.topics[i] = this.topicStore.reopen(id, new Date(now), 0);
+        this.topics[this.topics.indexOf(topic)] = this.topicStore.reopen(topic.id, new Date(now), 0);
         this.comeBack.delete(id);
-        this.status = `"${topicTitle(topic, this.leads.get(id))}" is back: a session of it waits on you`;
+        this.status = `"${topicTitle(topic, this.leads.get(topic.id))}" is back: a session of it waits on you`;
       } catch (e) {
         this.status = `a closed topic has something new and could not be reopened: ${(e as Error).message}`;
       }
@@ -945,7 +970,10 @@ export class App {
     }
     // Topics a thread was started on a moment ago, by header key: the tab has not seen the new session yet.
     const starting = new Set<string>();
-    for (const id of [...this.continuing.keys()]) if (this.startingOn(id)) starting.add(TOPIC + id);
+    for (const id of this.continuing.keys()) {
+      const target = resolveTopic(id, this.topics)?.id ?? id;
+      if (this.startingOn(target)) starting.add(TOPIC + target);
+    }
     const at = !key ? atMatches(s.bottom.text, () => q.topicNames()) : null;
     if (at && s.match >= at.topics.length) s.match = Math.max(0, at.topics.length - 1);
     const high = q.waiting.filter(c => c.priority === "high").length;
@@ -997,7 +1025,7 @@ export class App {
         lastMessage: this.threadMessage?.focus === this.screen.focus ? this.threadMessage.message : null,
       } : {}),
       ui,
-      proposals: card ? standingProposals(card, !!thread) : [],
+      proposals: card ? standingProposals(card, !!thread).map(p => resolveProposal(p, this.topics)) : [],
       presets: this.presets,
       presetFor: (i, p) => this.screen.presetFor(ui, i, p, this.presets),
       looking: l ? now - l.started : null,
@@ -1238,7 +1266,7 @@ export class App {
         return this.continueTopic(e.source, e.words, e.pictures ?? []);
       case "command": {
         const original = this.screen.bottom.text;
-        this.screen.bottom.clear();
+        if (!e.command.keepInput) this.screen.bottom.clear();
         this.screen.note = "";
         try {
           e.command.run(this, e.args, this.world());
@@ -1248,6 +1276,8 @@ export class App {
         }
         return this.draw();
       }
+      case "regroup":
+        return this.regroup(e.command, e.args);
       case "send":
         return this.send(e.id, e.words, e.wantsReply, e.resolve, e.pictures ?? []);
       case "send-new":
@@ -1531,6 +1561,7 @@ export class App {
 
   /** A dispatcher proposal, on the owner's Enter. Nothing about it is guessed: the target is looked up now. */
   private async carry(id: string, p: Shown, preset: Preset | null) {
+    p = resolveProposal(p, this.topicStore.all());
     const key = CARD + id;
     const card = this.d.cards.get(id);
     if (!card) return this.finish(key, fail("NotOpen", "that card is no longer open; nothing was sent"), null);
@@ -1574,7 +1605,8 @@ export class App {
       let from = p.topic?.from ?? {};
       if (p.topic && !join && from.card && !from.topic) {
         const source = this.d.cards.find(from.card)?.card;
-        const id = source?.from ? this.topicStore.filingId(source.from, new Date(this.now())) : undefined;
+        const id = source && (topicForCard(source, this.topicStore.all()).topic?.id ??
+          (source.from ? this.topicStore.filingId(source.from, new Date(this.now())) : undefined));
         if (id) from = { ...from, topic: id };
       }
       const topic = p.topic ? { title: p.topic.title, from, workspace: { id: where.id, name: where.name }, cwd: where.cwd, preset, ...(join && { join }) } : undefined;
@@ -1642,7 +1674,7 @@ export class App {
     if (!topic) return "that topic is gone";
     const title = `"${cleanTitle(topic.title)}"`;
     if (since && topic.closed_at && Date.parse(topic.closed_at) > Date.parse(since)) return `the topic ${title} was closed after this was proposed`;
-    if (t && topicForThread(t, this.topicStore.all()).topic?.id !== id) return `${printable(t.title || t.key)} is no longer on the topic ${title}`;
+    if (t && topicForThread(t, this.topicStore.all()).topic?.id !== topic.id) return `${printable(t.title || t.key)} is no longer on the topic ${title}`;
     return null;
   }
 
@@ -1656,9 +1688,8 @@ export class App {
   }
 
   markSeen() {
-    const { view } = this.screen;
-    const keyOf = this.queue().keyOf;
-    const seen = (c: Card) => seenCloses(c) && inView(c, view, keyOf);
+    const queue = this.queue();
+    const seen = (c: Card) => seenCloses(c) && queue.inView(c);
     // A report that offers a topic you have not taken stays: /seen closes many without opening them, and would bury it.
     const eligible = (c: Card) => seen(c) && !untakenOffer(c);
     const closed: Card[] = [];
@@ -1717,14 +1748,16 @@ export class App {
   private filterTargets(queue: Queue): FilterTarget[] {
     const keyOf = queue.keyOf;
     const workspaces = new Map(this.workspaces().map(w => [w.id, w.name]));
-    // A live session is named by its topic's title, as its header shows it.
-    const threads = new Map(this.threads.map(t => [t.key, queue.topicAt("thread:" + t.key)?.title || t.title || t.key]));
+    const threads = new Map(queue.topicNames().map(t => {
+      const key = t.lead ? topicForThread(t.lead, this.topics).key : t.row;
+      return [key, cleanTitle(t.title)];
+    }));
     for (const t of this.threads) workspaces.set(t.workspace.id, t.workspace.name);
     for (const c of this.cards) {
       const ws = c.from?.workspace;
       if (ws && !workspaces.has(ws.id)) workspaces.set(ws.id, ws.name);
       const key = keyOf(c);
-      if (key && c.from?.title && !threads.has(key)) threads.set(key, c.from.title);
+      if (key && c.from?.title && !threads.has(key)) threads.set(key, cleanTitle(c.from.title));
     }
     const targets: FilterTarget[] = [
       ...Array.from(workspaces, ([workspace, name]) => ({ name, view: { workspace } })),
@@ -1912,13 +1945,12 @@ export class App {
   /** Whether a thread was started on this topic a moment ago and the tab has not seen its session yet. Over once a
    * session is seen on the topic, or after two minutes: a start that never showed must not lock the topic. */
   private startingOn(topicId: string): boolean {
-    const at = this.continuing.get(topicId);
-    if (at === undefined) return false;
-    if (this.leads.get(topicId) || this.now() - at >= CONTINUE_GUARD_MS) {
-      this.continuing.delete(topicId);
-      return false;
+    for (const [id, at] of this.continuing) {
+      if (id !== topicId && resolveTopic(id, this.topics)?.id !== topicId) continue;
+      if (!this.leads.has(topicId) && this.now() - at < CONTINUE_GUARD_MS) return true;
+      this.continuing.delete(id);
     }
-    return true;
+    return false;
   }
 
   /** The preset a session was started on, as the presets list has it now; the default when none is known. */
@@ -1930,7 +1962,7 @@ export class App {
   /** A thread on a topic no agent was on has started: the words you wrote there went in its brief, so the topic's input
    * is cleared of them, when it still holds just those words. */
   private clearContinued(topicId: string, words: string, pictures: string[]) {
-    const key = TOPIC + topicId;
+    const key = TOPIC + (resolveTopic(topicId, this.topics)?.id ?? topicId);
     if (!this.screen.hasUi(key)) return;
     const u = this.screen.ui(key);
     if (u.mode.kind !== "edit" || u.editor.text !== words) return;
@@ -2007,6 +2039,89 @@ export class App {
   /** Who a topic with no file stands for: its live session, else the session that filed its cards. */
   private askerOfTopic(content: NonNullable<ReturnType<Queue["topicAt"]>>) {
     return content.lead ? askerOf(content.lead) : content.cards.find(c => c.from && c.party !== "dispatcher")?.from ?? null;
+  }
+
+  private topicRef(content: TopicContent): TopicRef {
+    if (content.topic) return content.topic.id;
+    const asker = this.askerOfTopic(content);
+    if (!asker) throw Error("that topic is no longer listed");
+    return { asker, title: content.title };
+  }
+
+  private namedTopic(name: string, command: GroupCommand, q: Queue): TopicContent {
+    const id = name.trim();
+    if (!id) throw Error("type a topic title or id");
+    const topic = resolveTopic(id, this.topics);
+    if (topic) {
+      if (command === "merge" && topic.id !== id) throw Error("that topic has already been merged");
+      return q.topicAt(TOPIC + topic.id)!;
+    }
+    const needle = id.toLowerCase();
+    const names = q.topicNames(true).map(t => ({ row: t.row, title: cleanTitle(t.title) }));
+    for (const match of [(s: string) => s === needle, (s: string) => s.startsWith(needle), (s: string) => s.includes(needle)]) {
+      const hits = names.filter(t => match(t.title.toLowerCase()));
+      if (hits.length === 1) return q.topicAt(hits[0].row)!;
+      if (hits.length) throw Error("several topics match: " + hits.map(t => `"${t.title}"`).join(", "));
+    }
+    throw Error(`no topic matches "${printable(id)}"`);
+  }
+
+  regroup(command: GroupCommand, args: string) {
+    const screen = this.screen;
+    const key = screen.focus.key;
+    const ui = screen.openKey ? screen.ui(screen.openKey) : null;
+    const editor = ui?.editor ?? screen.bottom;
+    const pending = screen.pendingMerge;
+    screen.pendingMerge = null;
+    const say = (text: string) => {
+      if (ui) ui.note = text;
+      this.status = text;
+      this.draw();
+    };
+    const now = new Date(this.now());
+    const q = this.queue();
+    try {
+      if (command === "move") {
+        const cardId = key?.startsWith(CARD) ? key.slice(CARD.length) : key?.startsWith("shipped:") ? key.slice(8) : null;
+        if (!cardId) throw Error("select an open card to move");
+        const card = this.d.cards.get(cardId);
+        if (!card) throw Error("only an open card can be moved");
+        if (card.party === "dispatcher") throw Error("a card of yours to the dispatcher cannot be moved");
+        const target = this.namedTopic(args, command, q);
+        const result = this.d.cards.move(cardId, current => {
+          const source = q.topicAt(q.topicKeyOf(current));
+          if (source?.key === target.key) throw Error("this card is already on that topic");
+          const into = this.topicStore.moveTarget(this.topicRef(target), now);
+          return { id: into.id, from: cleanTitle(source?.title ?? current.from?.title ?? "its previous topic") };
+        }, now);
+        if (!result.ok) throw Error(`the card could not be moved (${result.why})`);
+        editor.clear();
+        this.reloadGrouping();
+        return say(`moved the card to "${cleanTitle(target.title)}"`);
+      }
+      // On a card, open or selected, the topic to merge is the card's.
+      const onCard = key?.startsWith(CARD) ? this.cards.find(c => CARD + c.id === key) : undefined;
+      const source = key && q.topicAt(onCard ? q.topicKeyOf(onCard) : key);
+      if (!source) throw Error("select a topic, a session row or one of its cards to merge");
+      if (key.startsWith(TOPIC) && !key.startsWith("topic:~") && key !== source.key)
+        throw Error("the source topic has already been merged");
+      const target = this.namedTopic(args, command, q);
+      if (source.key === target.key) throw Error("a topic cannot merge into itself");
+      const from = this.topicRef(source), into = this.topicRef(target);
+      if (!pending || pending.editor !== editor || pending.text !== editor.text ||
+          pending.source !== source.key || pending.target !== target.key) {
+        const sessions = source.topic?.sessions.length ?? 1;
+        const cards = source.cards.length + this.d.cards.archived().filter(c => q.topicKeyOf(c) === source.key).length;
+        screen.pendingMerge = { source: source.key, target: target.key, editor, text: editor.text };
+        return say(`Enter again merges "${cleanTitle(source.title)}" into "${cleanTitle(target.title)}": ${sessions} session${sessions === 1 ? "" : "s"} and ${cards} card${cards === 1 ? "" : "s"} go there`);
+      }
+      this.topicStore.merge(from, into, now);
+      editor.clear();
+      this.reloadGrouping();
+      return say(`merged "${cleanTitle(source.title)}" into "${cleanTitle(target.title)}"`);
+    } catch (err) {
+      say((err as Error).message);
+    }
   }
 
   /** Ctrl+N's title, typed: it is yours from then on. A session with no topic file gets one. Nothing is sent. */

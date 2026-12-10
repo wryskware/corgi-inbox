@@ -340,7 +340,7 @@ export function topicRows(ctx: DispatchContext, open: Card[], now = Date.now()):
   const byKey = new Map<string, TopicRow>();
   const sessionAbout = (x: TopicSession) => (x.provider && x.session ? ctx.sessionSummary?.(`${x.provider}:${x.session}`)?.about ?? null : null);
   for (const t of topics) {
-    const times = [t.created, t.closed_at, ...(t.reopened_at ?? []), ...t.sessions.flatMap(x => [x.joined, x.left])];
+    const times = [t.created, t.closed_at, ...(t.reopened_at ?? []), ...(t.merged ?? []).map(m => m.at), ...t.sessions.flatMap(x => [x.joined, x.left])];
     byKey.set(`topic:${t.id}`, { key: `topic:${t.id}`, topic: t, title: t.title, closed: t.closed_at ?? null, about: "", cards: [], live: [], lead: null,
       last: Math.max(...times.map(msOf)) });
   }

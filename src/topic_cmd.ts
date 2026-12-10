@@ -11,7 +11,7 @@
 //!   its last 10 closed cards, oldest first by when they closed; `status` is "resolved" or "withdrawn",
 //!   `answer` the user's last words on the card, whole, or null.
 import { ID_RE, headline, sameAsker, type Asker, type Card } from "./cards";
-import { cleanTitle, TopicStore, topicForCard, type Topic, type TopicSession } from "./topics";
+import { cleanTitle, resolveTopic, TopicStore, topicForCard, type Topic, type TopicSession } from "./topics";
 import { ago } from "./threads";
 import type { CliIO } from "./ask";
 import { sendable } from "./tui/text";
@@ -55,7 +55,7 @@ export async function topicCommand(argv: string[], io: CliIO, whoAsked: () => Pr
   const me = await whoAsked();
   let topic: Topic | null;
   if (id !== undefined) {
-    topic = topics.find(t => t.id === id) ?? null;
+    topic = resolveTopic(id, topics) ?? null;
     if (!topic) {
       io.err(`whistle topic: no topic ${id}: \`whistle topic\` prints this session's own\n`);
       return 1;
@@ -77,7 +77,7 @@ export async function topicCommand(argv: string[], io: CliIO, whoAsked: () => Pr
     .sort((a, b) => Date.parse(a.closed_at) - Date.parse(b.closed_at))
     .slice(-HISTORY);
   const you = topic.sessions.findIndex(s => sameAsker(s, me));
-  const fromTopic = topic.from?.topic ? (topics.find(t => t.id === topic.from!.topic) ?? null) : null;
+  const fromTopic = resolveTopic(topic.from?.topic, topics);
   if (json) {
     io.out(
       JSON.stringify(
@@ -85,7 +85,7 @@ export async function topicCommand(argv: string[], io: CliIO, whoAsked: () => Pr
           topic,
           you: you < 0 ? null : you,
           from: topic.from
-            ? { topic: topic.from.topic ? { id: topic.from.topic, title: fromTopic?.title ?? null } : null, card: topic.from.card ?? null }
+            ? { topic: topic.from.topic ? { id: fromTopic?.id ?? topic.from.topic, title: fromTopic?.title ?? null } : null, card: topic.from.card ?? null }
             : null,
           open,
           history: history.map(h => ({ status: h.status, closed_at: h.closed_at, answer: answerOf(h.card), card: h.card })),
@@ -101,7 +101,7 @@ export async function topicCommand(argv: string[], io: CliIO, whoAsked: () => Pr
   out.push(topic.closed_at ? `closed since ${when(topic.closed_at, now)}` : `open, since ${when(topic.created, now)}`);
   if (topic.from) {
     const parts: string[] = [];
-    if (topic.from.topic) parts.push(fromTopic ? `the topic "${fromTopic.title}" (${topic.from.topic})` : `the topic ${topic.from.topic}`);
+    if (topic.from.topic) parts.push(fromTopic ? `the topic "${fromTopic.title}" (${fromTopic.id})` : `the topic ${topic.from.topic}`);
     if (topic.from.card) parts.push(`card ${topic.from.card}`);
     out.push(`started from ${parts.join(", ")}`);
   }

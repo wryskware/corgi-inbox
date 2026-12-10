@@ -89,9 +89,10 @@ export function cardText(card: Card): string[] {
     lines.push("", "Pictures:");
     for (const p of card.pictures) lines.push(`  ${agentText(p)}`);
   }
-  if (card.messages.length) {
+  const messages = card.messages.filter(m => !(m.from === "note" && m.moved_from !== undefined));
+  if (messages.length) {
     lines.push("", "The back-and-forth, oldest first:");
-    for (const m of card.messages) {
+    for (const m of messages) {
       const extra = [m.wants_reply && "a reply wanted", m.from === "owner" && m.reached === false && "did not reach the session"].filter(Boolean);
       lines.push("", `[${WHO[m.from] ?? m.from}, ${m.at}${extra.length ? ", " + extra.join(", ") : ""}]`);
       // Your words are as you typed them; the others' are cleaned of control characters.

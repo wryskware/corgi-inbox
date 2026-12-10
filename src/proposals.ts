@@ -5,7 +5,7 @@
 //! `StoredProposal` in cards.ts describes.
 import { ID_RE, ownerPictures, type Card, type Message } from "./cards";
 import { isAgent, type Preset } from "./presets";
-import { readFrom, type TopicFrom } from "./topics";
+import { readFrom, resolveTopic, type Topic, type TopicFrom } from "./topics";
 
 /** `pictures`: the answered message's own, when it had any (see `StoredProposal`). */
 type Base = { text: string; verbatim: boolean; reason: string; pictures?: string[] };
@@ -15,6 +15,20 @@ export type Shown =
   | ({ kind: "reopen"; card: string; question: string } & Base);
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** A stored proposal can outlive the topic it names. Keep its brief and the user's words intact. */
+export function resolveProposal(p: Shown, topics: Topic[]): Shown {
+  if (p.kind === "forward") {
+    const target = resolveTopic(p.topic, topics);
+    return target && target.id !== p.topic ? { ...p, topic: target.id, title: target.title } : p;
+  }
+  if (p.kind !== "new_thread" || !p.topic) return p;
+  const target = resolveTopic(p.topic.join, topics);
+  const parent = resolveTopic(p.topic.from.topic, topics);
+  return { ...p, topic: { ...p.topic,
+    ...(target && target.id !== p.topic.join && { join: target.id, title: target.title }),
+    ...(parent && { from: { ...p.topic.from, topic: parent.id } }) } };
+}
 
 export function readStored(v: any): Shown | null {
   if (!v || typeof v !== "object" || typeof v.text !== "string") return null;

@@ -823,14 +823,18 @@ const BRIEF_ROWS_MIN = 6;
 
 /** What Enter does with `/new` or `//new` in an agent's card or an open topic's input; null for anything else. */
 function commandHint(o: OpenCard): string | null {
-  if (!o.topic && (!o.card || o.card.party !== "thread" || o.proposals.length)) return null;
   const command = cardCommand(o.ui.editor.text);
   if (!command) return null;
+  if ("name" in command && command.name === "merge")
+    return o.topic ? "Enter twice merges · edit or Esc cancels confirmation" : "open a topic to merge it";
+  if ("name" in command && command.name === "move")
+    return o.topic ? "open a card to move it" : o.card?.party === "dispatcher" ? "a card of yours to the dispatcher cannot be moved" : "Enter moves this card to the named topic";
+  if (!o.topic && (!o.card || o.card.party !== "thread" || o.proposals.length)) return null;
   if (o.topic && !o.thread)
     return "literal" in command
       ? `Enter proposes a new thread on this topic, with "${truncate(printable(command.literal.split("\n")[0]), 24)}" as your words, the first slash taken off`
       : "no agent is on this topic, so /new has no last message to start a new topic from · Enter without /new proposes a new thread on this topic";
-  if ("literal" in command) return `Enter sends "${truncate(printable(command.literal.split("\n")[0]), 24)}" to the agent, the first slash taken off · it is not Whistle's /new`;
+  if ("literal" in command) return `Enter sends "${truncate(printable(command.literal.split("\n")[0]), 24)}" to the agent, the first slash taken off · it is not Whistle's ${command.literal.split(/\s/)[0]}`;
   const { preset } = newThreadArgs(command.args, o.presets);
   if (!o.topic && o.card && o.card.origin === "agent" && untakenOffer(o.card))
     return `Enter proposes the new topic this card offers, on ${preset?.name ?? "no preset"}, your words going with it, for you to confirm · nothing is sent to the agent · ← → on the proposal change the preset`;
