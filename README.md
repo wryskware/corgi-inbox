@@ -5,7 +5,11 @@ An inbox for the agents you run in [Corgi](https://github.com/tals/corgi).
 With several coding agents working at once, each one stops now and then with a question for you, and
 each asks it in its own tab. Whistle gives those questions one place. Agents file what they need as
 **cards**, one terminal tab shows every open card as a single queue, and you answer there. The answer
-goes back to the thread that asked.
+goes back to the session that asked.
+
+The queue is kept by **topic**, not by agent. A topic is one piece of work: it has a title, a history of
+what was asked and decided, and the sessions that work on it. Sessions come and go and the topic stays,
+so what you follow is the work, and not which thread happens to hold it.
 
 ![The queue, with one card open](docs/img/queue.png)
 
@@ -20,13 +24,8 @@ An agent files a card when it needs you. A card says what kind of question it is
 an approval, or a chore only your hands can do), gives the options with the agent's own pick and why,
 and may say what it blocks and attach pictures.
 
-The queue groups cards by topic, most pressing first. Enter on a topic opens its history, the cards
-that wait, the lead session's last message and an input. Enter on a card opens it in full. Press a
-digit to pick an option, or type an answer, and Enter sends it and resolves the card. The next card
-opens. Ctrl+N names a topic, and Ctrl+D closes one you are done with for now: it leaves the list and
-comes back by itself when one of its sessions has something new for you, or when you write to it.
-
-![An open topic: what was decided, the cards that wait, the session's last message and the input](docs/img/topic.png)
+The queue groups cards by topic, most pressing first. Enter on a card opens it in full. Press a digit to
+pick an option, or type an answer, and Enter sends it and resolves the card. The next card opens.
 
 ### Reports tell you what you would otherwise miss
 
@@ -44,6 +43,46 @@ The card draws markdown in replies from the agent and the dispatcher. Your words
 
 ![A card with a back-and-forth on it](docs/img/conversation.png)
 
+### Topics keep each piece of work together
+
+Every card belongs to a topic. A thread's first card starts its topic, named after the thread, and what
+the thread files later lands there. Enter on a topic opens its history, the cards that wait, the lead
+session's last message and an input. Ctrl+N names a topic, and Ctrl+D closes one you are done with for
+now: it leaves the list and comes back by itself when one of its sessions has something new for you, or
+when you write to it.
+
+![An open topic: what was decided, the cards that wait, the session's last message and the input](docs/img/topic.png)
+
+**A topic outlives its sessions.** When every session on it is gone, it says no agent is on it and keeps
+its input: Enter there, or on your answer to one of its cards, proposes a new thread on the topic, in the
+folder and on the preset of the session before it, briefed by Whistle with no model call. The new thread
+joins the topic, and the topic's open cards become its own.
+
+![A topic no agent is on, continued: the proposal for a new thread on it, with the brief Whistle wrote](docs/img/continue.png)
+
+**A new topic starts from a card.** When what you are reading turns up work of its own, `/new` in the
+card or the open topic starts a new topic from it, briefed from it and linked back, after you confirm
+it. An agent can offer one itself on a card it files, with a title and the doc it wrote for it; the card
+shows the offer, and Ctrl+T starts it through the same confirm step.
+
+![A report that offers a new topic: its title, the doc the agent wrote, and Ctrl+T to start it](docs/img/offer.png)
+
+![The proposal for the topic a report offered: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
+
+In plain words works too: type in an agent's card, for example "start that as a new topic", and press
+Ctrl+O. Nothing goes to the agent. Your words go to the dispatcher with that card in view, on a card of
+yours (Esc goes back), and a new topic it proposes starts from that card, with Whistle's brief and the
+dispatcher's title, after you confirm it.
+
+![Asked in plain words with Ctrl+O in a report: your card about it, the dispatcher's answer, and its proposal for a new topic from that report](docs/img/ask-about.png)
+
+**Wrong grouping can be repaired.** When work ends up on the wrong topic, `/merge NAME` folds one topic
+into another: the first Enter says what will move, and Enter again does it. `/move NAME` in a card puts
+just that card on another topic at once, and your answer still goes to the session that asked. Both also
+work on the bottom line for the selected row.
+
+![/merge typed on a thread's row: the first Enter says which topic it merges into and what goes there](docs/img/merge.png)
+
 ### One input for everything else
 
 Typing on the bottom line asks the **dispatcher**: a small, read-only model call that is shown your
@@ -56,13 +95,6 @@ searching, writing the answer), how long it has taken, and the model it runs on.
 
 ![The dispatcher answering, then proposing a new thread](docs/img/dispatcher.png)
 
-A topic outlives its sessions. When every session on it is gone, it says no agent is on it and keeps its
-input: Enter there, or on your answer to one of its cards, proposes a new thread on the topic, in the
-folder and on the preset of the session before it, briefed by Whistle with no model call. The new thread
-joins the topic, and the topic's open cards become its own.
-
-![A topic no agent is on, continued: the proposal for a new thread on it, with the brief Whistle wrote](docs/img/continue.png)
-
 To skip the dispatcher, start with `@` and a few letters of a topic's title. That opens the topic with your
 words in its input, with no model call, and nothing is sent until Enter there. Typing on a session's row in
 the list does the same for its topic.
@@ -72,30 +104,12 @@ the list does the same for its topic.
 With no card open, type `/` to see the commands. Use ↑ and ↓ to choose, Tab to complete, and Enter
 to run. For example, `/new Fable xhigh fix the parser` opens a proposal you can review before
 starting the thread. `/seen` closes reports in your current view, `/reopen` undoes the last close,
-and `/help` lists every command and key. In a card or an open topic, `/new`
-starts a new topic from what you are reading, briefed from it and linked
-back, after you confirm it.
-Use `//text` on the bottom line to ask the dispatcher about literal `/text`.
+and `/help` lists every command and key. Use `//text` on the bottom line to ask the dispatcher about
+literal `/text`.
 
-When work ends up on the wrong topic, `/merge NAME` folds one topic into another: the first Enter says what
-will move, and Enter again does it. `/move NAME` in a card puts just that card on another topic at once, and
-your answer still goes to the session that asked. Both also work on the bottom line for the selected row.
-
-![/merge typed on a thread's row: the first Enter says which topic it merges into and what goes there](docs/img/merge.png)
-
-An agent can offer a new topic on a card it files, with a title and the doc it wrote for it; the card
-shows the offer, and Ctrl+T starts it through the same confirm step.
-
-In plain words works too: type in an agent's card, for example "start that as a new topic", and press
-Ctrl+O. Nothing goes to the agent. Your words go to the dispatcher with that card in view, on a card of
-yours (Esc goes back), and a new topic it proposes starts from that card, with Whistle's brief and the
-dispatcher's title, after you confirm it.
-
-![A report that offers a new topic: its title, the doc the agent wrote, and Ctrl+T to start it](docs/img/offer.png)
-
-![The proposal for the topic a report offered: where it starts, on which preset, its title and the brief the new session gets](docs/img/new-topic.png)
-
-![Asked in plain words with Ctrl+O in a report: your card about it, the dispatcher's answer, and its proposal for a new topic from that report](docs/img/ask-about.png)
+In a card or an open topic, `/new`, `/merge` and `/move` are Whistle's own, as
+[Topics](#topics-keep-each-piece-of-work-together) describes. Other slash text there goes to the agent
+as typed.
 
 ![The command menu above the input](docs/img/commands.png)
 
