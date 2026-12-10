@@ -2099,8 +2099,10 @@ export class App {
         this.reloadGrouping();
         return say(`moved the card to "${cleanTitle(target.title)}"`);
       }
-      const source = key && q.topicAt(key);
-      if (!source) throw Error("select a topic or a session row to merge");
+      // On a card, open or selected, the topic to merge is the card's.
+      const onCard = key?.startsWith(CARD) ? this.cards.find(c => CARD + c.id === key) : undefined;
+      const source = key && q.topicAt(onCard ? q.topicKeyOf(onCard) : key);
+      if (!source) throw Error("select a topic, a session row or one of its cards to merge");
       if (key.startsWith(TOPIC) && !key.startsWith("topic:~") && key !== source.key)
         throw Error("the source topic has already been merged");
       const target = this.namedTopic(args, command, q);

@@ -379,7 +379,11 @@ work that belongs to a topic that already exists, or a card filed on the wrong t
   merge again completes a half-done one and changes nothing else.
 - A session with no topic file yet (a thread with no card) merges by joining the target; a target with no
   file yet gets its file first.
-- Nothing is sent to any agent by a merge.
+- Nothing is sent to any agent by a merge, and no card is handed to a session that was on the target
+  before it: a card whose session is gone asks the dispatcher when answered, until a thread starts on the
+  topic afterwards (built so by the worker; kept).
+- The target's title becomes the owner's (`title_by: "owner"`), so a change of lead does not rename it.
+- On a card, open or selected, `/merge` takes that card's topic as the source.
 
 **Move.** `/move NAME` puts one open card on another topic: its `topic` is set to the target's id (one
 owner's change to the card file, like a priority tag). Its `from` is unchanged, so an answer still goes to

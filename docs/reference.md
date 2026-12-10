@@ -158,12 +158,16 @@ goes on waiting. A restart of the tab alone brings nothing back: a session found
 as new only when Corgi's time says its state changed after the close.
 
 **Merging topics.** Type `/merge NAME` in the topic to fold into NAME, or on the bottom line with its
-topic or session row selected. Enter shows the destination's full name and the counts of sessions and
+topic or session row selected. On a card, open or selected, it merges that card's topic. Enter shows the destination's full name and the counts of sessions and
 cards. Enter again with the command unchanged confirms it. Editing or Esc cancels confirmation.
 The destination keeps its title and origin, gains the source's sessions and history, and reopens if
 closed. Its history shows when each topic merged in. Old topic ids lead to the destination, including
 after another merge. Open and closed cards keep their files. A session without a topic file joins the
 destination directly. A merge is permanent.
+
+A merge or a move hands no card to a session that was already there: a card whose own session is gone
+stays as it is, and answering it asks the dispatcher where your words should go. A thread that starts
+on the topic afterwards takes the topic's open cards as usual.
 
 **Moving a card.** Type `/move NAME` in an open card, or on the bottom line with its row selected.
 Enter moves it immediately and reopens a closed destination. The card records its previous topic and
@@ -543,7 +547,7 @@ line, `//text` sends `/text` to the dispatcher. Local commands never call a mode
 | Command | What it does |
 | --- | --- |
 | `/help` | Show every key and command. ↑ ↓ or PgUp PgDn scroll. Esc returns to the list. |
-| `/merge NAME` | Fold the selected topic or session's topic into NAME. Enter shows the counts and destination. Enter again confirms. |
+| `/merge NAME` | Fold the selected topic, or the topic of the selected session or card, into NAME. Enter shows the counts and destination. Enter again confirms. |
 | `/move NAME` | Move the selected open card to NAME. The card keeps its original recipient. |
 | `/new [PRESET] WORDS` | In an agent's card or an open topic, `/new [PRESET] [WORDS]` proposes a new topic from it instead, words optional (see [Topics](#topics)). On the bottom line: open a new-thread proposal with your words and attached pictures. The longest whole preset name matches first, ignoring case. Without a match, the proposal uses the default preset. Tab completes names. The workspace comes from the workspace filter, then the focused thread, then this tab’s pane. Check the workspace and preset on the card. ← → changes the preset and a second Enter starts the thread. |
 | `/seen` | Mark every open report in the current view as seen and show the count. Reports with choices still on them stay open, and so do reports that offer a new topic you have not taken; the status line says how many it left. |
